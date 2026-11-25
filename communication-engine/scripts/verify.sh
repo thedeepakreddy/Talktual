@@ -53,9 +53,10 @@ cargo test --release -p ce-orchestrate
 cargo test --release -p communication-engine --test orchestration_runtime
 cargo run --release -p ce-orchestrate --example observer_overhead
 
-step "voice (Phase 8.2-8.3): DSP analysis, representation integrity and characterization tests (release); synthetic measurements"
+step "voice (Phase 8.2-8.4): DSP analysis, representation integrity, characterization, lifecycle policy/grant/enrollment/profile/erasure tests (release); synthetic measurements"
 cargo test --release -p ce-voice
 cargo run --release -p ce-voice --example voice_bench > /dev/null
+cargo run --release -p ce-voice --example lifecycle_bench > /dev/null
 
 step "cross-target check (compile only; targets installed via rustup only)"
 for target in aarch64-apple-ios aarch64-linux-android x86_64-pc-windows-msvc aarch64-apple-darwin; do

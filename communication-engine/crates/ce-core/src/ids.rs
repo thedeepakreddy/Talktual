@@ -125,6 +125,11 @@ uuid_id!(
     VoiceArtifactId,
     "var"
 );
+uuid_id!(
+    /// Identifies one voice erasure workflow (Phase 8.4).
+    VoiceErasureId,
+    "ves"
+);
 
 /// Maximum length of a namespaced identifier.
 pub const MAX_NAME_LEN: usize = 128;

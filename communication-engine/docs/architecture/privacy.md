@@ -132,6 +132,21 @@ control; revocation that triggers `DataErasure`; provenance for generated
 audio; abuse prevention; and review. Nothing in Phase 1 certifies compliance
 with any regulation.
 
+**Phase 8.4 status (local, under review).** `ce-voice::lifecycle` now
+implements explicit enrollment and in-memory voice profiles against these
+prerequisites:
+* per-purpose consent: the session's `voice_profile` consent is required
+  at every boundary, plus an operation-scoped grant bound to subject,
+  session and a purpose token;
+* authorization and access control: default deny, ids are not permission;
+* revocation that triggers erasure: revoking a profile's anchor grant
+  runs the erasure workflow, and `DataErasure` is implemented;
+* a bounded, operational-only audit trail.
+
+Still not implemented: cloning, conversion, TTS, identification,
+verification and persistence. Profiles are process memory only. Review is
+pending (`docs/phases/phase-8-4-report.md`).
+
 ## Orchestration (Phase 7)
 
 * Orchestration events, status and logs are `Operational`. They carry

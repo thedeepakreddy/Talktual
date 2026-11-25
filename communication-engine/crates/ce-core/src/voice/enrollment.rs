@@ -104,6 +104,68 @@ pub enum EnrollmentFailure {
     DeadlineExceeded,
     /// Profile capacity exhausted.
     CapacityExhausted,
+    /// Authorization failed at a later boundary (grant expired, purpose or
+    /// session consent changed) (Phase 8.4).
+    NotAuthorized,
+    /// A representation was malformed, incompatible with the others or did
+    /// not match its declared extractor (Phase 8.4).
+    InvalidRepresentation,
+    /// Scripted representations or synthetic input cannot be enrolled as
+    /// real biometric data (Phase 8.4).
+    TestDataRefused,
+    /// The profile store failed; nothing was committed (Phase 8.4).
+    StoreFailed,
+}
+
+/// The typed outcome class of an enrollment (Phase 8.4), derived from its
+/// state and failure reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnrollmentOutcome {
+    /// Not finished.
+    InProgress,
+    /// A profile was committed.
+    Completed,
+    /// The input or a representation was refused.
+    Rejected,
+    /// Not enough usable speech.
+    InsufficientInput,
+    /// Every sample failed the quality gates.
+    QualityFailure,
+    /// Authorization was withdrawn or failed.
+    AuthorizationFailure,
+    /// Cancelled.
+    Cancelled,
+    /// Timed out (deadline or input TTL).
+    Timeout,
+    /// An internal failure (adapter, store, capacity).
+    InternalFailure,
+}
+
+impl EnrollmentOutcome {
+    /// Classify a state and failure reason.
+    pub fn of(state: EnrollmentState, failure: Option<EnrollmentFailure>) -> Self {
+        use EnrollmentFailure as F;
+        match state {
+            EnrollmentState::Completed => Self::Completed,
+            EnrollmentState::Cancelled => Self::Cancelled,
+            EnrollmentState::Revoked => Self::AuthorizationFailure,
+            EnrollmentState::Expired => Self::Timeout,
+            EnrollmentState::Failed => match failure {
+                Some(F::InsufficientSpeech) => Self::InsufficientInput,
+                Some(F::UnusableInput) => Self::QualityFailure,
+                Some(F::NotAuthorized) => Self::AuthorizationFailure,
+                Some(F::DeadlineExceeded) => Self::Timeout,
+                Some(
+                    F::UnsupportedRepresentation | F::InvalidRepresentation | F::TestDataRefused,
+                ) => Self::Rejected,
+                Some(F::AdapterFailed | F::CapacityExhausted | F::StoreFailed) | None => {
+                    Self::InternalFailure
+                }
+            },
+            _ => Self::InProgress,
+        }
+    }
 }
 
 /// Requirements an enrollment must meet.

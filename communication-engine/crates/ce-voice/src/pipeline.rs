@@ -137,6 +137,18 @@ impl AnalysisPipeline {
         &self.settings
     }
 
+    /// Representation kinds the registered representers produce (Phase 8.4).
+    pub fn representation_kinds(&self) -> Vec<RepresentationKind> {
+        let mut v: Vec<RepresentationKind> = self
+            .representers
+            .iter()
+            .flat_map(|r| r.capabilities().representation_kinds)
+            .collect();
+        v.sort_by_key(|k| format!("{k:?}"));
+        v.dedup();
+        v
+    }
+
     /// Run one analysis.
     pub fn run(
         &mut self,

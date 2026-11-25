@@ -16,6 +16,31 @@
 //! CE enforces the grant on every operation and records every decision.
 //! Possession of audio is never authorization.
 //!
+//! **Purpose binding (Phase 8.4).** Every grant names a [`PurposeRef`]: a
+//! short, host-defined, opaque token such as `accessibility.voice-notes`
+//! (the plan's "operational purpose note"). Every request names its purpose
+//! too, and a mismatch is denied. CE does not interpret purposes. The token
+//! format excludes free text, so no consent wording or personal data fits.
+//!
+//! **Decisions (Phase 8.4 reconciliation).** The architecture's decision
+//! names map onto [`PolicyDecision`] and [`DenyReason`] as follows:
+//!
+//! | Architecture | Contract |
+//! |---|---|
+//! | Allowed | `Allow { grant }` |
+//! | Denied | `Deny { Restricted \| UnknownGrant \| LocalityNotPermitted }` |
+//! | Expired | `Deny { GrantExpired \| GrantExhausted }` |
+//! | Revoked | `Deny { GrantRevoked }` |
+//! | ScopeMismatch | `Deny { ScopeNotGranted }` |
+//! | SubjectMismatch | `Deny { SubjectMismatch \| SessionMismatch }` |
+//! | PurposeMismatch | `Deny { PurposeMismatch }` (8.4) |
+//! | ProfileStateMismatch | `Deny { ProfileNotActive }` |
+//! | InvalidGrant | `Deny { InvalidGrant }` (8.4) |
+//! | PolicyUnavailable | `Deny { PolicyUnavailable }` (8.4) |
+//!
+//! There is no permissive fallback: anything not explicitly allowed is
+//! denied.
+//!
 //! [`ConsentPurpose::VoiceProfile`]: crate::privacy::ConsentPurpose::VoiceProfile
 
 use std::collections::BTreeSet;
@@ -23,7 +48,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::error::CeError;
-use crate::ids::{SessionId, VoiceGrantId};
+use crate::ids::{CorrelationId, SessionId, VoiceGrantId};
 use crate::time::WallTime;
 
 use super::common::{SubjectRef, codes};
@@ -76,6 +101,74 @@ impl VoiceScope {
     ];
 }
 
+/// A host-defined purpose token (Phase 8.4): 1..=64 chars of
+/// `[a-z0-9._-]`, starting with a letter. It is opaque to CE and compared
+/// exactly. The format excludes spaces, upper case, `@` and `+`, so neither
+/// consent wording nor e-mail addresses or phone numbers fit.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PurposeRef(String);
+
+impl PurposeRef {
+    /// Most characters.
+    pub const MAX_LEN: usize = 64;
+
+    /// Validate.
+    pub fn parse(s: &str) -> Result<Self, CeError> {
+        let ok = !s.is_empty()
+            && s.len() <= Self::MAX_LEN
+            && s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c));
+        if !ok {
+            return Err(CeError::invalid_input(
+                codes::INPUT_INVALID,
+                "purpose must be 1..=64 chars of [a-z0-9._-] starting with a letter",
+            ));
+        }
+        Ok(Self(s.to_string()))
+    }
+
+    /// The token.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PurposeRef {
+    type Error = CeError;
+    fn try_from(s: String) -> Result<Self, CeError> {
+        Self::parse(&s)
+    }
+}
+
+impl From<PurposeRef> for String {
+    fn from(p: PurposeRef) -> String {
+        p.0
+    }
+}
+
+/// Who asks, under which grant and for which purpose (Phase 8.4). Every
+/// lifecycle operation takes one; the time of the request is taken from
+/// CE's own clock, never from the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestContext {
+    /// Subject the operation concerns (host-provided, opaque; CE cannot
+    /// check who is behind it).
+    pub subject: SubjectRef,
+    /// Session whose `voice_profile` consent is required.
+    pub session: SessionId,
+    /// Grant presented.
+    pub grant: VoiceGrantId,
+    /// Purpose presented; must equal the grant's.
+    pub purpose: PurposeRef,
+    /// Correlation id for audit.
+    pub correlation: CorrelationId,
+}
+
+/// Version of the grant record schema (Phase 8.4).
+pub const GRANT_SCHEMA_VERSION: u32 = 1;
+
 /// A request to issue a grant (the host attests the consent behind it).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GrantRequest {
@@ -85,6 +178,8 @@ pub struct GrantRequest {
     pub session: SessionId,
     /// Scopes (1..=12, unique).
     pub scopes: BTreeSet<VoiceScope>,
+    /// Purpose the consent was given for (Phase 8.4).
+    pub purpose: PurposeRef,
     /// Opaque reference to whoever gave consent (1..=128 chars of
     /// `[A-Za-z0-9._:-]`; never a raw personal identifier).
     pub granted_by: SubjectRef,
@@ -132,12 +227,16 @@ pub enum GrantStatus {
 pub struct VoiceGrant {
     /// Id.
     pub id: VoiceGrantId,
+    /// Record schema version ([`GRANT_SCHEMA_VERSION`], Phase 8.4).
+    pub schema_version: u32,
     /// Subject.
     pub subject: SubjectRef,
     /// Session.
     pub session: SessionId,
     /// Scopes.
     pub scopes: BTreeSet<VoiceScope>,
+    /// Purpose (Phase 8.4).
+    pub purpose: PurposeRef,
     /// Attesting party (opaque).
     pub granted_by: SubjectRef,
     /// Issued at.
@@ -153,6 +252,30 @@ pub struct VoiceGrant {
 }
 
 impl VoiceGrant {
+    /// Well-formed (Phase 8.4): supported schema version, at least one
+    /// scope, expiry after issue, at most [`MAX_GRANT_TTL_MS`] long, uses
+    /// within the limit, revocation not before issue. A malformed grant is
+    /// never used: policy denies it as `invalid_grant`.
+    pub fn validate(&self) -> Result<(), CeError> {
+        let issued = self.granted_at.unix_nanos();
+        let expires = self.expires_at.unix_nanos();
+        let ok = self.schema_version == GRANT_SCHEMA_VERSION
+            && !self.scopes.is_empty()
+            && expires > issued
+            && expires - issued <= MAX_GRANT_TTL_MS * 1_000_000
+            && self
+                .max_uses
+                .is_none_or(|m| (1..=1_000_000).contains(&m) && self.uses <= m)
+            && self.revoked_at.is_none_or(|r| r.unix_nanos() >= issued);
+        if !ok {
+            return Err(CeError::invalid_input(
+                codes::INPUT_INVALID,
+                "the grant record is malformed",
+            ));
+        }
+        Ok(())
+    }
+
     /// Status at `now`. Revocation wins over expiry and exhaustion.
     pub fn status_at(&self, now: WallTime) -> GrantStatus {
         if self.revoked_at.is_some() {
@@ -192,8 +315,17 @@ pub enum DenyReason {
     /// The adapter's locality is not permitted.
     LocalityNotPermitted,
     /// The operation is restricted in Phase 8 (persistence, real creation,
-    /// identity verification, live identification).
+    /// identity verification, live identification), or is not one the
+    /// policy explicitly allows (default deny).
     Restricted,
+    /// The request's purpose differs from the grant's (Phase 8.4).
+    PurposeMismatch,
+    /// The grant record is malformed or of an unsupported version
+    /// (Phase 8.4).
+    InvalidGrant,
+    /// A policy input (consent source, grant store) could not be read; the
+    /// policy fails closed (Phase 8.4).
+    PolicyUnavailable,
 }
 
 /// A policy decision (audited as an operational event).

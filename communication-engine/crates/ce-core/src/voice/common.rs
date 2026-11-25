@@ -40,6 +40,24 @@ pub mod codes {
     pub const CAPACITY_EXHAUSTED: &str = "voice.capacity_exhausted";
     /// Profile data failed its integrity check.
     pub const INTEGRITY_MISMATCH: &str = "voice.integrity_mismatch";
+    /// The profile does not exist, was erased, belongs to another subject or
+    /// is being erased. One code for all of these, so ids cannot be probed
+    /// (Phase 8.4; the audit record keeps the precise reason).
+    pub const PROFILE_UNAVAILABLE: &str = "voice.profile_unavailable";
+    /// The enrollment does not exist, has ended or belongs to another
+    /// subject (Phase 8.4).
+    pub const ENROLLMENT_UNAVAILABLE: &str = "voice.enrollment_unavailable";
+    /// The profile changed since the caller read it (Phase 8.4).
+    pub const VERSION_CONFLICT: &str = "voice.version_conflict";
+    /// Scripted or synthetic data cannot become real biometric data
+    /// (Phase 8.4).
+    pub const TEST_DATA_REFUSED: &str = "voice.test_data_refused";
+    /// A store operation failed; nothing was reported as done (Phase 8.4).
+    pub const STORE_FAILED: &str = "voice.store_failed";
+    /// The operation was cancelled (Phase 8.4).
+    pub const CANCELLED: &str = "voice.cancelled";
+    /// The deadline passed (Phase 8.4).
+    pub const DEADLINE_EXCEEDED: &str = "voice.deadline_exceeded";
 }
 
 /// An opaque, host-defined reference to the person whose voice is concerned.

@@ -1,5 +1,6 @@
 //! Communication Engine voice intelligence (Phase 8.2 analysis foundation,
-//! Phase 8.3 representation integrity and characterization comparison).
+//! Phase 8.3 representation integrity and characterization comparison,
+//! Phase 8.4 policy, grants, enrollment, profiles and erasure).
 //!
 //! **Model-free and deterministic.** Everything here is signal processing on
 //! a bounded clip:
@@ -20,14 +21,20 @@
 //!   (labelled scripted, never real capability);
 //! * [`synth`]: synthetic voice-like test signals (not speech).
 //!
-//! **Not here.** Grants, profiles, enrollment, the job service, runtime
-//! integration, voice creation and any model. Nothing is logged, stored or
+//! * [`lifecycle`] (Phase 8.4): default-deny policy, grants, explicit
+//!   enrollment, managed profiles with versioned updates, CE-managed
+//!   erasure and a bounded privacy-safe audit log, over bounded in-memory
+//!   reference stores (not durable).
+//!
+//! **Not here.** The job service, runtime integration, identification,
+//! search, verification, voice creation, persistence and any model. Nothing is logged, stored or
 //! sent anywhere. Accuracy on real speech is **not validated**.
 
 pub mod analyzer;
 pub mod characterization;
 pub mod clip;
 pub mod features;
+pub mod lifecycle;
 pub mod pipeline;
 pub mod quality;
 pub mod representation;
@@ -37,6 +44,7 @@ pub mod synth;
 
 pub use analyzer::{AnalysisInputs, AnalyzerError, DspAnalyzer, VoiceAnalyzer};
 pub use clip::{Budget, CancelToken, Interrupt, MonoClip};
+pub use lifecycle::{LifecycleDeps, LifecycleLimits, VoiceLifecycle};
 pub use pipeline::{AnalysisDiagnostics, AnalysisPipeline, AnalysisReport};
 pub use representation::{Representer, StatsExtractionConfig, StatsRepresenter};
 pub use similarity::{Comparator, CosineComparator, cosine};

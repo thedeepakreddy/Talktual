@@ -27,18 +27,22 @@
 //! * [`similarity`]: comparisons and consistency (not verification);
 //! * [`policy`]: scopes, grants, decisions;
 //! * [`profile`]: profiles and their lifecycle;
-//! * [`enrollment`]: the enrollment state machine;
+//! * [`enrollment`]: the enrollment state machine and outcome classes;
+//! * [`erasure`]: the erasure workflow and its report (Phase 8.4);
+//! * [`audit`]: privacy-safe audit records (Phase 8.4);
 //! * [`creation`]: creation and adaptation contracts;
 //! * [`capability`]: honest adapter capabilities;
 //! * [`event`]: job states, events, counters, status.
 
 pub mod analysis;
+pub mod audit;
 pub mod capability;
 pub mod characteristic;
 pub mod common;
 pub mod config;
 pub mod creation;
 pub mod enrollment;
+pub mod erasure;
 pub mod event;
 pub mod policy;
 pub mod profile;
@@ -49,6 +53,7 @@ pub use analysis::{
     AnalysisOptions, AnalysisRequest, AnalysisStatus, ClipFormat, InputProvenance, InputQuality,
     InputSource, QualityIssue, QualityVerdict, RejectionReason, VoiceAnalysis,
 };
+pub use audit::{AUDIT_SCHEMA_VERSION, AuditSubsystem, VoiceAuditRecord};
 pub use capability::{ResourceRequirements, VoiceCapabilities, VoiceOperation};
 pub use characteristic::{
     CHARACTERIZATION_LIMITATIONS, Characteristic, CharacteristicComparison,
@@ -68,10 +73,17 @@ pub use creation::{
     ExtensionValue, ProsodySettings, VoiceCreationConfig,
 };
 pub use enrollment::{
-    EnrollmentFailure, EnrollmentRequest, EnrollmentRequirements, EnrollmentState, EnrollmentStatus,
+    EnrollmentFailure, EnrollmentOutcome, EnrollmentRequest, EnrollmentRequirements,
+    EnrollmentState, EnrollmentStatus,
+};
+pub use erasure::{
+    ErasureCause, ErasureState, MAX_ERASURE_TRACE, VoiceErasureReport, VoiceErasureTarget,
 };
 pub use event::{CancelReason, JobState, VoiceCounters, VoiceEvent, VoiceStatus};
-pub use policy::{DenyReason, GrantRequest, GrantStatus, PolicyDecision, VoiceGrant, VoiceScope};
+pub use policy::{
+    DenyReason, GRANT_SCHEMA_VERSION, GrantRequest, GrantStatus, PolicyDecision, PurposeRef,
+    RequestContext, VoiceGrant, VoiceScope,
+};
 pub use profile::{ProfileIntegrity, ProfileKind, ProfileProvenance, ProfileStatus, VoiceProfile};
 pub use representation::{
     Compatibility, IncompatibilityReason, Normalization, RepresentationKind, RepresentationMeta,

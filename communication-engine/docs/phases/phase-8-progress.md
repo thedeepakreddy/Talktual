@@ -24,8 +24,9 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.0 Reconnaissance and plan | done | `c5320eb` |
 | 8.1 Domain and contract foundation | done, verified; accepted by the user | `34ab35c` |
 | 8.2 Voice analysis foundation | done, verified; accepted by the user | `7399ab4` |
-| 8.3 Representation integrity and characterization comparison (scope A) | **done, verified** (evidence below) | the Phase 8.3 commit |
-| 8.4–8.9 | not started (awaiting authorization) | — |
+| 8.3 Representation integrity and characterization comparison (scope A) | done, verified; accepted by the user | `407219b` |
+| 8.4 Policy, grants, enrollment, profiles and erasure | **done, verified** (evidence below; report `phase-8-4-report.md`) | the Phase 8.4 commit |
+| 8.5–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists
 
@@ -348,3 +349,90 @@ search, identity verification or runtime code was added.
 * All evidence remains synthetic; accuracy on real speech is not
   validated.
 * The fingerprint is non-cryptographic (D7).
+
+## Phase 8.4 — policy, grants, enrollment, profiles and erasure
+
+**Authorization.** The user authorized it on 2026-11-25 with the "Phase
+8.4 Architecture and Claude Authorization" document. Excluded:
+* identification, search, verification and biometric authentication;
+* cloning and generation;
+* live matching and automatic enrollment;
+* Talktual or runtime wiring, and phases 8.5–8.7;
+* persistence and cloud storage, external calls, downloads and new
+  dependencies.
+
+**Full report.** `phase-8-4-report.md` covers the architecture, state and
+data-flow diagrams, policy and grant semantics, the enrollment and
+profile lifecycle, erasure semantics, storage limits, the threat model,
+the test matrix, measurements, limitations, deviations and decisions for
+review.
+
+### Implemented (summary)
+
+* **Contracts (`ce-core::voice`, additive):**
+  * policy: `PurposeRef`, `RequestContext`, `GRANT_SCHEMA_VERSION`,
+    `VoiceGrant::{schema_version, purpose, validate}`, and the deny
+    reasons `purpose_mismatch`, `invalid_grant` and `policy_unavailable`;
+  * enrollment: the failure reasons `not_authorized`,
+    `invalid_representation`, `test_data_refused` and `store_failed`, and
+    `EnrollmentOutcome`;
+  * `erasure` module: target, cause, state machine and report;
+  * `audit` module: `VoiceAuditRecord` and `AuditSubsystem`;
+  * the events `authorization`, `profile_read`, `profile_update_refused`
+    and `erasure`;
+  * the id `VoiceErasureId`, and 7 error codes.
+* **`ce-voice::lifecycle`:**
+  * `policy` (`evaluate`, `ConsentSource`) and `store` (traits plus
+    bounded in-memory stores);
+  * `audit` (bounded ring);
+  * the `VoiceLifecycle` coordinator: grants, enrollment, profiles and
+    erasure;
+  * Phase 1 `DataErasure`.
+* **Pipeline and benchmark:** `AnalysisPipeline::representation_kinds`, and
+  the `lifecycle_bench` example.
+* **`verify.sh`:** the voice step label now covers 8.2–8.4, and the step
+  also runs `lifecycle_bench`. Nothing was removed.
+* **Phase 1 contracts.** `ConsentPurpose` is unchanged, and no 8.1 scope
+  was added or redefined. The 8.1 fixture `voice_contracts.rs` gained the
+  two new required grant fields; no assertion changed.
+
+### Phase 8.4 evidence (run 2026-11-25)
+
+| Command | Result |
+|---|---|
+| `scripts/verify.sh` (fmt, clippy `-D warnings` all features, tests, rustdoc `-D warnings`, smoke examples, Phase 3–8 gates, cross targets iOS / Android / Windows MSVC / macOS + wasm32 all including `ce-voice`, `cargo deny`) | exit 0, "all gates passed" (9 min 42 s); 5 cross-target checks, none skipped |
+| tests, default features | **518 passed, 0 failed** (8.3: 469 + 49 new) |
+| tests, all features | **525 passed, 0 failed** (8.3: 476 + 49) |
+| voice step (release `ce-voice` tests, `voice_bench`, `lifecycle_bench`) | 75 passed; both benchmarks ran |
+| `cargo +1.85.0 test --workspace --all-targets` | **518 passed, 0 failed** |
+| `cargo +1.85.0 check --workspace --all-targets --all-features` | ok |
+| lifecycle suites, release ×5 | 5/5 runs, 43/43 each |
+| erasure, profile and enrollment race suites, release ×20 | 20/20 runs clean |
+| new tests | 49: ce-core contracts 6; ce-voice lifecycle policy 8, enrollment 10, profiles 9, erasure 11, privacy/resources 5 |
+| dependencies | `Cargo.lock` unchanged; `cargo tree -p ce-voice`: `ce-core` and `ce-audio-intel` only; `cargo deny`: advisories, bans, licenses, sources ok |
+| Talktual gates | not run: no Talktual or bridge code changed |
+
+**Measurements** are in `phase-8-4-report.md` §12 (from `lifecycle_bench`).
+In summary:
+* about 7.5 ms per enrollment of a 2 s sample (the DSP analysis
+  dominates);
+* about 12 µs per profile read;
+* erasure of 64 profiles in about 0.12 ms, and revocation of a grant
+  anchoring 64 profiles in about 0.19 ms.
+
+### Phase 8.4 decisions for review
+
+These are listed in `phase-8-4-report.md` §15. In short:
+1. Grant revocation erases anchored profiles (8.1 contract, plan §11 and
+   Phase 1 governance).
+2. The purpose is an opaque token.
+3. Enrollment takes the best sample without averaging.
+4. One open enrollment per subject, and a per-subject profile limit.
+5. Sample-rate compatibility (still open from 8.3).
+6. No automatic retry of blocked erasures.
+
+Also proposed and **not done**: the Phase 1 `ConsentPurpose::VoiceProfile`
+doc comment still reads "Reserved: CE implements no voice enrollment". It
+was left untouched so as not to edit the Phase 1 contract; a wording
+update is proposed. `docs/architecture/privacy.md` has a Phase 8.4 status
+note.

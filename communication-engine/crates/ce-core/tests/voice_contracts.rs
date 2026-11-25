@@ -691,9 +691,11 @@ fn consistency_verdicts_follow_the_scores() {
 fn grant(scopes: &[VoiceScope]) -> VoiceGrant {
     VoiceGrant {
         id: VoiceGrantId::from_uuid(uid(9)),
+        schema_version: GRANT_SCHEMA_VERSION,
         subject: subject("subj-1"),
         session: SessionId::from_uuid(uid(2)),
         scopes: scopes.iter().copied().collect(),
+        purpose: PurposeRef::parse("test.purpose").unwrap(),
         granted_by: subject("consent-record-77"),
         granted_at: WallTime::from_unix_nanos(1_000),
         expires_at: WallTime::from_unix_nanos(10_000),
@@ -709,6 +711,7 @@ fn grants_are_scoped_bounded_and_revocation_wins() {
         subject: subject("subj-1"),
         session: SessionId::from_uuid(uid(2)),
         scopes: [VoiceScope::Analyze].into_iter().collect(),
+        purpose: PurposeRef::parse("test.purpose").unwrap(),
         granted_by: subject("consent-record-77"),
         ttl_ms: 60_000,
         max_uses: None,

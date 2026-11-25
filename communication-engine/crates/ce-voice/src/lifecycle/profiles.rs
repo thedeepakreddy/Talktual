@@ -1,0 +1,785 @@
+//! Managed profile lifecycle (Phase 8.4).
+//!
+//! ```text
+//! Active ──suspend / anchor grant expired or exhausted──▶ Suspended
+//! Suspended ──reactivate (modify_profile; anchor moves to that grant)──▶ Active
+//! Active | Suspended ──erasure──▶ (record removed; tombstone: Deleted | Revoked | Expired)
+//! ```
+//!
+//! * **Access is by explicit id under a grant for the same subject.** An id
+//!   alone authorizes nothing. Unknown, erased, blocked and other subjects'
+//!   ids all give `voice.profile_unavailable`; only the audit record says
+//!   which.
+//! * **Enumeration** lists only the grant's own subject's profiles, bounded
+//!   by `LifecycleLimits::max_list`. There is no search and no lookup by
+//!   voice.
+//! * **Every change is versioned and compare-and-swap.** A caller passes
+//!   the version it read, and a stale version gets `voice.version_conflict`
+//!   (no silent lost update). A missing record is never written back (no
+//!   resurrection). Old versions are not kept: the record is replaced, so
+//!   no biometric history accumulates.
+//! * **Update** is candidate-based:
+//!   1. analyse a new sample outside the commit lock (the update is
+//!      registered as pending work that erasure and revocation cancel);
+//!   2. validate it (kinds, real implementation, compatibility with the
+//!      current representations, and the Phase 8.3 characterization update
+//!      rules);
+//!   3. recheck the policy, state and version;
+//!   4. replace atomically.
+//!
+//!   On any failure the previous version stays as it was.
+//! * **Integrity.** Each read checks the record:
+//!   * the profile contract;
+//!   * the non-cryptographic fingerprint;
+//!   * that values match their summaries.
+//!
+//!   A record that fails is blocked and reported (`voice.integrity_mismatch`),
+//!   never returned.
+
+use ce_core::CeError;
+use ce_core::ids::VoiceProfileId;
+use ce_core::time::WallTime;
+use ce_core::voice::common::codes;
+use ce_core::voice::{
+    AnalysisRequest, AuditSubsystem, DenyReason, EnrollmentState, ErasureCause, GrantStatus,
+    ProfileKind, ProfileStatus, RequestContext, VoiceErasureTarget, VoiceEvent, VoiceProfile,
+    VoiceRepresentation, VoiceScope,
+};
+
+use crate::clip::Budget;
+
+use super::enroll::{SampleVerdict, check_sample, judge_sample};
+use super::policy::ProfileRequirement;
+use super::store::ProfileRecord;
+use super::{
+    PendingUpdate, State, SweepReport, VoiceLifecycle, not_authorized, store_failed, unavailable,
+};
+
+/// One entry of a subject's profile list (metadata only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileListing {
+    /// Id.
+    pub id: VoiceProfileId,
+    /// Status.
+    pub status: ProfileStatus,
+    /// Version.
+    pub version: u32,
+    /// Kind.
+    pub kind: ProfileKind,
+    /// Created at.
+    pub created_at: WallTime,
+    /// Expires at.
+    pub expires_at: Option<WallTime>,
+}
+
+fn version_conflict() -> CeError {
+    CeError::invalid_input(
+        codes::VERSION_CONFLICT,
+        "the profile changed since it was read",
+    )
+}
+
+impl VoiceLifecycle {
+    fn check_record(&self, rec: &ProfileRecord) -> Result<(), CeError> {
+        let r = &self.settings.resources;
+        rec.profile.validate(r.max_representations_per_profile)?;
+        let consistent = rec.values.len() == rec.profile.representations.len()
+            && rec
+                .values
+                .iter()
+                .zip(&rec.profile.representations)
+                .all(|(v, s)| v.summary() == *s && v.validate(r.max_representation_dims).is_ok());
+        if !consistent {
+            return Err(CeError::invalid_input(
+                codes::INTEGRITY_MISMATCH,
+                "profile values do not match their summaries",
+            ));
+        }
+        Ok(())
+    }
+
+    fn deny_profile(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        scope: VoiceScope,
+        id: VoiceProfileId,
+        reason: DenyReason,
+    ) {
+        self.audit(
+            st,
+            Some(ctx.correlation),
+            AuditSubsystem::Profiles,
+            VoiceEvent::Authorization {
+                scope,
+                grant: ctx.grant,
+                profile: Some(id),
+                denied: Some(reason),
+            },
+        );
+    }
+
+    /// Load a profile for `ctx` (see the module docs); applies retention
+    /// and anchor-grant status first.
+    fn load(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        scope: VoiceScope,
+        id: VoiceProfileId,
+    ) -> Result<ProfileRecord, CeError> {
+        if st.blocked.contains(&id) {
+            self.deny_profile(st, ctx, scope, id, DenyReason::ProfileNotActive);
+            return Err(unavailable());
+        }
+        let Some(rec) = st.profiles.get(id).map_err(|e| store_failed(&e))? else {
+            return Err(unavailable());
+        };
+        if rec.profile.subject != ctx.subject {
+            self.deny_profile(st, ctx, scope, id, DenyReason::SubjectMismatch);
+            return Err(unavailable());
+        }
+        if let Err(e) = self.check_record(&rec) {
+            st.blocked.insert(id);
+            self.audit(
+                st,
+                Some(ctx.correlation),
+                AuditSubsystem::Profiles,
+                VoiceEvent::ProfileUpdateRefused {
+                    profile: id,
+                    code: codes::INTEGRITY_MISMATCH.into(),
+                },
+            );
+            return Err(CeError::invalid_input(
+                codes::INTEGRITY_MISMATCH,
+                "profile integrity check failed",
+            )
+            .with_context("detail", e.code().to_string()));
+        }
+        self.refresh(st, rec, Some(ctx))?.ok_or_else(unavailable)
+    }
+
+    /// Apply retention and the anchor grant's status: an expired profile is
+    /// erased, an anchor revoked is erased, an anchor expired or exhausted
+    /// suspends an active profile. `None`: erased.
+    fn refresh(
+        &self,
+        st: &mut State,
+        rec: ProfileRecord,
+        ctx: Option<&RequestContext>,
+    ) -> Result<Option<ProfileRecord>, CeError> {
+        let now = self.now();
+        let corr = ctx.map(|c| c.correlation);
+        let id = rec.profile.id;
+        if rec.profile.expires_at.is_some_and(|t| now >= t) {
+            self.run_erasure(
+                st,
+                VoiceErasureTarget::Profile { profile: id },
+                ErasureCause::RetentionExpired,
+                corr,
+            );
+            return Ok(None);
+        }
+        let anchor = st.grants.get(rec.anchor).map_err(|e| store_failed(&e))?;
+        let anchor_status = anchor.map(|g| g.status_at(now));
+        if anchor_status == Some(GrantStatus::Revoked) {
+            self.run_erasure(
+                st,
+                VoiceErasureTarget::Profile { profile: id },
+                ErasureCause::GrantRevoked,
+                corr,
+            );
+            return Ok(None);
+        }
+        if rec.profile.status == ProfileStatus::Active && anchor_status != Some(GrantStatus::Active)
+        {
+            let mut next = rec.clone();
+            next.profile.status = rec.profile.status.transition(ProfileStatus::Suspended)?;
+            next.profile.version = rec
+                .profile
+                .version
+                .checked_add(1)
+                .ok_or_else(version_conflict)?;
+            next.profile.seal();
+            st.profiles
+                .replace(next.clone(), rec.profile.version)
+                .map_err(|e| store_failed(&e))?;
+            self.audit(
+                st,
+                corr,
+                AuditSubsystem::Profiles,
+                VoiceEvent::Profile {
+                    profile: id,
+                    status: ProfileStatus::Suspended,
+                    version: next.profile.version,
+                },
+            );
+            return Ok(Some(next));
+        }
+        Ok(Some(rec))
+    }
+
+    fn require(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        scope: VoiceScope,
+        rec: &ProfileRecord,
+        req: ProfileRequirement,
+    ) -> Result<(), CeError> {
+        let ok = match req {
+            ProfileRequirement::None => true,
+            ProfileRequirement::HoldsData(_) => rec.profile.status.holds_data(),
+            ProfileRequirement::Active(_) => rec.profile.status == ProfileStatus::Active,
+            ProfileRequirement::Suspended(_) => rec.profile.status == ProfileStatus::Suspended,
+        };
+        if !ok {
+            self.deny_profile(st, ctx, scope, rec.profile.id, DenyReason::ProfileNotActive);
+            return Err(not_authorized(DenyReason::ProfileNotActive));
+        }
+        Ok(())
+    }
+
+    /// Read a profile's metadata (summaries, characterization, provenance;
+    /// no representation values). Scope `read_profile`.
+    pub fn profile(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+    ) -> Result<VoiceProfile, CeError> {
+        let mut st = self.lock()?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ReadProfile,
+            ProfileRequirement::None,
+            Some(id),
+            true,
+        )?;
+        let rec = self.load(&mut st, ctx, VoiceScope::ReadProfile, id)?;
+        let s = rec.profile.status;
+        self.require(
+            &mut st,
+            ctx,
+            VoiceScope::ReadProfile,
+            &rec,
+            ProfileRequirement::HoldsData(s),
+        )?;
+        self.audit(
+            &mut st,
+            Some(ctx.correlation),
+            AuditSubsystem::Profiles,
+            VoiceEvent::ProfileRead {
+                profile: id,
+                with_values: false,
+            },
+        );
+        Ok(rec.profile)
+    }
+
+    /// Read an active profile's representation values (biometric). Scopes
+    /// `read_profile` and `extract_representation`.
+    pub fn profile_representations(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+    ) -> Result<Vec<VoiceRepresentation>, CeError> {
+        let mut st = self.lock()?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ReadProfile,
+            ProfileRequirement::None,
+            Some(id),
+            false,
+        )?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ExtractRepresentation,
+            ProfileRequirement::None,
+            Some(id),
+            true,
+        )?;
+        let rec = self.load(&mut st, ctx, VoiceScope::ExtractRepresentation, id)?;
+        let s = rec.profile.status;
+        self.require(
+            &mut st,
+            ctx,
+            VoiceScope::ExtractRepresentation,
+            &rec,
+            ProfileRequirement::Active(s),
+        )?;
+        self.audit(
+            &mut st,
+            Some(ctx.correlation),
+            AuditSubsystem::Profiles,
+            VoiceEvent::ProfileRead {
+                profile: id,
+                with_values: true,
+            },
+        );
+        Ok(rec.values)
+    }
+
+    /// List the caller's subject's profiles (metadata only), at most
+    /// `limit` (1..=`max_list`), ordered by id. Scope `read_profile`.
+    /// Returns the page and whether more exist.
+    pub fn list_profiles(
+        &self,
+        ctx: &RequestContext,
+        limit: u32,
+    ) -> Result<(Vec<ProfileListing>, bool), CeError> {
+        if limit == 0 || limit > self.limits.max_list {
+            return Err(CeError::invalid_input(
+                codes::INPUT_INVALID,
+                "list limit out of range",
+            ));
+        }
+        let mut st = self.lock()?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ReadProfile,
+            ProfileRequirement::None,
+            None,
+            true,
+        )?;
+        let mut out = Vec::new();
+        let mut more = false;
+        for id in st.profiles.ids().map_err(|e| store_failed(&e))? {
+            if st.blocked.contains(&id) {
+                continue;
+            }
+            let Some(rec) = st.profiles.get(id).map_err(|e| store_failed(&e))? else {
+                continue;
+            };
+            if rec.profile.subject != ctx.subject || self.check_record(&rec).is_err() {
+                continue;
+            }
+            let Some(rec) = self.refresh(&mut st, rec, Some(ctx))? else {
+                continue;
+            };
+            if out.len() == limit as usize {
+                more = true;
+                break;
+            }
+            out.push(ProfileListing {
+                id,
+                status: rec.profile.status,
+                version: rec.profile.version,
+                kind: rec.profile.kind,
+                created_at: rec.profile.created_at,
+                expires_at: rec.profile.expires_at,
+            });
+        }
+        Ok((out, more))
+    }
+
+    fn change_status(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        expected_version: u32,
+        to: ProfileStatus,
+    ) -> Result<VoiceProfile, CeError> {
+        let mut st = self.lock()?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ModifyProfile,
+            ProfileRequirement::None,
+            Some(id),
+            true,
+        )?;
+        let rec = self.load(&mut st, ctx, VoiceScope::ModifyProfile, id)?;
+        let s = rec.profile.status;
+        let req = match to {
+            ProfileStatus::Suspended => ProfileRequirement::Active(s),
+            _ => ProfileRequirement::Suspended(s),
+        };
+        self.require(&mut st, ctx, VoiceScope::ModifyProfile, &rec, req)?;
+        if rec.profile.version != expected_version {
+            return Err(version_conflict());
+        }
+        let mut next = rec.clone();
+        next.profile.status = rec.profile.status.transition(to)?;
+        next.profile.version = rec
+            .profile
+            .version
+            .checked_add(1)
+            .ok_or_else(version_conflict)?;
+        if to == ProfileStatus::Active {
+            // The reactivating grant becomes the anchor: its revocation now
+            // erases the profile, its expiry suspends it.
+            next.anchor = ctx.grant;
+        }
+        next.profile.seal();
+        st.profiles
+            .replace(next.clone(), expected_version)
+            .map_err(|e| {
+                if e.code() == codes::VERSION_CONFLICT || e.code() == codes::PROFILE_UNAVAILABLE {
+                    e
+                } else {
+                    store_failed(&e)
+                }
+            })?;
+        self.audit(
+            &mut st,
+            Some(ctx.correlation),
+            AuditSubsystem::Profiles,
+            VoiceEvent::Profile {
+                profile: id,
+                status: to,
+                version: next.profile.version,
+            },
+        );
+        Ok(next.profile)
+    }
+
+    /// Suspend an active profile (`modify_profile`). It keeps its data but
+    /// cannot be used until reactivated.
+    pub fn suspend_profile(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        expected_version: u32,
+    ) -> Result<VoiceProfile, CeError> {
+        self.change_status(ctx, id, expected_version, ProfileStatus::Suspended)
+    }
+
+    /// Reactivate a suspended profile (`modify_profile`, with a grant that
+    /// is active and not exhausted). The grant becomes the profile's
+    /// anchor.
+    pub fn reactivate_profile(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        expected_version: u32,
+    ) -> Result<VoiceProfile, CeError> {
+        self.change_status(ctx, id, expected_version, ProfileStatus::Active)
+    }
+
+    /// Update an active profile from one new sample (scopes `enroll` and
+    /// `modify_profile`). See the module docs. `budget.cancel` is the
+    /// operation's token: erasure or revocation cancels it.
+    pub fn update_profile(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        expected_version: u32,
+        sample: &AnalysisRequest,
+        budget: &Budget,
+    ) -> Result<VoiceProfile, CeError> {
+        let refuse = |st: &mut State, e: CeError| {
+            self.audit(
+                st,
+                Some(ctx.correlation),
+                AuditSubsystem::Profiles,
+                VoiceEvent::ProfileUpdateRefused {
+                    profile: id,
+                    code: e.code().to_string(),
+                },
+            );
+            e
+        };
+        // Phase A: admit and register as pending work.
+        let (ticket, kinds, reference) = {
+            let mut st = self.lock()?;
+            self.authorize(
+                &mut st,
+                ctx,
+                VoiceScope::ModifyProfile,
+                ProfileRequirement::None,
+                Some(id),
+                false,
+            )?;
+            self.authorize(
+                &mut st,
+                ctx,
+                VoiceScope::Enroll,
+                ProfileRequirement::None,
+                Some(id),
+                true,
+            )?;
+            let rec = self.load(&mut st, ctx, VoiceScope::Enroll, id)?;
+            let s = rec.profile.status;
+            self.require(
+                &mut st,
+                ctx,
+                VoiceScope::Enroll,
+                &rec,
+                ProfileRequirement::Active(s),
+            )?;
+            if rec.profile.version != expected_version {
+                return Err(refuse(&mut st, version_conflict()));
+            }
+            let kinds: Vec<_> = rec.values.iter().map(|v| v.meta.kind).collect();
+            check_sample(ctx, sample, &kinds).map_err(|e| refuse(&mut st, e))?;
+            if st.pending.len() >= self.limits.max_pending_updates {
+                self.audit(
+                    &mut st,
+                    Some(ctx.correlation),
+                    AuditSubsystem::Profiles,
+                    VoiceEvent::CapacityRefused {
+                        limit: "max_pending_updates".into(),
+                    },
+                );
+                return Err(CeError::new(
+                    ce_core::ErrorCategory::QueueSaturated,
+                    codes::CAPACITY_EXHAUSTED,
+                    "too many profile updates in flight",
+                ));
+            }
+            let ticket = st.next_ticket;
+            st.next_ticket += 1;
+            st.pending.insert(
+                ticket,
+                PendingUpdate {
+                    profile: id,
+                    grant: ctx.grant,
+                    subject: ctx.subject.clone(),
+                    session: ctx.session,
+                    token: budget.cancel.clone(),
+                },
+            );
+            (ticket, kinds, rec.values)
+        };
+
+        // Phase B: analyse (no commit lock held).
+        let result = match self.pipeline.lock() {
+            Ok(mut p) => p.run(sample, self.ids.as_ref(), self.clock.monotonic(), budget),
+            Err(_) => Err(CeError::internal(
+                codes::STORE_FAILED,
+                "the analysis pipeline is unusable",
+            )),
+        };
+
+        // Phase C: validate, recheck, compare-and-swap.
+        let mut st = self.lock()?;
+        if st.pending.remove(&ticket).is_none() {
+            // Cancelled by erasure or revocation meanwhile.
+            return Err(refuse(
+                &mut st,
+                CeError::new(
+                    ce_core::ErrorCategory::Cancelled,
+                    codes::CANCELLED,
+                    "the update was cancelled",
+                ),
+            ));
+        }
+        let report = result.map_err(|e| refuse(&mut st, e))?;
+        let accepted = match judge_sample(
+            report,
+            &kinds,
+            &reference,
+            self.settings.resources.max_representation_dims,
+            budget,
+        ) {
+            SampleVerdict::Accept(a) => a,
+            SampleVerdict::Unusable => {
+                return Err(refuse(
+                    &mut st,
+                    CeError::invalid_input(
+                        codes::INPUT_INVALID,
+                        "the sample failed the quality gates",
+                    ),
+                ));
+            }
+            SampleVerdict::End(state, failure) => {
+                let e = match (state, failure) {
+                    (EnrollmentState::Cancelled, _) => CeError::new(
+                        ce_core::ErrorCategory::Cancelled,
+                        codes::CANCELLED,
+                        "the update was cancelled",
+                    ),
+                    (_, Some(ce_core::voice::EnrollmentFailure::DeadlineExceeded)) => CeError::new(
+                        ce_core::ErrorCategory::Timeout,
+                        codes::DEADLINE_EXCEEDED,
+                        "the update's deadline passed",
+                    ),
+                    (_, Some(ce_core::voice::EnrollmentFailure::TestDataRefused)) => {
+                        CeError::invalid_input(
+                            codes::TEST_DATA_REFUSED,
+                            "scripted output cannot update a real profile",
+                        )
+                    }
+                    (_, Some(ce_core::voice::EnrollmentFailure::InvalidRepresentation)) => {
+                        CeError::invalid_input(
+                            codes::INCOMPATIBLE,
+                            "the new representations are malformed or incompatible with the profile",
+                        )
+                    }
+                    _ => CeError::invalid_input(
+                        codes::INPUT_INVALID,
+                        "the sample could not be analysed",
+                    ),
+                };
+                return Err(refuse(&mut st, e));
+            }
+        };
+        // Recheck at the commit boundary.
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ModifyProfile,
+            ProfileRequirement::None,
+            Some(id),
+            false,
+        )?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::Enroll,
+            ProfileRequirement::None,
+            Some(id),
+            false,
+        )?;
+        let rec = self.load(&mut st, ctx, VoiceScope::Enroll, id)?;
+        let s = rec.profile.status;
+        self.require(
+            &mut st,
+            ctx,
+            VoiceScope::Enroll,
+            &rec,
+            ProfileRequirement::Active(s),
+        )?;
+        if rec.profile.version != expected_version {
+            return Err(refuse(&mut st, version_conflict()));
+        }
+        let characterization = match &rec.profile.characterization {
+            Some(old) => {
+                crate::characterization::update(old, &accepted.characterization)
+                    .map_err(|e| refuse(&mut st, e))?
+                    .characterization
+            }
+            None => accepted.characterization,
+        };
+        let mut next = rec.clone();
+        next.values = accepted.representations;
+        next.values
+            .sort_by_key(|v| kinds.iter().position(|k| *k == v.meta.kind));
+        next.profile.representations = next.values.iter().map(|v| v.summary()).collect();
+        next.profile.characterization = Some(characterization);
+        next.profile.provenance.samples = next.profile.provenance.samples.saturating_add(1);
+        next.profile.provenance.speech_ms = next
+            .profile
+            .provenance
+            .speech_ms
+            .saturating_add(accepted.speech_ms);
+        next.profile.version = rec
+            .profile
+            .version
+            .checked_add(1)
+            .ok_or_else(version_conflict)?;
+        next.profile.seal();
+        if let Err(e) = self.check_record(&next) {
+            return Err(refuse(&mut st, e));
+        }
+        if let Err(e) = st.profiles.replace(next.clone(), expected_version) {
+            let e = if e.code() == codes::VERSION_CONFLICT || e.code() == codes::PROFILE_UNAVAILABLE
+            {
+                e
+            } else {
+                store_failed(&e)
+            };
+            return Err(refuse(&mut st, e));
+        }
+        self.audit(
+            &mut st,
+            Some(ctx.correlation),
+            AuditSubsystem::Profiles,
+            VoiceEvent::Profile {
+                profile: id,
+                status: ProfileStatus::Active,
+                version: next.profile.version,
+            },
+        );
+        Ok(next.profile)
+    }
+
+    /// Delete one profile (`delete` scope): the erasure workflow.
+    pub fn delete_profile(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+    ) -> Result<ce_core::voice::VoiceErasureReport, CeError> {
+        self.erase(ctx, &VoiceErasureTarget::Profile { profile: id })
+    }
+
+    /// Host-level housekeeping:
+    /// * erase profiles whose retention ended;
+    /// * suspend profiles whose anchor grant expired or ran out;
+    /// * expire enrollments that waited too long;
+    /// * remove inactive grants that anchor nothing.
+    pub fn sweep(&self) -> Result<SweepReport, CeError> {
+        let mut st = self.lock()?;
+        let now = self.now();
+        let mut report = SweepReport::default();
+        for id in st.profiles.ids().map_err(|e| store_failed(&e))? {
+            if st.blocked.contains(&id) {
+                // Blocked records wait for a repeated erasure request.
+                continue;
+            }
+            let Some(rec) = st.profiles.get(id).map_err(|e| store_failed(&e))? else {
+                continue;
+            };
+            let (was_active, expired) = (
+                rec.profile.status == ProfileStatus::Active,
+                rec.profile.expires_at.is_some_and(|t| now >= t),
+            );
+            match self.refresh(&mut st, rec, None)? {
+                None if expired && st.blocked.contains(&id) => report.erasures_incomplete += 1,
+                None if expired => report.profiles_expired += 1,
+                None => {}
+                Some(r) if was_active && r.profile.status == ProfileStatus::Suspended => {
+                    report.profiles_suspended += 1
+                }
+                Some(_) => {}
+            }
+        }
+        let due: Vec<_> = st
+            .enrollments
+            .iter()
+            .filter(|(_, c)| {
+                c.status.state == EnrollmentState::AwaitingInput
+                    && now
+                        >= super::add_ms(c.last_activity, self.settings.resources.enrollment_ttl_ms)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in due {
+            if self
+                .terminate(&mut st, id, EnrollmentState::Expired, None, None)
+                .is_ok()
+            {
+                report.enrollments_expired += 1;
+            }
+        }
+        let mut anchors = std::collections::BTreeSet::new();
+        for id in st.profiles.ids().map_err(|e| store_failed(&e))? {
+            if let Ok(Some(r)) = st.profiles.get(id) {
+                anchors.insert(r.anchor);
+            }
+        }
+        let busy: std::collections::BTreeSet<_> = st
+            .enrollments
+            .values()
+            .map(|c| c.request.grant)
+            .chain(st.pending.values().map(|p| p.grant))
+            .collect();
+        for g in st.grants.ids().map_err(|e| store_failed(&e))? {
+            let Ok(Some(grant)) = st.grants.get(g) else {
+                continue;
+            };
+            if grant.status_at(now) != GrantStatus::Active
+                && !anchors.contains(&g)
+                && !busy.contains(&g)
+                && matches!(st.grants.remove(g), Ok(true))
+            {
+                report.grants_removed += 1;
+            }
+        }
+        Ok(report)
+    }
+}

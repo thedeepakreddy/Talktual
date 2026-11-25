@@ -13,9 +13,12 @@ use crate::ids::{
 use crate::privacy::DataClass;
 use crate::speech::Percentiles;
 
+use crate::ids::VoiceErasureId;
+
 use super::capability::VoiceOperation;
 use super::common::codes;
 use super::enrollment::{EnrollmentFailure, EnrollmentState};
+use super::erasure::{ErasureCause, ErasureState};
 use super::policy::{DenyReason, VoiceScope};
 use super::profile::ProfileStatus;
 use super::representation::RepresentationKind;
@@ -172,6 +175,42 @@ pub enum VoiceEvent {
         /// Which limit (operational name).
         limit: String,
     },
+    /// A lifecycle policy decision (Phase 8.4): scope, grant and profile
+    /// ids, and the denial reason (`None`: allowed).
+    Authorization {
+        /// Scope evaluated.
+        scope: VoiceScope,
+        /// Grant presented.
+        grant: VoiceGrantId,
+        /// Profile concerned.
+        profile: Option<VoiceProfileId>,
+        /// Denial reason.
+        denied: Option<DenyReason>,
+    },
+    /// A profile was read (Phase 8.4).
+    ProfileRead {
+        /// Profile.
+        profile: VoiceProfileId,
+        /// Whether representation values were returned (the values
+        /// themselves never appear in events).
+        with_values: bool,
+    },
+    /// A profile update was refused or failed (Phase 8.4).
+    ProfileUpdateRefused {
+        /// Profile.
+        profile: VoiceProfileId,
+        /// Error code.
+        code: String,
+    },
+    /// An erasure changed state (Phase 8.4).
+    Erasure {
+        /// Erasure.
+        erasure: VoiceErasureId,
+        /// Cause.
+        cause: ErasureCause,
+        /// New state.
+        state: ErasureState,
+    },
 }
 
 impl VoiceEvent {
@@ -193,6 +232,10 @@ impl VoiceEvent {
             VoiceEvent::Profile { .. } => "profile",
             VoiceEvent::Erased { .. } => "erased",
             VoiceEvent::CapacityRefused { .. } => "capacity_refused",
+            VoiceEvent::Authorization { .. } => "authorization",
+            VoiceEvent::ProfileRead { .. } => "profile_read",
+            VoiceEvent::ProfileUpdateRefused { .. } => "profile_update_refused",
+            VoiceEvent::Erasure { .. } => "erasure",
         }
     }
 }
