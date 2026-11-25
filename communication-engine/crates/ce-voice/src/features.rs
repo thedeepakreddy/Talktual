@@ -48,6 +48,14 @@ use crate::clip::{Budget, Interrupt, MonoClip};
 
 /// Hop between frames, ms.
 pub const HOP_MS: u32 = 10;
+/// Least frame duration, ms (frames are the next power of two in samples).
+pub const FRAME_MIN_MS: u32 = 32;
+/// Percentile of frame levels taken as the noise floor.
+pub const FLOOR_PERCENTILE: f32 = 0.10;
+/// Lowest frequency of the spectral centroid, Hz.
+pub const CENTROID_LO_HZ: f32 = 50.0;
+/// Highest frequency of the spectral centroid (or Nyquist), Hz.
+pub const CENTROID_HI_HZ: f32 = 8_000.0;
 /// Lowest f0 searched, Hz.
 pub const F0_MIN_HZ: f32 = 70.0;
 /// Highest f0 searched, Hz.
@@ -156,7 +164,7 @@ impl ClipFeatures {
 
 /// Frame length for a sample rate: the power of two ≥ 32 ms.
 pub fn frame_len(sample_rate: u32) -> usize {
-    ((sample_rate as usize * 32).div_ceil(1_000)).next_power_of_two()
+    ((sample_rate as usize * FRAME_MIN_MS as usize).div_ceil(1_000)).next_power_of_two()
 }
 
 /// Percentile (nearest rank) of a non-empty slice; `p` in [0, 1].
@@ -329,7 +337,7 @@ pub fn extract(clip: &MonoClip, budget: &Budget) -> Result<ClipFeatures, Interru
         (-120.0, -120.0)
     } else {
         (
-            percentile(&levels, 0.10),
+            percentile(&levels, FLOOR_PERCENTILE),
             levels.iter().copied().fold(f32::MIN, f32::max),
         )
     };
@@ -340,7 +348,7 @@ pub fn extract(clip: &MonoClip, budget: &Budget) -> Result<ClipFeatures, Interru
     let mut yin = Yin::new(rate, n);
     let (mut re, mut im) = (vec![0.0f32; n], vec![0.0f32; n]);
     let bins = n / 2 + 1;
-    let centroid_hi = 8_000.0f32.min(rate as f32 / 2.0);
+    let centroid_hi = CENTROID_HI_HZ.min(rate as f32 / 2.0);
     let mut ltas = vec![0.0f64; bins];
     let mut ltas_frames = 0u32;
     let mut frames = Vec::with_capacity(count);
@@ -359,7 +367,7 @@ pub fn extract(clip: &MonoClip, budget: &Budget) -> Result<ClipFeatures, Interru
         for k in 0..bins {
             let p = f64::from(re[k] * re[k] + im[k] * im[k]);
             let hz = k as f32 * rate as f32 / n as f32;
-            if (50.0..=centroid_hi).contains(&hz) {
+            if (CENTROID_LO_HZ..=centroid_hi).contains(&hz) {
                 num += f64::from(hz) * p;
                 den += p;
             }

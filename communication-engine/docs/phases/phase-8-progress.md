@@ -23,8 +23,9 @@ defaults D2–D7; D1 resolved as this local branch).
 |---|---|---|
 | 8.0 Reconnaissance and plan | done | `c5320eb` |
 | 8.1 Domain and contract foundation | done, verified; accepted by the user | `34ab35c` |
-| 8.2 Voice analysis foundation | **done, verified** (evidence below) | the Phase 8.2 commit |
-| 8.3–8.9 | not started (awaiting authorization) | — |
+| 8.2 Voice analysis foundation | done, verified; accepted by the user | `7399ab4` |
+| 8.3 Representation integrity and characterization comparison (scope A) | **done, verified** (evidence below) | the Phase 8.3 commit |
+| 8.4–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists
 
@@ -203,3 +204,147 @@ New crate **`crates/ce-voice`**. Its dependencies are the workspace crates
 * **No runtime integration yet.** The pipeline is a library call. There is
   no worker, no queue and no authorization check in 8.2.
 * **Wasm** compiles but is not exercised at runtime.
+
+## Phase 8.3 — representation integrity and characterization comparison
+
+**Authorization and scope.**
+* Authorized 2026-11-25 as scope **A**, after a reported conflict: the
+  authorization's "profile foundation" framing versus the plan, which puts
+  profiles in 8.4.
+* The extraction-configuration fingerprint was approved as an additive
+  contract change.
+* Explicitly excluded: profile management, registry or store, lifecycle
+  handling, enrollment, consent enforcement, erasure, runtime wiring and
+  anything else in 8.4.
+
+### Implemented
+
+**`ce-core::voice` (additive contract changes):**
+
+| Change | Detail |
+|---|---|
+| `RepresentationMeta::extraction_fingerprint` | 16 lowercase hex digits. `#[serde(default)]`, so pre-8.3 data deserializes, but an empty or malformed value **fails validation** (`voice.representation_invalid`) and never matches. It is included in `VoiceRepresentation::fingerprint` |
+| `extraction_fingerprint_ok` | format check |
+| `compatibility()` tightened | two new reasons: `extraction_config_mismatch` (a malformed fingerprint never matches, even itself) and `implementation_kind_mismatch` (real vs scripted). `VoiceProvenance::config_fingerprint` (the whole runtime config) is deliberately **not** compared |
+| Characterization comparison contracts | `CharacterizationCompatibility` and `characterization_compatibility` (same schema, analyzer, analyzer version and implementation kind); `CharacteristicDifference` (values with `b − a` / unit mismatch / not comparable / only in A / only in B); `CharacterizationComparison` with mandatory limitations (`descriptive_only`, `not_identity`, `condition_sensitive`, `no_significance_test`) and **no aggregate score**; validation (entries iff compatible, sorted, consistent finite deltas) |
+| Update contracts | `UpdateOutcome` (`replaced`, `added`, `kept_older`, `retained`, `no_value`) and `CharacterizationUpdate` |
+| Error code | `voice.incompatible_characterizations` |
+
+**`ce-voice`:**
+
+| Change | Detail |
+|---|---|
+| `StatsExtractionConfig` (`representation.rs`) | every parameter that changes `ce.voice.stats` values, built from the code's own constants |
+| `StatsExtractionConfig::canonical` / `fingerprint` | deterministic canonical form `ce.voice.stats.extraction.v1\|…`, FNV-1a 64. Current value `7e44a3beca5067a1`, pinned in a test |
+| Constants named | inline extraction parameters became named constants with **unchanged values**: `FRAME_MIN_MS`, `FLOOR_PERCENTILE`, `CENTROID_LO_HZ` / `CENTROID_HI_HZ`, `TILT_LO_HZ` / `TILT_HI_HZ`, `HNR_R_MIN` / `HNR_R_MAX`, `MIN_VOICED` / `MIN_ACTIVE` (now public), `STATS_BAND_*`, `STATS_F0_*`, `STATS_*_SCALE*`. The 8.2 determinism test and the unchanged similarity matrix confirm no value changed |
+| `Representer::extraction_fingerprint` (trait method) | `AnalysisPipeline::new` rejects a malformed declaration |
+| Pipeline acceptance tightened | a representation is accepted only when its adapter id, implementation kind and extraction fingerprint match the representer's declaration, besides the existing validation. The budget is checked before each representation (`voice.interrupted` reported per kind) |
+| `characterization.rs` | `compare` and `update` (rules in the module docs: per characteristic, no averaging, no invention, conditions kept with each value) |
+| `scripted.rs` | `ScriptedRepresenter` (values / fail / non-finite / wrong dims / wrong fingerprint / impersonate real) and `ScriptedComparator` (fixed score / fail / claims calibration), both `implementation: scripted` with their own ids and fingerprint, and still bound by the contract checks |
+| `examples/voice_bench.rs` | prints the extraction fingerprint and a cross-sample-rate check |
+| `scripts/verify.sh` | voice step label now covers 8.2–8.3; same commands, nothing removed |
+
+### Extraction fingerprint scope and versioning (approved D-8.3)
+
+**Included**: parameters that change which frames contribute or what each
+value is:
+* framing: hop, frame-length rule, Hann window, FFT size rule, mono mix by
+  mean;
+* pitch: f0 search range, YIN threshold, voicing limit;
+* activity gate: absolute floor, floor margin, stationary cap, minimum
+  dynamic range, floor percentile;
+* spectral: centroid range, tilt range;
+* HNR clamps;
+* representation: band count, edges and scale, f0 reference and
+  percentiles, energy, centroid, tilt and HNR scales.
+
+**Excluded**:
+* all of `VoiceSettings`: queue, concurrency, deadlines, stall, result and
+  enrollment lifetimes, profile and grant limits, the dimension limit, the
+  locality policy, and input limits (which only accept or refuse);
+* the eligibility minima;
+* the clipping level (quality flags only);
+* dimensions and normalization, which are compared separately.
+
+A test changes 10 unrelated settings and shows identical fingerprints and
+values, and compatible representations.
+
+**Versioning**:
+* any included-parameter change changes the fingerprint (a test mutates
+  each of the 23 fields and gets 24 distinct values);
+* a canonical-form change bumps `extraction.v1`;
+* FNV-1a is non-cryptographic: it separates configurations and is no
+  protection against forgery.
+
+### Phase 8.3 evidence (run 2026-11-25)
+
+| Command | Result |
+|---|---|
+| `cargo test -p ce-core --test voice_integrity_contracts` (new) | 4 passed |
+| `cargo test --release -p ce-voice --test integrity` (new) | 12 passed |
+| Phase 8.1 contract tests (`voice_contracts`) | 18 passed (fixture gained the new required field; no assertion changed) |
+| Phase 8.2 tests (`ce-voice --test analysis`) | 20 passed, unchanged |
+| `scripts/verify.sh` (fmt, clippy `-D warnings` all features, tests, rustdoc `-D warnings`, smoke examples, Phase 3–8 gates, cross targets iOS / Android / Windows MSVC / macOS + wasm32 all including `ce-voice`, `cargo deny`) | exit 0, "all gates passed"; no target skipped |
+| tests, default features | **469 passed, 0 failed** (8.2: 453 + 16) |
+| tests, all features | **476 passed, 0 failed** |
+| `cargo +1.85.0 test --workspace --all-targets` | **469 passed, 0 failed** |
+| `cargo +1.85.0 check --workspace --all-targets --all-features` | ok |
+| repeated: voice contract, analysis and integrity suites, release ×5 | 5/5 runs, 54/54 each |
+| after the last full run, only the `verify.sh` step **label** changed | `bash -n` ok; the step's commands re-run (32 tests passed, benchmark ok); `cargo fmt --check` ok |
+| dependencies | `Cargo.lock` unchanged since 8.2; `cargo tree -p ce-voice`: `ce-core` and `ce-audio-intel` only; `cargo deny` ok |
+| Talktual gates | not run: no Talktual or bridge code changed |
+
+**Measurements** (synthetic; `phase-8-2-measurements.md`, Phase 8.3
+addendum): the similarity matrix is unchanged; a cross-rate cosine for the
+same signal is 0.94–0.98 for 16 vs 48 kHz.
+
+### Boundaries checked by tests
+
+| Boundary | Test |
+|---|---|
+| Scripted and real representations are never interchangeable, even with identical values | `incompatible_representations_are_refused_never_coerced` |
+| Extraction-config, version, kind, normalization and dimension mismatches are refused with reasons | `incompatible_representations_are_refused_never_coerced` |
+| Missing or malformed fingerprint is an error, not a match | `incompatible_representations_are_refused_never_coerced`; `extraction_fingerprints_are_required_and_well_formed` |
+| Runtime configuration does not affect compatibility | `unrelated_settings_never_make_representations_incompatible` |
+| Representers cannot impersonate a real adapter or change their fingerprint | `the_pipeline_accepts_only_representations_consistent_with_their_declaration` |
+| Scripted comparators still obey the score contract (range, no calibration) | `the_scripted_comparator_is_labelled_and_still_bound_by_the_contract` |
+| Characterization comparison is per characteristic, deterministic, scoreless and only within one analyzer and version | `comparison_reports_per_characteristic_differences_without_any_score`; `comparison_refuses_different_analyzers_and_handles_missing_values`; `characterization_comparisons_are_descriptive_bounded_and_scoreless` |
+| Updates never average or invent; conditions travel with values; incompatible inputs fail | `update_merges_per_characteristic_without_inventing_or_averaging` |
+| Representations stay `acoustic_statistics` and biometric; analysis results carry no representation data | `representations_and_characteristics_stay_distinct_concepts` |
+
+No profile, registry, store, grant enforcement, consent change, storage,
+search, identity verification or runtime code was added.
+`ConsentPurpose` is unchanged.
+
+### Deviations from the plan
+
+* The plan's 8.3 items "representation contracts / metadata /
+  compatibility / validation" were mostly delivered in 8.2 at the user's
+  instruction. 8.3 added the approved fingerprint and the tightened rules.
+* Characterization "updates": the plan names them without detail. 8.3
+  defines a minimal deterministic per-characteristic replacement rule (no
+  averaging). If another semantics is intended (for example aggregation
+  over sessions), it needs a decision.
+
+### Limitations and open questions
+
+* **Sample rate and compatibility (open decision).** The rate is not in
+  the fingerprint, by the approved "settings only" scope. The measurement
+  shows it materially changes the representation (cosine 0.94–0.98 for an
+  identical synthetic signal). Options:
+  1. add a rate class to compatibility;
+  2. resample to a canonical rate before extraction (changes values, so a
+     new version);
+  3. accept and document.
+
+  Not decided here.
+* An updated characterization can mix values measured on different clips.
+  Each value keeps its own conditions, but there is no clip-level
+  provenance list yet.
+* Cancellation between representations reports the skipped kind and keeps
+  an already completed analysis. Whether a late cancellation should
+  instead reject the whole analysis is a policy question for the 8.7 job
+  service.
+* All evidence remains synthetic; accuracy on real speech is not
+  validated.
+* The fingerprint is non-cryptographic (D7).

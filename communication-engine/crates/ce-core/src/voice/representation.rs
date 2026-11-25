@@ -8,9 +8,22 @@
 //! fingerprints only.
 //!
 //! **Two vectors are not comparable just because both are vectors.**
-//! [`compatibility`] requires the same semantic kind, implementation,
-//! implementation version, dimensions and normalization, and a kind that
-//! permits comparison.
+//! [`compatibility`] requires all of these to match:
+//! * schema version and semantic kind (and a kind that permits comparison);
+//! * implementation id, implementation kind (real vs scripted) and
+//!   implementation version;
+//! * dimensions and normalization;
+//! * the **extraction fingerprint** (Phase 8.3).
+//!
+//! **Extraction fingerprint.** Each implementation computes it, as a
+//! non-cryptographic FNV-1a over only the parameters that change the
+//! extracted values (for `ce.voice.stats`, see
+//! `ce_voice::representation::StatsExtractionConfig`). It is deliberately
+//! separate from `VoiceProvenance::config_fingerprint`, which covers all
+//! voice settings, including queue sizes and limits that do not affect
+//! values, and is therefore **not** used for compatibility. A missing or
+//! malformed extraction fingerprint fails validation; it is never treated
+//! as a match.
 
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +90,18 @@ pub struct RepresentationMeta {
     pub quality: Option<Confidence>,
     /// Always `Biometric`.
     pub data_class: DataClass,
+    /// Fingerprint of the extraction parameters that affect the values
+    /// (16 lowercase hex digits; Phase 8.3). Absent in data produced before
+    /// 8.3: deserializes as empty and then fails validation.
+    #[serde(default)]
+    pub extraction_fingerprint: String,
+}
+
+/// Whether `s` is a well-formed extraction fingerprint (16 lowercase hex).
+pub fn extraction_fingerprint_ok(s: &str) -> bool {
+    s.len() == 16
+        && s.chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
 /// A representation with its values.
@@ -107,6 +132,11 @@ impl VoiceRepresentation {
         }
         if m.data_class != DataClass::Biometric {
             return Err(invalid("representations are biometric data"));
+        }
+        if !extraction_fingerprint_ok(&m.extraction_fingerprint) {
+            return Err(invalid(
+                "the extraction fingerprint is missing or malformed",
+            ));
         }
         if m.dims == 0 || m.dims > max_dims || self.values.len() != m.dims as usize {
             return Err(invalid(
@@ -161,6 +191,11 @@ pub enum IncompatibilityReason {
     NormalizationMismatch,
     /// Different schema versions.
     SchemaMismatch,
+    /// Different extraction parameters (Phase 8.3).
+    ExtractionConfigMismatch,
+    /// One is real (DSP/model/provider) and the other another kind, e.g.
+    /// scripted (Phase 8.3).
+    ImplementationKindMismatch,
 }
 
 /// Comparison compatibility.
@@ -199,6 +234,16 @@ pub fn compatibility(a: &RepresentationMeta, b: &RepresentationMeta) -> Compatib
     }
     if a.normalization != b.normalization {
         r.push(IncompatibilityReason::NormalizationMismatch);
+    }
+    if a.provenance.implementation != b.provenance.implementation {
+        r.push(IncompatibilityReason::ImplementationKindMismatch);
+    }
+    // Malformed fingerprints never match anything, including each other.
+    if a.extraction_fingerprint != b.extraction_fingerprint
+        || !extraction_fingerprint_ok(&a.extraction_fingerprint)
+        || !extraction_fingerprint_ok(&b.extraction_fingerprint)
+    {
+        r.push(IncompatibilityReason::ExtractionConfigMismatch);
     }
     r.sort();
     r.dedup();

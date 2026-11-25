@@ -40,9 +40,14 @@ pub fn power_mean_db(levels: impl Iterator<Item = f32>) -> Option<f32> {
     (n > 0).then(|| power_db((sum / f64::from(n)) as f32))
 }
 
+/// Lower clamp of the normalized autocorrelation for HNR.
+pub const HNR_R_MIN: f32 = 0.001;
+/// Upper clamp (caps the HNR estimate at about 30 dB).
+pub const HNR_R_MAX: f32 = 0.999;
+
 /// HNR (dB) from a normalized autocorrelation at the period.
 pub fn hnr_db(periodicity: f32) -> f32 {
-    let r = periodicity.clamp(0.001, 0.999);
+    let r = periodicity.clamp(HNR_R_MIN, HNR_R_MAX);
     10.0 * (r / (1.0 - r)).log10()
 }
 

@@ -341,3 +341,192 @@ impl VoiceCharacterization {
         self.characteristics.iter().find(|c| c.id.as_str() == id)
     }
 }
+
+// ---------------------------------------------------------------- comparison and update (Phase 8.3)
+
+/// Why two characterizations cannot be compared or merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CharacterizationIncompatibility {
+    /// Different schema versions.
+    SchemaMismatch,
+    /// Different analyzers (adapter ids).
+    AnalyzerMismatch,
+    /// Different analyzer versions (methods or thresholds may differ).
+    AnalyzerVersionMismatch,
+    /// One is real and the other scripted (or another kind).
+    ImplementationKindMismatch,
+}
+
+/// Whether two characterizations may be compared or merged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "compatibility")]
+pub enum CharacterizationCompatibility {
+    /// Same schema, analyzer, analyzer version and implementation kind.
+    Compatible,
+    /// Not comparable; no per-characteristic differences are produced.
+    Incompatible {
+        /// Every reason (sorted, unique).
+        reasons: Vec<CharacterizationIncompatibility>,
+    },
+}
+
+/// Compatibility of two characterizations.
+pub fn characterization_compatibility(
+    a: &VoiceCharacterization,
+    b: &VoiceCharacterization,
+) -> CharacterizationCompatibility {
+    let mut r = Vec::new();
+    if a.schema_version != b.schema_version {
+        r.push(CharacterizationIncompatibility::SchemaMismatch);
+    }
+    if a.provenance.adapter != b.provenance.adapter {
+        r.push(CharacterizationIncompatibility::AnalyzerMismatch);
+    }
+    if a.provenance.version != b.provenance.version {
+        r.push(CharacterizationIncompatibility::AnalyzerVersionMismatch);
+    }
+    if a.provenance.implementation != b.provenance.implementation {
+        r.push(CharacterizationIncompatibility::ImplementationKindMismatch);
+    }
+    r.sort();
+    r.dedup();
+    if r.is_empty() {
+        CharacterizationCompatibility::Compatible
+    } else {
+        CharacterizationCompatibility::Incompatible { reasons: r }
+    }
+}
+
+/// How one characteristic differs between two characterizations.
+///
+/// **Descriptive and acoustic only.** A difference says how a measurement
+/// changed, under each side's own measurement conditions. It is not a
+/// similarity score and carries no identity meaning.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "difference")]
+pub enum CharacteristicDifference {
+    /// Both sides have a numeric value in the same unit.
+    Values {
+        /// First value.
+        a: f64,
+        /// Second value.
+        b: f64,
+        /// Unit.
+        unit: CharacteristicUnit,
+        /// `b − a`, in `unit`.
+        delta: f64,
+    },
+    /// Both numeric, but in different units: not compared.
+    UnitMismatch,
+    /// At least one side has no numeric value (unavailable or unsupported).
+    NotComparable {
+        /// Whether the first side has a numeric value.
+        a_numeric: bool,
+        /// Whether the second side has a numeric value.
+        b_numeric: bool,
+    },
+    /// Only the first characterization has this characteristic.
+    OnlyInA,
+    /// Only the second characterization has it.
+    OnlyInB,
+}
+
+/// The comparison of one characteristic.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CharacteristicComparison {
+    /// Characteristic.
+    pub id: CharacteristicId,
+    /// Difference.
+    pub difference: CharacteristicDifference,
+}
+
+/// Stated limits of a characterization comparison (always attached).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CharacterizationLimitation {
+    /// Differences describe measurements, not people.
+    DescriptiveOnly,
+    /// No identity, verification or matching meaning.
+    NotIdentity,
+    /// Recording conditions and content influence every measurement.
+    ConditionSensitive,
+    /// No threshold or significance test is applied to differences.
+    NoSignificanceTest,
+}
+
+/// Mandatory limitations, sorted.
+pub const CHARACTERIZATION_LIMITATIONS: [CharacterizationLimitation; 4] = [
+    CharacterizationLimitation::DescriptiveOnly,
+    CharacterizationLimitation::NotIdentity,
+    CharacterizationLimitation::ConditionSensitive,
+    CharacterizationLimitation::NoSignificanceTest,
+];
+
+/// A per-characteristic, descriptive comparison of two characterizations.
+/// There is deliberately **no aggregate score**.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CharacterizationComparison {
+    /// Compatibility verdict.
+    pub compatibility: CharacterizationCompatibility,
+    /// Per characteristic, sorted by id (empty when incompatible).
+    pub entries: Vec<CharacteristicComparison>,
+    /// Always [`CHARACTERIZATION_LIMITATIONS`].
+    pub limitations: Vec<CharacterizationLimitation>,
+}
+
+impl CharacterizationComparison {
+    /// Entries iff compatible, sorted and unique, finite and consistent
+    /// deltas, mandatory limitations.
+    pub fn validate(&self) -> Result<(), CeError> {
+        let bad = |m: &'static str| CeError::invalid_input(codes::INPUT_INVALID, m);
+        if self.limitations != CHARACTERIZATION_LIMITATIONS {
+            return Err(bad("a characterization comparison states its limitations"));
+        }
+        let compatible = self.compatibility == CharacterizationCompatibility::Compatible;
+        if !compatible && !self.entries.is_empty() {
+            return Err(bad("an incompatible comparison has no entries"));
+        }
+        if self.entries.len() > VoiceCharacterization::MAX_CHARACTERISTICS * 2
+            || !self.entries.windows(2).all(|w| w[0].id < w[1].id)
+        {
+            return Err(bad("entries are bounded, sorted and unique"));
+        }
+        for e in &self.entries {
+            if let CharacteristicDifference::Values { a, b, delta, .. } = e.difference {
+                if !(a.is_finite() && b.is_finite() && delta.is_finite())
+                    || (delta - (b - a)).abs() > 1e-9 * (1.0 + a.abs().max(b.abs()))
+                {
+                    return Err(bad("differences are finite and equal b - a"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What an update did with one characteristic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateOutcome {
+    /// The newer numeric value replaced the older one.
+    Replaced,
+    /// The newer side introduced it.
+    Added,
+    /// The newer value is unavailable or unsupported; the older numeric
+    /// value (with its own measurement conditions) was kept.
+    KeptOlder,
+    /// Present only in the older characterization; kept.
+    Retained,
+    /// Neither side has a numeric value; the newer status was taken.
+    NoValue,
+}
+
+/// The result of updating a characterization with a newer one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CharacterizationUpdate {
+    /// The updated characterization (sorted by id; the newer provenance).
+    pub characterization: VoiceCharacterization,
+    /// What happened to each characteristic, sorted by id.
+    pub outcomes: Vec<(CharacteristicId, UpdateOutcome)>,
+}

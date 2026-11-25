@@ -420,6 +420,7 @@ fn representation(
             source_speech_ms: 2_000,
             quality: None,
             data_class: DataClass::Biometric,
+            extraction_fingerprint: "0123456789abcdef".into(),
         },
         values,
     }

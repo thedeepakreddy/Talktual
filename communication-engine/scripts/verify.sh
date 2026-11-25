@@ -53,7 +53,7 @@ cargo test --release -p ce-orchestrate
 cargo test --release -p communication-engine --test orchestration_runtime
 cargo run --release -p ce-orchestrate --example observer_overhead
 
-step "voice (Phase 8.2): DSP analysis tests (release) and synthetic measurements"
+step "voice (Phase 8.2-8.3): DSP analysis, representation integrity and characterization tests (release); synthetic measurements"
 cargo test --release -p ce-voice
 cargo run --release -p ce-voice --example voice_bench > /dev/null
 

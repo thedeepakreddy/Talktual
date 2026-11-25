@@ -19,8 +19,9 @@
 //! 7. **Assembly**: filtered to the requested characteristics. Requested
 //!    but unsupported ones are reported as `Partial { missing }`.
 //! 8. **Representations** (optional): each extraction is validated against
-//!    the contract and the dimension limit. A failure is reported per kind,
-//!    never zero-filled.
+//!    the contract and the dimension limit, and must match the representer's
+//!    declared adapter id, implementation kind and extraction fingerprint.
+//!    A failure is reported per kind, never zero-filled.
 //! 9. **Diagnostics**: operational counts and timings only.
 //!
 //! **Interruption.** Cancellation → `Rejected { cancelled }`; deadline →
@@ -117,6 +118,12 @@ impl AnalysisPipeline {
         analyzer.capabilities().validate()?;
         for r in &representers {
             r.capabilities().validate()?;
+            if !ce_core::voice::extraction_fingerprint_ok(&r.extraction_fingerprint()) {
+                return Err(CeError::invalid_input(
+                    codes::REPRESENTATION_INVALID,
+                    "a representer must declare a well-formed extraction fingerprint",
+                ));
+            }
         }
         Ok(Self {
             settings,
@@ -288,14 +295,27 @@ impl AnalysisPipeline {
         let t2 = Instant::now();
         let mut representations = Vec::new();
         for kind in &req.options.representations {
+            if budget.check().is_err() {
+                diag.representation_failures
+                    .push((*kind, "voice.interrupted".into()));
+                continue;
+            }
             let r = self
                 .representers
                 .iter_mut()
                 .find(|r| r.capabilities().representation_kinds.contains(kind));
             let Some(r) = r else { continue };
+            let declared = r.capabilities();
+            let fingerprint = r.extraction_fingerprint();
             match r.extract(&inputs, RepresentationId::generate(ids)) {
+                // Accepted only when it is valid, of the requested kind and
+                // consistent with the representer's declaration: same
+                // adapter id, implementation kind and extraction fingerprint.
                 Ok(rep)
                     if rep.meta.kind == *kind
+                        && rep.meta.provenance.adapter == declared.adapter
+                        && rep.meta.provenance.implementation == declared.implementation
+                        && rep.meta.extraction_fingerprint == fingerprint
                         && rep
                             .validate(self.settings.resources.max_representation_dims)
                             .is_ok() =>

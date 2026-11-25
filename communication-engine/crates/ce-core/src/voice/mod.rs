@@ -51,9 +51,12 @@ pub use analysis::{
 };
 pub use capability::{ResourceRequirements, VoiceCapabilities, VoiceOperation};
 pub use characteristic::{
-    Characteristic, CharacteristicId, CharacteristicUnit, CharacteristicValue, DescriptiveLabel,
-    LabelSource, MeasurementConditions, PROHIBITED_NAMESPACES, UnavailableReason,
-    VoiceCharacterization,
+    CHARACTERIZATION_LIMITATIONS, Characteristic, CharacteristicComparison,
+    CharacteristicDifference, CharacteristicId, CharacteristicUnit, CharacteristicValue,
+    CharacterizationComparison, CharacterizationCompatibility, CharacterizationIncompatibility,
+    CharacterizationLimitation, CharacterizationUpdate, DescriptiveLabel, LabelSource,
+    MeasurementConditions, PROHIBITED_NAMESPACES, UnavailableReason, UpdateOutcome,
+    VoiceCharacterization, characterization_compatibility,
 };
 pub use common::{
     Confidence, FINGERPRINT_ALGORITHM, ImplementationKind, SubjectRef, VOICE_SCHEMA_VERSION,
@@ -72,7 +75,7 @@ pub use policy::{DenyReason, GrantRequest, GrantStatus, PolicyDecision, VoiceGra
 pub use profile::{ProfileIntegrity, ProfileKind, ProfileProvenance, ProfileStatus, VoiceProfile};
 pub use representation::{
     Compatibility, IncompatibilityReason, Normalization, RepresentationKind, RepresentationMeta,
-    RepresentationSummary, VoiceRepresentation, compatibility,
+    RepresentationSummary, VoiceRepresentation, compatibility, extraction_fingerprint_ok,
 };
 pub use similarity::{
     ComparisonLimitation, ComparisonOutcome, ComparisonRequest, ComparisonTarget,

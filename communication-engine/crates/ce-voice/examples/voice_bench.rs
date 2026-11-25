@@ -220,6 +220,10 @@ fn main() {
     println!();
     println!("|{}", "---|".repeat(settings.len() + 1));
     let max = VoiceResourceLimits::default().max_representation_dims;
+    println!(
+        "\n(extraction fingerprint of every representation above: {})",
+        reps[0].meta.extraction_fingerprint
+    );
     for (i, (n, _)) in settings.iter().enumerate() {
         print!("| {n} |");
         for j in 0..settings.len() {
@@ -232,5 +236,34 @@ fn main() {
             }
         }
         println!();
+    }
+    println!(
+        "\n## Cross-sample-rate check (Phase 8.3 open question, synthetic)\n\n| setting | cosine 16 kHz vs 48 kHz | cosine 16 kHz vs 22.05 kHz |\n|---|---|---|"
+    );
+    for (n, v) in &settings {
+        let mut r = Vec::new();
+        for rate in [16_000u32, 48_000, 22_050] {
+            let s = voice(v, rate, 4.0);
+            r.push(
+                pipeline()
+                    .run(
+                        &request(&s, rate),
+                        &ids,
+                        MonotonicTime::from_nanos(0),
+                        &Budget::unbounded(),
+                    )
+                    .expect("run")
+                    .representations
+                    .remove(0),
+            );
+        }
+        let sc = |a: &VoiceRepresentation, b: &VoiceRepresentation| match CosineComparator
+            .compare(a, b, max)
+            .expect("compare")
+        {
+            ComparisonOutcome::Compared { score, .. } => format!("{:.4}", score.value),
+            ComparisonOutcome::Refused { .. } => "refused".into(),
+        };
+        println!("| {n} | {} | {} |", sc(&r[0], &r[1]), sc(&r[0], &r[2]));
     }
 }

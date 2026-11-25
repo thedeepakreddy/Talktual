@@ -80,9 +80,15 @@ pub const DSP_ANALYZER_VERSION: &str = "1.0.0";
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DspAnalyzer;
 
-const MIN_VOICED: usize = 20;
+/// Least voiced frames for pitch, HNR and the representation.
+pub const MIN_VOICED: usize = 20;
 const MIN_PAIRS: usize = 10;
-const MIN_ACTIVE: usize = 10;
+/// Least active frames for energy and spectral measures.
+pub const MIN_ACTIVE: usize = 10;
+/// Spectral tilt regression range, low end, Hz.
+pub const TILT_LO_HZ: f32 = 100.0;
+/// Spectral tilt regression range, high end (or Nyquist), Hz.
+pub const TILT_HI_HZ: f32 = 5_000.0;
 
 fn id(s: &str) -> CharacteristicId {
     // Built-in ids are valid by construction (tested).
@@ -133,11 +139,11 @@ fn slope(points: &[(f64, f64)]) -> Option<f64> {
 
 /// Spectral tilt of the long-term spectrum, dB per octave.
 pub fn ltas_tilt(f: &ClipFeatures) -> Option<f64> {
-    let hi = 5_000.0f32.min(f.sample_rate as f32 / 2.0);
+    let hi = TILT_HI_HZ.min(f.sample_rate as f32 / 2.0);
     let pts: Vec<(f64, f64)> = (1..f.ltas.len())
         .filter_map(|k| {
             let hz = f.bin_hz(k);
-            ((100.0..=hi).contains(&hz) && f.ltas[k] > 0.0)
+            ((TILT_LO_HZ..=hi).contains(&hz) && f.ltas[k] > 0.0)
                 .then(|| (f64::from(hz).log2(), 10.0 * f.ltas[k].max(1e-20).log10()))
         })
         .collect();

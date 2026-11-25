@@ -110,3 +110,35 @@ peak RSS of this process: 22868 KiB
 
   The representation responds to the acoustic parameters it summarizes.
   That is all these numbers show.
+
+## Phase 8.3 addendum (2026-11-25)
+
+Re-run of `voice_bench` after the Phase 8.3 changes. The similarity matrix
+is identical to the 8.2 run above: naming the extraction parameters as
+constants changed no values.
+
+The new section measures how the **input sample rate** changes
+`acoustic_statistics` for the same synthetic signal. The extraction
+fingerprint does not cover the sample rate (it is an input condition, not
+a setting), so such representations are currently *compatible*.
+
+(extraction fingerprint of every representation above: 7e44a3beca5067a1)
+
+## Cross-sample-rate check (Phase 8.3 open question, synthetic)
+
+| setting | cosine 16 kHz vs 48 kHz | cosine 16 kHz vs 22.05 kHz |
+|---|---|---|
+| A f0 140 | 0.9801 | 0.9974 |
+| A' f0 140 seed 7 jitter 1% | 0.9817 | 0.9981 |
+| B f0 200 | 0.9818 | 0.9868 |
+| C f0 140 bright | 0.9383 | 0.9970 |
+| D f0 260 bright F1 900 | 0.9409 | 0.9791 |
+
+**Reading.** The same synthetic signal at 16 and 48 kHz scores 0.94–0.98.
+That is in the range of small acoustic changes in the matrix above (0.90
+for a brighter spectrum, 0.99 for jitter). The sample rate therefore
+**materially** changes the representation: the frame length, spectral
+resolution and band coverage all differ. Whether to make the sample rate
+(or a rate class) part of compatibility is an **open decision** for the
+user (see `phase-8-progress.md`, Phase 8.3). No change was made without
+approval.

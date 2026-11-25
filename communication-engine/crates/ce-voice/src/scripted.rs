@@ -153,3 +153,264 @@ impl VoiceAnalyzer for ScriptedAnalyzer {
         })
     }
 }
+
+// ---------------------------------------------------------------- scripted representer and comparator (Phase 8.3)
+
+use ce_core::ids::RepresentationId;
+use ce_core::intel::ScoreSemantics;
+use ce_core::privacy::DataClass;
+use ce_core::voice::{
+    ComparisonLimitation, ComparisonOutcome, Compatibility, Normalization, RepresentationKind,
+    RepresentationMeta, SimilarityKind, SimilarityScore, VoiceRepresentation, compatibility,
+};
+
+use crate::representation::Representer;
+use crate::similarity::Comparator;
+
+/// Scripted representer id.
+pub const SCRIPTED_REPRESENTER_ID: &str = "ce.voice.scripted-representer";
+/// Scripted comparator id.
+pub const SCRIPTED_COMPARATOR_ID: &str = "ce.voice.scripted-comparator";
+
+/// The scripted representer's extraction fingerprint (its own, distinct
+/// from any real representer's).
+pub fn scripted_extraction_fingerprint() -> String {
+    ce_core::voice::common::fingerprint("ce.voice.scripted-representer.extraction.v1")
+}
+
+/// What the scripted representer does. **Scripted: not a real
+/// representation.** Its values are whatever the test supplies.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScriptedRepresentation {
+    /// Return these values, L2-normalized, as `acoustic_statistics`.
+    Values(Vec<f32>),
+    /// Fail with an adapter error.
+    Fail,
+    /// Return a non-finite value.
+    NonFinite,
+    /// Declare more dimensions than values.
+    WrongDims,
+    /// Carry a different extraction fingerprint than declared.
+    WrongFingerprint,
+    /// Claim to be the real `ce.voice.stats` DSP representer.
+    ImpersonateReal,
+}
+
+/// A scripted representer.
+#[derive(Clone, Debug)]
+pub struct ScriptedRepresenter {
+    /// Behavior.
+    pub behavior: ScriptedRepresentation,
+}
+
+fn scripted_provenance(adapter: &str) -> VoiceProvenance {
+    VoiceProvenance {
+        adapter: adapter.into(),
+        version: "1.0.0".into(),
+        implementation: ImplementationKind::Scripted,
+        locality: VoiceLocality::InProcess,
+        config_fingerprint: String::new(),
+    }
+}
+
+fn scripted_caps(adapter: &str, op: VoiceOperation) -> VoiceCapabilities {
+    VoiceCapabilities {
+        adapter: adapter.into(),
+        version: "1.0.0".into(),
+        implementation: ImplementationKind::Scripted,
+        locality: VoiceLocality::InProcess,
+        deterministic: true,
+        operations: [op].into_iter().collect(),
+        characteristics: Vec::new(),
+        representation_kinds: vec![RepresentationKind::AcousticStatistics],
+        comparison_methods: if op == VoiceOperation::Compare {
+            vec!["scripted".into()]
+        } else {
+            Vec::new()
+        },
+        creation_modes: Vec::new(),
+        adaptation_kinds: Vec::new(),
+        languages: Vec::new(),
+        input_sample_rates: Vec::new(),
+        output_formats: Vec::new(),
+        streaming: false,
+        offline: true,
+        resources: ResourceRequirements::default(),
+        consent_requirements: vec![ConsentPurpose::VoiceProfile],
+    }
+}
+
+impl ScriptedRepresenter {
+    /// With a behavior.
+    pub fn new(behavior: ScriptedRepresentation) -> Self {
+        Self { behavior }
+    }
+
+    /// Capabilities (labelled scripted).
+    pub fn describe() -> VoiceCapabilities {
+        scripted_caps(
+            SCRIPTED_REPRESENTER_ID,
+            VoiceOperation::ExtractRepresentation,
+        )
+    }
+
+    /// A scripted representation of `values` (for isolated contract tests).
+    pub fn representation(
+        id: RepresentationId,
+        values: &[f32],
+        source_speech_ms: u32,
+    ) -> VoiceRepresentation {
+        let norm = values
+            .iter()
+            .map(|v| f64::from(*v).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let values: Vec<f32> = if norm > 0.0 && norm.is_finite() {
+            values
+                .iter()
+                .map(|v| (f64::from(*v) / norm) as f32)
+                .collect()
+        } else {
+            values.to_vec()
+        };
+        VoiceRepresentation {
+            id,
+            meta: RepresentationMeta {
+                schema_version: VOICE_SCHEMA_VERSION,
+                kind: RepresentationKind::AcousticStatistics,
+                dims: values.len() as u32,
+                normalization: Normalization::L2,
+                provenance: scripted_provenance(SCRIPTED_REPRESENTER_ID),
+                source_speech_ms,
+                quality: None,
+                data_class: DataClass::Biometric,
+                extraction_fingerprint: scripted_extraction_fingerprint(),
+            },
+            values,
+        }
+    }
+}
+
+impl Representer for ScriptedRepresenter {
+    fn capabilities(&self) -> VoiceCapabilities {
+        Self::describe()
+    }
+
+    fn extraction_fingerprint(&self) -> String {
+        scripted_extraction_fingerprint()
+    }
+
+    fn extract(
+        &mut self,
+        inputs: &AnalysisInputs<'_>,
+        id: RepresentationId,
+    ) -> Result<VoiceRepresentation, CeError> {
+        let ms = inputs.quality.speech_ms;
+        let base = || Self::representation(id, &[1.0, 2.0, 3.0, 4.0], ms);
+        Ok(match &self.behavior {
+            ScriptedRepresentation::Values(v) => Self::representation(id, v, ms),
+            ScriptedRepresentation::Fail => {
+                return Err(CeError::new(
+                    ErrorCategory::Provider,
+                    "voice.scripted_failure",
+                    "scripted failure",
+                ));
+            }
+            ScriptedRepresentation::NonFinite => {
+                let mut r = base();
+                r.values[0] = f32::NAN;
+                r
+            }
+            ScriptedRepresentation::WrongDims => {
+                let mut r = base();
+                r.meta.dims += 1;
+                r
+            }
+            ScriptedRepresentation::WrongFingerprint => {
+                let mut r = base();
+                r.meta.extraction_fingerprint = "0000000000000000".into();
+                r
+            }
+            ScriptedRepresentation::ImpersonateReal => {
+                let mut r = base();
+                r.meta.provenance.adapter = crate::representation::STATS_REPRESENTER_ID.into();
+                r.meta.provenance.implementation = ImplementationKind::Dsp;
+                r
+            }
+        })
+    }
+}
+
+/// What the scripted comparator does. **Scripted: the score is supplied by
+/// the test, not computed.**
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScriptedComparison {
+    /// Return this score (after the usual validation and compatibility).
+    Score(f32),
+    /// Fail.
+    Fail,
+    /// Return a score that claims calibration (invalid).
+    ClaimCalibrated,
+}
+
+/// A scripted comparator.
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptedComparator {
+    /// Behavior.
+    pub behavior: ScriptedComparison,
+}
+
+impl ScriptedComparator {
+    /// Capabilities (labelled scripted).
+    pub fn describe() -> VoiceCapabilities {
+        scripted_caps(SCRIPTED_COMPARATOR_ID, VoiceOperation::Compare)
+    }
+}
+
+impl Comparator for ScriptedComparator {
+    fn capabilities(&self) -> VoiceCapabilities {
+        Self::describe()
+    }
+
+    fn compare(
+        &self,
+        a: &VoiceRepresentation,
+        b: &VoiceRepresentation,
+        max_dims: u32,
+    ) -> Result<ComparisonOutcome, CeError> {
+        a.validate(max_dims)?;
+        b.validate(max_dims)?;
+        let c = compatibility(&a.meta, &b.meta);
+        if c != Compatibility::Compatible {
+            return Ok(ComparisonOutcome::Refused { compatibility: c });
+        }
+        let (value, calibrated) = match self.behavior {
+            ScriptedComparison::Score(v) => (v, false),
+            ScriptedComparison::Fail => {
+                return Err(CeError::new(
+                    ErrorCategory::Provider,
+                    "voice.scripted_failure",
+                    "scripted failure",
+                ));
+            }
+            ScriptedComparison::ClaimCalibrated => (0.5, true),
+        };
+        let outcome = ComparisonOutcome::Compared {
+            kind: SimilarityKind::Acoustic,
+            score: SimilarityScore {
+                value,
+                semantics: ScoreSemantics::HeuristicConfidence,
+                calibrated,
+            },
+            method: "scripted".into(),
+            limitations: vec![
+                ComparisonLimitation::Uncalibrated,
+                ComparisonLimitation::NotIdentityVerification,
+            ],
+            provenance: scripted_provenance(SCRIPTED_COMPARATOR_ID),
+        };
+        // The contract check applies to scripted output too.
+        outcome.validate()?;
+        Ok(outcome)
+    }
+}

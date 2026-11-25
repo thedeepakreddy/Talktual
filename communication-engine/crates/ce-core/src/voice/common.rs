@@ -26,6 +26,8 @@ pub mod codes {
     pub const UNSUPPORTED: &str = "voice.unsupported";
     /// Two representations cannot be compared.
     pub const INCOMPATIBLE: &str = "voice.incompatible_representations";
+    /// Two characterizations cannot be compared or merged (Phase 8.3).
+    pub const CHARACTERIZATION_INCOMPATIBLE: &str = "voice.incompatible_characterizations";
     /// A representation is malformed.
     pub const REPRESENTATION_INVALID: &str = "voice.representation_invalid";
     /// An illegal lifecycle transition was requested.
