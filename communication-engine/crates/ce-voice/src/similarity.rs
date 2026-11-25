@@ -1,0 +1,165 @@
+//! `ce.voice.cosine` — cosine similarity of compatible representations.
+//!
+//! **Why cosine.** The only representation available
+//! (`acoustic_statistics`) is L2-normalized, so cosine equals the dot
+//! product. It is scale-free, bounded in [−1, 1] and symmetric. Distances
+//! such as Euclidean distance carry no extra information on unit vectors.
+//! Model-specific or calibrated scoring needs a validated model and
+//! calibration data, which do not exist here.
+//!
+//! **What the score means.** On `acoustic_statistics` it is *acoustic*
+//! similarity, influenced by voice, recording conditions and content. It is
+//! uncalibrated and is **not** speaker identity, verification or a
+//! probability. Every outcome carries the `uncalibrated`,
+//! `not_identity_verification` and `condition_sensitive` limitations, plus
+//! `short_input` when either side has less than 3 s of speech.
+//!
+//! Incompatible representations are refused with the compatibility verdict
+//! and never scored.
+
+use ce_core::CeError;
+use ce_core::intel::ScoreSemantics;
+use ce_core::privacy::ConsentPurpose;
+use ce_core::voice::common::codes;
+use ce_core::voice::{
+    ComparisonLimitation, ComparisonOutcome, Compatibility, ImplementationKind, RepresentationKind,
+    ResourceRequirements, SimilarityKind, SimilarityScore, VoiceCapabilities, VoiceLocality,
+    VoiceOperation, VoiceProvenance, VoiceRepresentation, compatibility,
+};
+
+/// Adapter id.
+pub const COSINE_ID: &str = "ce.voice.cosine";
+/// Version.
+pub const COSINE_VERSION: &str = "1.0.0";
+/// Below this much speech on either side, `short_input` is added.
+pub const SHORT_INPUT_MS: u32 = 3_000;
+
+/// A replaceable comparator.
+pub trait Comparator: Send + Sync {
+    /// Declared capabilities.
+    fn capabilities(&self) -> VoiceCapabilities;
+    /// Compare (both inputs are validated first).
+    fn compare(
+        &self,
+        a: &VoiceRepresentation,
+        b: &VoiceRepresentation,
+        max_dims: u32,
+    ) -> Result<ComparisonOutcome, CeError>;
+}
+
+/// Cosine comparator.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CosineComparator;
+
+impl CosineComparator {
+    /// Static capabilities.
+    pub fn describe() -> VoiceCapabilities {
+        VoiceCapabilities {
+            adapter: COSINE_ID.into(),
+            version: COSINE_VERSION.into(),
+            implementation: ImplementationKind::Dsp,
+            locality: VoiceLocality::InProcess,
+            deterministic: true,
+            operations: [VoiceOperation::Compare].into_iter().collect(),
+            characteristics: Vec::new(),
+            representation_kinds: vec![RepresentationKind::AcousticStatistics],
+            comparison_methods: vec!["cosine".into()],
+            creation_modes: Vec::new(),
+            adaptation_kinds: Vec::new(),
+            languages: Vec::new(),
+            input_sample_rates: Vec::new(),
+            output_formats: Vec::new(),
+            streaming: false,
+            offline: true,
+            resources: ResourceRequirements::default(),
+            consent_requirements: vec![ConsentPurpose::VoiceProfile],
+        }
+    }
+}
+
+/// Cosine of two equal-length vectors in f64; `None` if either is zero or
+/// a value is not finite.
+pub fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
+    if a.len() != b.len() || a.is_empty() {
+        return None;
+    }
+    let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (f64::from(*x), f64::from(*y));
+        dot += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    let denom = (na * nb).sqrt();
+    if !denom.is_finite() || denom <= 0.0 || !dot.is_finite() {
+        return None;
+    }
+    Some((dot / denom).clamp(-1.0, 1.0) as f32)
+}
+
+impl Comparator for CosineComparator {
+    fn capabilities(&self) -> VoiceCapabilities {
+        Self::describe()
+    }
+
+    fn compare(
+        &self,
+        a: &VoiceRepresentation,
+        b: &VoiceRepresentation,
+        max_dims: u32,
+    ) -> Result<ComparisonOutcome, CeError> {
+        a.validate(max_dims)?;
+        b.validate(max_dims)?;
+        let compat = compatibility(&a.meta, &b.meta);
+        if compat != Compatibility::Compatible {
+            return Ok(ComparisonOutcome::Refused {
+                compatibility: compat,
+            });
+        }
+        let caps = Self::describe();
+        if !caps.representation_kinds.contains(&a.meta.kind) {
+            return Err(CeError::new(
+                ce_core::ErrorCategory::CapabilityResolution,
+                codes::UNSUPPORTED,
+                "the comparator does not support this representation kind",
+            ));
+        }
+        let kind = SimilarityKind::of(a.meta.kind).ok_or_else(|| {
+            CeError::invalid_input(codes::INCOMPATIBLE, "representation kind is not comparable")
+        })?;
+        let value = cosine(&a.values, &b.values).ok_or_else(|| {
+            CeError::invalid_input(
+                codes::REPRESENTATION_INVALID,
+                "zero or non-finite representation",
+            )
+        })?;
+        let mut limitations = vec![
+            ComparisonLimitation::Uncalibrated,
+            ComparisonLimitation::NotIdentityVerification,
+            ComparisonLimitation::ConditionSensitive,
+        ];
+        if a.meta.source_speech_ms < SHORT_INPUT_MS || b.meta.source_speech_ms < SHORT_INPUT_MS {
+            limitations.push(ComparisonLimitation::ShortInput);
+        }
+        limitations.sort();
+        let outcome = ComparisonOutcome::Compared {
+            kind,
+            score: SimilarityScore {
+                value,
+                semantics: ScoreSemantics::HeuristicConfidence,
+                calibrated: false,
+            },
+            method: "cosine".into(),
+            limitations,
+            provenance: VoiceProvenance {
+                adapter: COSINE_ID.into(),
+                version: COSINE_VERSION.into(),
+                implementation: ImplementationKind::Dsp,
+                locality: VoiceLocality::InProcess,
+                config_fingerprint: String::new(),
+            },
+        };
+        outcome.validate()?;
+        Ok(outcome)
+    }
+}

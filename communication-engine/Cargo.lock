@@ -146,6 +146,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-voice"
+version = "0.1.0"
+dependencies = [
+ "ce-audio-intel",
+ "ce-core",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

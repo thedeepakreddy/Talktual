@@ -1,0 +1,20 @@
+[package]
+name = "ce-voice"
+description = "Communication Engine voice intelligence (Phase 8): model-free DSP voice analysis, statistical acoustic representations, acoustic similarity."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+ce-core = { workspace = true }
+ce-audio-intel = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true
