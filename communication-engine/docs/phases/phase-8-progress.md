@@ -26,8 +26,9 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.2 Voice analysis foundation | done, verified; accepted by the user | `7399ab4` |
 | 8.3 Representation integrity and characterization comparison (scope A) | done, verified; accepted by the user | `407219b` |
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
-| 8.5 Representation compatibility and comparison integrity | **done, verified** (report `phase-8-5-report.md`) | the Phase 8.5 commit |
-| 8.6–8.9 | not started (awaiting authorization) | — |
+| 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
+| 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | **done, verified** (report `phase-8-6-report.md`) | the Phase 8.6 commit |
+| 8.7–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists
 
@@ -487,3 +488,37 @@ All three are described in report §26.
 
 **Open decisions:** a lifecycle comparison operation (an 8.4 policy
 change); any future conversion path; rate tolerance. See report §25.
+
+## Phase 8.6 — comparison semantics and evaluation foundation
+
+**Reconnaissance (no changes).** It found that the pairwise comparison
+already existed: `Comparator::compare`, cosine (8.2), scripted (8.3) and
+the 8.5 metadata-first decision. Three gaps were reported.
+
+**The owner authorized Option A** (gap closure only):
+1. **Semantics.** `SimilarityScore.semantics` moves from the shared
+   detector `ScoreSemantics::HeuristicConfidence` (a "confidence in
+   [0, 1]") to the voice-specific `SimilaritySemantics::UncalibratedMeasure`.
+   The shared enum is unchanged.
+2. **Tests.** Six comparator-boundary tests: ±∞ and NaN,
+   `f32::MAX`-scale values, subnormals, degenerate vectors, shape, seeded
+   invariants (seed 86), and the dimension bound.
+3. **Contract document.** `docs/architecture/voice-comparison.md`.
+
+**Evidence:**
+
+| Check | Result |
+|---|---|
+| `scripts/verify.sh` | exit 0 |
+| Tests, default features | 545 passed, 0 failed |
+| Tests, all features | 552 passed, 0 failed |
+| Ignored tests | 7 in both runs: the pre-existing Phase 7 audit reproductions |
+| MSRV 1.85.0 | 545 passed; all-features check ok |
+| Cross targets | 5, compile only |
+| `cargo deny` | ok |
+| Release repeats | ×10 clean |
+| `Cargo.lock` | unchanged |
+
+**Not added:** a comparator, any identity or search feature, thresholds,
+calibration, or lifecycle changes. Phase 8.7 is not started. Details are in
+`phase-8-6-report.md`.

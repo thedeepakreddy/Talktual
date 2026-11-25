@@ -27,13 +27,12 @@
 //! Only a compatible pair's values are validated and read.
 
 use ce_core::CeError;
-use ce_core::intel::ScoreSemantics;
 use ce_core::privacy::ConsentPurpose;
 use ce_core::voice::common::codes;
 use ce_core::voice::{
     ComparisonLimitation, ComparisonOutcome, Compatibility, ImplementationKind, RepresentationKind,
-    ResourceRequirements, SimilarityKind, SimilarityScore, VoiceCapabilities, VoiceLocality,
-    VoiceOperation, VoiceProvenance, VoiceRepresentation, decide_comparison,
+    ResourceRequirements, SimilarityKind, SimilarityScore, SimilaritySemantics, VoiceCapabilities,
+    VoiceLocality, VoiceOperation, VoiceProvenance, VoiceRepresentation, decide_comparison,
 };
 
 use crate::representation::StatsRepresenter;
@@ -158,7 +157,7 @@ impl Comparator for CosineComparator {
             kind,
             score: SimilarityScore {
                 value,
-                semantics: ScoreSemantics::HeuristicConfidence,
+                semantics: SimilaritySemantics::UncalibratedMeasure,
                 calibrated: false,
             },
             method: "cosine".into(),

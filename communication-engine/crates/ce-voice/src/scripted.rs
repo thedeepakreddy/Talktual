@@ -157,12 +157,11 @@ impl VoiceAnalyzer for ScriptedAnalyzer {
 // ---------------------------------------------------------------- scripted representer and comparator (Phase 8.3)
 
 use ce_core::ids::RepresentationId;
-use ce_core::intel::ScoreSemantics;
 use ce_core::privacy::DataClass;
 use ce_core::voice::{
     ComparisonLimitation, ComparisonOutcome, Compatibility, ExtractorSpec, Normalization,
-    RepresentationKind, RepresentationMeta, SimilarityKind, SimilarityScore, SourceFormat,
-    VoiceRepresentation, decide_comparison,
+    RepresentationKind, RepresentationMeta, SimilarityKind, SimilarityScore, SimilaritySemantics,
+    SourceFormat, VoiceRepresentation, decide_comparison,
 };
 
 use crate::representation::Representer;
@@ -442,7 +441,7 @@ impl Comparator for ScriptedComparator {
             kind: SimilarityKind::Acoustic,
             score: SimilarityScore {
                 value,
-                semantics: ScoreSemantics::HeuristicConfidence,
+                semantics: SimilaritySemantics::UncalibratedMeasure,
                 calibrated,
             },
             method: "scripted".into(),

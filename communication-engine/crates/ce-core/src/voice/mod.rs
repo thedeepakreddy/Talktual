@@ -94,4 +94,5 @@ pub use representation::{
 pub use similarity::{
     ComparisonLimitation, ComparisonOutcome, ComparisonRequest, ComparisonTarget,
     ConsistencyReport, ConsistencyRequest, ConsistencyVerdict, SimilarityKind, SimilarityScore,
+    SimilaritySemantics,
 };

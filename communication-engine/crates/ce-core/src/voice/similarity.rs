@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CeError;
 use crate::ids::{RepresentationId, VoiceGrantId, VoiceProfileId};
-use crate::intel::ScoreSemantics;
 
 use super::common::{VoiceProvenance, codes};
 use super::representation::{Compatibility, RepresentationKind};
@@ -79,13 +78,33 @@ pub struct ComparisonRequest {
     pub comparator: Option<String>,
 }
 
+/// What a similarity score means (Phase 8.6).
+///
+/// This is voice-specific on purpose. It is **not** the detector-score
+/// `ScoreSemantics` enum shared with voice activity, speech, semantics and
+/// translation, whose `heuristic_confidence` describes a confidence in
+/// [0, 1]. A similarity score is no confidence of any kind, and the type
+/// has no variant that could say otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimilaritySemantics {
+    /// An uncalibrated mathematical measurement between two
+    /// representations under the named method, on that method's own range
+    /// (cosine: [-1, 1], higher means more similar vectors). It is not a
+    /// probability, a confidence, an identity or verification decision, or
+    /// evidence of biometric performance.
+    UncalibratedMeasure,
+}
+
 /// A similarity score.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimilarityScore {
     /// Value in [-1, 1] for cosine-style methods, or [0, 1].
     pub value: f32,
-    /// Semantics (never `CalibratedProbability` in Phase 8).
-    pub semantics: ScoreSemantics,
+    /// Semantics: always [`SimilaritySemantics::UncalibratedMeasure`]
+    /// (Phase 8.6; before, this field reused the detector-score
+    /// `ScoreSemantics` and said `heuristic_confidence`).
+    pub semantics: SimilaritySemantics,
     /// Always false in Phase 8.
     pub calibrated: bool,
 }
@@ -96,7 +115,7 @@ impl SimilarityScore {
         if !self.value.is_finite()
             || !(-1.0..=1.0).contains(&self.value)
             || self.calibrated
-            || self.semantics == ScoreSemantics::CalibratedProbability
+            || self.semantics != SimilaritySemantics::UncalibratedMeasure
         {
             return Err(CeError::invalid_input(
                 codes::INPUT_INVALID,

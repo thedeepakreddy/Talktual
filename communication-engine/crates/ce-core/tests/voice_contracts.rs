@@ -570,7 +570,7 @@ fn compared(value: f32) -> ComparisonOutcome {
         kind: SimilarityKind::Acoustic,
         score: SimilarityScore {
             value,
-            semantics: ScoreSemantics::HeuristicConfidence,
+            semantics: SimilaritySemantics::UncalibratedMeasure,
             calibrated: false,
         },
         method: "cosine".into(),
@@ -634,7 +634,7 @@ fn similarity_is_uncalibrated_and_never_identity_verification() {
         kind,
         score: SimilarityScore {
             value: 0.1,
-            semantics: ScoreSemantics::CalibratedProbability,
+            semantics: SimilaritySemantics::UncalibratedMeasure,
             calibrated: true,
         },
         method,
