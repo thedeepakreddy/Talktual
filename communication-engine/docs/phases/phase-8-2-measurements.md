@@ -142,3 +142,11 @@ resolution and band coverage all differ. Whether to make the sample rate
 (or a rate class) part of compatibility is an **open decision** for the
 user (see `phase-8-progress.md`, Phase 8.3). No change was made without
 approval.
+
+## Phase 8.5 note
+
+The cross-sample-rate question above is now resolved: since Phase 8.5,
+`ce.voice.cosine` refuses pairs whose sample rates differ
+(`sample_rate_mismatch`). `voice_bench` keeps printing the raw cosines as
+the evidence for that policy, unchanged from the table above, next to the
+comparator's verdict. See `phase-8-5-report.md`.

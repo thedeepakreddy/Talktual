@@ -16,6 +16,15 @@
 //!
 //! Incompatible representations are refused with the compatibility verdict
 //! and never scored.
+//!
+//! **Decision before values (Phase 8.5).** The comparator first runs
+//! `decide_comparison` on metadata alone:
+//! 1. valid descriptors;
+//! 2. equal descriptors, including the sample rate and channel layout;
+//! 3. an extractor it recognizes: `ce.voice.stats` 1.0.0 with the current
+//!    extraction fingerprint, 32 dimensions, L2, 16 kHz or more.
+//!
+//! Only a compatible pair's values are validated and read.
 
 use ce_core::CeError;
 use ce_core::intel::ScoreSemantics;
@@ -24,8 +33,10 @@ use ce_core::voice::common::codes;
 use ce_core::voice::{
     ComparisonLimitation, ComparisonOutcome, Compatibility, ImplementationKind, RepresentationKind,
     ResourceRequirements, SimilarityKind, SimilarityScore, VoiceCapabilities, VoiceLocality,
-    VoiceOperation, VoiceProvenance, VoiceRepresentation, compatibility,
+    VoiceOperation, VoiceProvenance, VoiceRepresentation, decide_comparison,
 };
+
+use crate::representation::StatsRepresenter;
 
 /// Adapter id.
 pub const COSINE_ID: &str = "ce.voice.cosine";
@@ -108,14 +119,15 @@ impl Comparator for CosineComparator {
         b: &VoiceRepresentation,
         max_dims: u32,
     ) -> Result<ComparisonOutcome, CeError> {
-        a.validate(max_dims)?;
-        b.validate(max_dims)?;
-        let compat = compatibility(&a.meta, &b.meta);
+        // Metadata first (Phase 8.5): a refused pair's values are never read.
+        let compat = decide_comparison(&a.meta, &b.meta, &[StatsRepresenter::spec()], max_dims)?;
         if compat != Compatibility::Compatible {
             return Ok(ComparisonOutcome::Refused {
                 compatibility: compat,
             });
         }
+        a.validate(max_dims)?;
+        b.validate(max_dims)?;
         let caps = Self::describe();
         if !caps.representation_kinds.contains(&a.meta.kind) {
             return Err(CeError::new(

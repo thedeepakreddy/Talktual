@@ -33,6 +33,10 @@ fn rep(fp: &str) -> VoiceRepresentation {
             quality: None,
             data_class: DataClass::Biometric,
             extraction_fingerprint: fp.into(),
+            source: Some(SourceFormat {
+                sample_rate_hz: 16_000,
+                layout: ce_core::audio::ChannelLayout::Mono,
+            }),
         },
         values: vec![v; 4],
     }

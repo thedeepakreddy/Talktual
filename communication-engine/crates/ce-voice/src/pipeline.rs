@@ -20,7 +20,8 @@
 //!    but unsupported ones are reported as `Partial { missing }`.
 //! 8. **Representations** (optional): each extraction is validated against
 //!    the contract and the dimension limit, and must match the representer's
-//!    declared adapter id, implementation kind and extraction fingerprint.
+//!    declared adapter id, version, implementation kind and extraction
+//!    fingerprint, and carry the clip's actual source format (Phase 8.5).
 //!    A failure is reported per kind, never zero-filled.
 //! 9. **Diagnostics**: operational counts and timings only.
 //!
@@ -38,7 +39,7 @@ use ce_core::time::MonotonicTime;
 use ce_core::voice::common::codes;
 use ce_core::voice::{
     AnalysisRequest, AnalysisStatus, CharacteristicId, CharacteristicValue, QualityVerdict,
-    RejectionReason, RepresentationKind, VOICE_SCHEMA_VERSION, VoiceAnalysis,
+    RejectionReason, RepresentationKind, SourceFormat, VOICE_SCHEMA_VERSION, VoiceAnalysis,
     VoiceCharacterization, VoiceRepresentation, VoiceSettings,
 };
 
@@ -321,13 +322,17 @@ impl AnalysisPipeline {
             let fingerprint = r.extraction_fingerprint();
             match r.extract(&inputs, RepresentationId::generate(ids)) {
                 // Accepted only when it is valid, of the requested kind and
-                // consistent with the representer's declaration: same
-                // adapter id, implementation kind and extraction fingerprint.
+                // consistent with the representer's declaration (same
+                // adapter id, version, implementation kind and extraction
+                // fingerprint) and with the actual clip (source format,
+                // Phase 8.5).
                 Ok(rep)
                     if rep.meta.kind == *kind
                         && rep.meta.provenance.adapter == declared.adapter
+                        && rep.meta.provenance.version == declared.version
                         && rep.meta.provenance.implementation == declared.implementation
                         && rep.meta.extraction_fingerprint == fingerprint
+                        && rep.meta.source == Some(SourceFormat::of_clip(&clip.format))
                         && rep
                             .validate(self.settings.resources.max_representation_dims)
                             .is_ok() =>

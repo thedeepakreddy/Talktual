@@ -854,8 +854,22 @@ fn cosine_similarity_is_uncalibrated_acoustic_and_refuses_incompatible_inputs() 
     zero.values.iter_mut().for_each(|v| *v = 0.0);
     let mut zero2 = zero.clone();
     zero2.id = RepresentationId::from_uuid(Uuid::from_u128(77));
+    // Phase 8.5: `normalization: none` is not what `ce.voice.stats`
+    // produces, so the pair is refused from metadata before any value is
+    // read (it used to fail on the zero values).
     assert_eq!(
-        c.compare(&zero, &zero2, max).unwrap_err().code(),
+        c.compare(&zero, &zero2, max).unwrap(),
+        ComparisonOutcome::Refused {
+            compatibility: Compatibility::Incompatible {
+                reasons: vec![IncompatibilityReason::UnrecognizedExtractor]
+            }
+        }
+    );
+    // With a recognized descriptor, zero values are still an error.
+    let mut zero_l2 = a.clone();
+    zero_l2.values.iter_mut().for_each(|v| *v = 0.0);
+    assert_eq!(
+        c.compare(&a, &zero_l2, max).unwrap_err().code(),
         codes::REPRESENTATION_INVALID
     );
 }

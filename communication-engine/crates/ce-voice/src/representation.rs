@@ -34,9 +34,9 @@ use ce_core::ids::RepresentationId;
 use ce_core::privacy::{ConsentPurpose, DataClass};
 use ce_core::voice::common::codes;
 use ce_core::voice::{
-    ImplementationKind, Normalization, RepresentationKind, RepresentationMeta,
-    ResourceRequirements, VOICE_SCHEMA_VERSION, VoiceCapabilities, VoiceLocality, VoiceOperation,
-    VoiceProvenance, VoiceRepresentation,
+    ExtractorSpec, ImplementationKind, Normalization, RepresentationKind, RepresentationMeta,
+    ResourceRequirements, SourceFormat, VOICE_SCHEMA_VERSION, VoiceCapabilities, VoiceLocality,
+    VoiceOperation, VoiceProvenance, VoiceRepresentation,
 };
 
 use crate::analyzer::{AnalysisInputs, MIN_ACTIVE, MIN_VOICED, ltas_tilt};
@@ -245,6 +245,22 @@ fn refuse(msg: &'static str) -> CeError {
 }
 
 impl StatsRepresenter {
+    /// The extractor descriptor comparators recognize (Phase 8.5): this
+    /// exact id, version, kind, normalization, fingerprint and shape, at
+    /// 16 kHz or more.
+    pub fn spec() -> ExtractorSpec {
+        ExtractorSpec {
+            adapter: STATS_REPRESENTER_ID.into(),
+            version: STATS_REPRESENTER_VERSION.into(),
+            implementation: ImplementationKind::Dsp,
+            kind: RepresentationKind::AcousticStatistics,
+            normalization: Normalization::L2,
+            extraction_fingerprint: StatsExtractionConfig::CURRENT.fingerprint(),
+            dims: Some(STATS_DIMS as u32),
+            min_sample_rate_hz: STATS_MIN_RATE,
+        }
+    }
+
     /// Static capabilities.
     pub fn describe() -> VoiceCapabilities {
         VoiceCapabilities {
@@ -366,6 +382,7 @@ impl Representer for StatsRepresenter {
                 quality: None,
                 data_class: DataClass::Biometric,
                 extraction_fingerprint: StatsExtractionConfig::CURRENT.fingerprint(),
+                source: Some(SourceFormat::of_clip(&inputs.clip.format)),
             },
             values,
         })

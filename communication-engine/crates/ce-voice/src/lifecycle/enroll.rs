@@ -93,6 +93,10 @@ pub(crate) enum SampleVerdict {
     Unusable,
     /// The enrollment (or update) ends with this state and reason.
     End(EnrollmentState, Option<EnrollmentFailure>),
+    /// A representation is incompatible with the reference (Phase 8.5):
+    /// an enrollment fails with `invalid_representation`, an update with
+    /// `voice.incompatible_representations` naming the reasons.
+    Incompatible(Vec<ce_core::voice::IncompatibilityReason>),
 }
 
 /// Validate a pipeline report for enrollment or update. `reference` holds
@@ -152,8 +156,8 @@ pub(crate) fn judge_sample(
             return fail(F::InvalidRepresentation);
         }
         if let Some(prev) = reference.iter().find(|p| p.meta.kind == r.meta.kind) {
-            if compatibility(&prev.meta, &r.meta) != Compatibility::Compatible {
-                return fail(F::InvalidRepresentation);
+            if let Compatibility::Incompatible { reasons } = compatibility(&prev.meta, &r.meta) {
+                return SampleVerdict::Incompatible(reasons);
             }
         }
     }
@@ -529,6 +533,13 @@ impl VoiceLifecycle {
             SampleVerdict::End(state, failure) => {
                 self.terminate(&mut st, enrollment, state, failure, Some(ctx.correlation))
             }
+            SampleVerdict::Incompatible(_) => self.terminate(
+                &mut st,
+                enrollment,
+                EnrollmentState::Failed,
+                Some(EnrollmentFailure::InvalidRepresentation),
+                Some(ctx.correlation),
+            ),
             SampleVerdict::Unusable => {
                 let cand = st
                     .enrollments

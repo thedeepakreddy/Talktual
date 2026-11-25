@@ -160,8 +160,9 @@ use ce_core::ids::RepresentationId;
 use ce_core::intel::ScoreSemantics;
 use ce_core::privacy::DataClass;
 use ce_core::voice::{
-    ComparisonLimitation, ComparisonOutcome, Compatibility, Normalization, RepresentationKind,
-    RepresentationMeta, SimilarityKind, SimilarityScore, VoiceRepresentation, compatibility,
+    ComparisonLimitation, ComparisonOutcome, Compatibility, ExtractorSpec, Normalization,
+    RepresentationKind, RepresentationMeta, SimilarityKind, SimilarityScore, SourceFormat,
+    VoiceRepresentation, decide_comparison,
 };
 
 use crate::representation::Representer;
@@ -194,6 +195,10 @@ pub enum ScriptedRepresentation {
     WrongFingerprint,
     /// Claim to be the real `ce.voice.stats` DSP representer.
     ImpersonateReal,
+    /// Omit the source format (Phase 8.5).
+    MissingSource,
+    /// Declare a source format that differs from the clip's (Phase 8.5).
+    WrongSource,
 }
 
 /// A scripted representer.
@@ -254,11 +259,29 @@ impl ScriptedRepresenter {
         )
     }
 
-    /// A scripted representation of `values` (for isolated contract tests).
+    /// The extractor descriptor the scripted comparator recognizes (Phase
+    /// 8.5). Its dimensions are whatever the test supplies, hence `dims:
+    /// None`. That is acceptable for a test double only.
+    pub fn spec() -> ExtractorSpec {
+        ExtractorSpec {
+            adapter: SCRIPTED_REPRESENTER_ID.into(),
+            version: "1.0.0".into(),
+            implementation: ImplementationKind::Scripted,
+            kind: RepresentationKind::AcousticStatistics,
+            normalization: Normalization::L2,
+            extraction_fingerprint: scripted_extraction_fingerprint(),
+            dims: None,
+            min_sample_rate_hz: ce_core::voice::SOURCE_RATE_MIN_HZ,
+        }
+    }
+
+    /// A scripted representation of `values` from audio of format `source`
+    /// (for isolated contract tests).
     pub fn representation(
         id: RepresentationId,
         values: &[f32],
         source_speech_ms: u32,
+        source: SourceFormat,
     ) -> VoiceRepresentation {
         let norm = values
             .iter()
@@ -285,6 +308,7 @@ impl ScriptedRepresenter {
                 quality: None,
                 data_class: DataClass::Biometric,
                 extraction_fingerprint: scripted_extraction_fingerprint(),
+                source: Some(source),
             },
             values,
         }
@@ -306,9 +330,10 @@ impl Representer for ScriptedRepresenter {
         id: RepresentationId,
     ) -> Result<VoiceRepresentation, CeError> {
         let ms = inputs.quality.speech_ms;
-        let base = || Self::representation(id, &[1.0, 2.0, 3.0, 4.0], ms);
+        let source = SourceFormat::of_clip(&inputs.clip.format);
+        let base = || Self::representation(id, &[1.0, 2.0, 3.0, 4.0], ms, source);
         Ok(match &self.behavior {
-            ScriptedRepresentation::Values(v) => Self::representation(id, v, ms),
+            ScriptedRepresentation::Values(v) => Self::representation(id, v, ms, source),
             ScriptedRepresentation::Fail => {
                 return Err(CeError::new(
                     ErrorCategory::Provider,
@@ -329,6 +354,23 @@ impl Representer for ScriptedRepresenter {
             ScriptedRepresentation::WrongFingerprint => {
                 let mut r = base();
                 r.meta.extraction_fingerprint = "0000000000000000".into();
+                r
+            }
+            ScriptedRepresentation::MissingSource => {
+                let mut r = base();
+                r.meta.source = None;
+                r
+            }
+            ScriptedRepresentation::WrongSource => {
+                let mut r = base();
+                r.meta.source = Some(SourceFormat {
+                    sample_rate_hz: if source.sample_rate_hz == 48_000 {
+                        16_000
+                    } else {
+                        48_000
+                    },
+                    layout: source.layout,
+                });
                 r
             }
             ScriptedRepresentation::ImpersonateReal => {
@@ -378,12 +420,13 @@ impl Comparator for ScriptedComparator {
         b: &VoiceRepresentation,
         max_dims: u32,
     ) -> Result<ComparisonOutcome, CeError> {
-        a.validate(max_dims)?;
-        b.validate(max_dims)?;
-        let c = compatibility(&a.meta, &b.meta);
+        // Metadata first (Phase 8.5): a refused pair's values are never read.
+        let c = decide_comparison(&a.meta, &b.meta, &[ScriptedRepresenter::spec()], max_dims)?;
         if c != Compatibility::Compatible {
             return Ok(ComparisonOutcome::Refused { compatibility: c });
         }
+        a.validate(max_dims)?;
+        b.validate(max_dims)?;
         let (value, calibrated) = match self.behavior {
             ScriptedComparison::Score(v) => (v, false),
             ScriptedComparison::Fail => {

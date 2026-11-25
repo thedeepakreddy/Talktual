@@ -24,6 +24,12 @@ use ce_voice::synth::{SynthVoice, voice};
 use ce_voice::*;
 use uuid::Uuid;
 
+/// Source format of the scripted fixtures (Phase 8.5 required field).
+const MONO_16K: SourceFormat = SourceFormat {
+    sample_rate_hz: 16_000,
+    layout: ce_core::audio::ChannelLayout::Mono,
+};
+
 #[derive(Debug, Default)]
 struct Seq(std::sync::atomic::AtomicU64);
 impl IdGenerator for Seq {
@@ -255,6 +261,7 @@ fn incompatible_representations_are_refused_never_coerced() {
         RepresentationId::from_uuid(Uuid::from_u128(5)),
         &a.values,
         3_000,
+        a.meta.source.unwrap(),
     );
     let reasons = refused(&scripted);
     assert!(reasons.contains(&IncompatibilityReason::ImplementationKindMismatch));
@@ -376,6 +383,7 @@ impl Representer for CancelsOnExtract {
             id,
             &[1.0, 1.0],
             i.quality.speech_ms,
+            SourceFormat::of_clip(&i.clip.format),
         ))
     }
 }
@@ -429,11 +437,13 @@ fn the_scripted_comparator_is_labelled_and_still_bound_by_the_contract() {
         RepresentationId::from_uuid(Uuid::from_u128(1)),
         &[1.0, 2.0],
         4_000,
+        MONO_16K,
     );
     let b = ScriptedRepresenter::representation(
         RepresentationId::from_uuid(Uuid::from_u128(2)),
         &[2.0, 1.0],
         4_000,
+        MONO_16K,
     );
     let c = ScriptedComparator {
         behavior: ScriptedComparison::Score(0.25),

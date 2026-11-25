@@ -25,8 +25,9 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.1 Domain and contract foundation | done, verified; accepted by the user | `34ab35c` |
 | 8.2 Voice analysis foundation | done, verified; accepted by the user | `7399ab4` |
 | 8.3 Representation integrity and characterization comparison (scope A) | done, verified; accepted by the user | `407219b` |
-| 8.4 Policy, grants, enrollment, profiles and erasure | **done, verified** (evidence below; report `phase-8-4-report.md`) | the Phase 8.4 commit |
-| 8.5–8.9 | not started (awaiting authorization) | — |
+| 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
+| 8.5 Representation compatibility and comparison integrity | **done, verified** (report `phase-8-5-report.md`) | the Phase 8.5 commit |
+| 8.6–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists
 
@@ -436,3 +437,53 @@ doc comment still reads "Reserved: CE implements no voice enrollment". It
 was left untouched so as not to edit the Phase 1 contract; a wording
 update is proposed. `docs/architecture/privacy.md` has a Phase 8.4 status
 note.
+
+## Phase 8.5 — representation compatibility and comparison integrity
+
+**Authorization.** The user authorized it on 2026-11-25 with the "Phase
+8.5 plan and Claude prompt". The full report, with the design note
+written before implementation, the traceability matrix, policies, tests,
+evidence, limitations, deviations and open decisions, is
+`phase-8-5-report.md`.
+
+**Summary:**
+* `RepresentationMeta.source` (`SourceFormat`: sample rate and source
+  channel layout) is required and never defaulted.
+* Typed `DescriptorFault`s are checked from metadata before values.
+* Six new incompatibility reasons. **Sample rates and source layouts must
+  be equal; no conversion exists.** This resolves 8.3 open decision 5.
+* Comparators recognize only known extractors (`ExtractorSpec`).
+  `decide_comparison` is the staged, fail-closed, deterministic decision,
+  run before any value is read.
+* The pipeline cross-checks each representation's version and source
+  against the real clip.
+* Input blocks whose layout contradicts their channel count are refused.
+* Enrollment and update refuse incompatible samples before commit, and
+  update errors name the reasons.
+* No 8.4 lifecycle, consent or audit semantics changed.
+
+**Evidence (2026-11-25):**
+
+| Check | Result |
+|---|---|
+| `scripts/verify.sh` | exit 0, "all gates passed" |
+| Tests, default features | 539 passed, 0 failed |
+| Tests, all features | 546 passed, 0 failed |
+| Ignored tests | 7 in both runs: the pre-existing Phase 7 audit reproductions |
+| MSRV 1.85.0 | 539 passed; all-features check ok |
+| Cross targets | 5, compile only, none skipped |
+| `cargo deny` | ok |
+| Release repeats | ×10 clean |
+| New tests | 21 |
+| Mutation check | 9/9 caught |
+| `Cargo.lock` | unchanged |
+
+**Deviations:**
+* one 8.2 assertion changed by the new policy;
+* a bounded fix to the 8.1 input layout check;
+* the pipeline now checks the representer's version.
+
+All three are described in report §26.
+
+**Open decisions:** a lifecycle comparison operation (an 8.4 policy
+change); any future conversion path; rate tolerance. See report §25.

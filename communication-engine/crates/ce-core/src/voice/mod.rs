@@ -86,8 +86,10 @@ pub use policy::{
 };
 pub use profile::{ProfileIntegrity, ProfileKind, ProfileProvenance, ProfileStatus, VoiceProfile};
 pub use representation::{
-    Compatibility, IncompatibilityReason, Normalization, RepresentationKind, RepresentationMeta,
-    RepresentationSummary, VoiceRepresentation, compatibility, extraction_fingerprint_ok,
+    Compatibility, DescriptorFault, ExtractorSpec, IncompatibilityReason, Normalization,
+    RepresentationKind, RepresentationMeta, RepresentationSummary, SOURCE_MAX_CHANNELS,
+    SOURCE_RATE_MAX_HZ, SOURCE_RATE_MIN_HZ, SourceFormat, VoiceRepresentation, compatibility,
+    decide_comparison, extraction_fingerprint_ok,
 };
 pub use similarity::{
     ComparisonLimitation, ComparisonOutcome, ComparisonRequest, ComparisonTarget,

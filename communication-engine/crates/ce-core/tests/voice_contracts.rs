@@ -421,6 +421,10 @@ fn representation(
             quality: None,
             data_class: DataClass::Biometric,
             extraction_fingerprint: "0123456789abcdef".into(),
+            source: Some(SourceFormat {
+                sample_rate_hz: 16_000,
+                layout: ce_core::audio::ChannelLayout::Mono,
+            }),
         },
         values,
     }

@@ -238,7 +238,7 @@ fn main() {
         println!();
     }
     println!(
-        "\n## Cross-sample-rate check (Phase 8.3 open question, synthetic)\n\n| setting | cosine 16 kHz vs 48 kHz | cosine 16 kHz vs 22.05 kHz |\n|---|---|---|"
+        "\n## Cross-sample-rate check (synthetic)\n\nRaw cosine of the values (the `cosine` function), shown as the evidence for the Phase 8.5 policy. The comparator itself refuses these pairs (`sample_rate_mismatch`).\n\n| setting | raw cosine 16 vs 48 kHz | raw cosine 16 vs 22.05 kHz | comparator verdict |\n|---|---|---|---|"
     );
     for (n, v) in &settings {
         let mut r = Vec::new();
@@ -257,13 +257,20 @@ fn main() {
                     .remove(0),
             );
         }
-        let sc = |a: &VoiceRepresentation, b: &VoiceRepresentation| match CosineComparator
-            .compare(a, b, max)
+        let raw = |a: &VoiceRepresentation, b: &VoiceRepresentation| {
+            ce_voice::cosine(&a.values, &b.values).map_or("n/a".into(), |v| format!("{v:.4}"))
+        };
+        let verdict = match CosineComparator
+            .compare(&r[0], &r[1], max)
             .expect("compare")
         {
-            ComparisonOutcome::Compared { score, .. } => format!("{:.4}", score.value),
-            ComparisonOutcome::Refused { .. } => "refused".into(),
+            ComparisonOutcome::Compared { .. } => "compared (unexpected)".to_string(),
+            ComparisonOutcome::Refused { compatibility } => format!("refused: {compatibility:?}"),
         };
-        println!("| {n} | {} | {} |", sc(&r[0], &r[1]), sc(&r[0], &r[2]));
+        println!(
+            "| {n} | {} | {} | {verdict} |",
+            raw(&r[0], &r[1]),
+            raw(&r[0], &r[2])
+        );
     }
 }

@@ -577,6 +577,17 @@ impl VoiceLifecycle {
             budget,
         ) {
             SampleVerdict::Accept(a) => a,
+            SampleVerdict::Incompatible(reasons) => {
+                let names: Vec<String> = reasons.iter().map(|r| format!("{r:?}")).collect();
+                return Err(refuse(
+                    &mut st,
+                    CeError::invalid_input(
+                        codes::INCOMPATIBLE,
+                        "the new representations are incompatible with the profile's",
+                    )
+                    .with_context("reasons", names.join(",")),
+                ));
+            }
             SampleVerdict::Unusable => {
                 return Err(refuse(
                     &mut st,

@@ -89,8 +89,9 @@ fn invalid(msg: &'static str) -> CeError {
 
 impl AnalysisRequest {
     /// Validate shape and bounds (not authorization, not quality):
-    /// non-empty, one format, sample counts matching metadata, finite
-    /// samples in [-1, 1] (+ small headroom), rate and channels within
+    /// non-empty, one format, a layout agreeing with the channel count
+    /// (Phase 8.5), sample counts matching metadata, finite samples in
+    /// [-1, 1] (+ small headroom), rate and channels within
     /// limits, total duration ≤ `max_clip_ms`, bounded option lists.
     pub fn validate(&self, limits: &VoiceInputLimits) -> Result<ClipFormat, CeError> {
         let first = self
@@ -109,6 +110,11 @@ impl AnalysisRequest {
         for b in &self.audio {
             if b.meta.sample_rate != rate || b.meta.channels != channels {
                 return Err(invalid("all blocks must share one format"));
+            }
+            // The layout must agree with the channel count (Phase 8.5):
+            // contradictory channel metadata is refused, never ignored.
+            if b.meta.layout != crate::audio::ChannelLayout::from_channels(channels) {
+                return Err(invalid("block layout contradicts its channel count"));
             }
             if b.samples.len() as u64 != u64::from(b.meta.frames) * u64::from(channels) {
                 return Err(invalid("block sample count does not match its metadata"));

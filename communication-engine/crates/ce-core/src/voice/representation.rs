@@ -24,14 +24,36 @@
 //! values, and is therefore **not** used for compatibility. A missing or
 //! malformed extraction fingerprint fails validation; it is never treated
 //! as a match.
+//!
+//! **Compatibility descriptor (Phase 8.5).** These metadata fields decide
+//! comparability:
+//! * `schema_version` and `kind`;
+//! * `provenance.{adapter, version, implementation}`;
+//! * `extraction_fingerprint`, `dims` and `normalization`;
+//! * `source`: the [`SourceFormat`] (sample rate and channel layout).
+//!
+//! [`RepresentationMeta::check_descriptor`] validates them from metadata
+//! alone, with a typed [`DescriptorFault`]. [`compatibility`] compares two
+//! descriptors. [`decide_comparison`] is the comparators' fail-closed entry
+//! point: validity, then pairwise compatibility, then recognition of the
+//! extractor by the comparator ([`ExtractorSpec`]).
+//!
+//! **Conversions.** None exists, so none is offered:
+//! * **Sample rates must be equal**: CE has no resampler, and the 8.3
+//!   measurement shows the rate changes the values.
+//! * **Source channel layouts must be equal.** Every input is mixed to mono
+//!   by the mean before extraction; that rule is pinned in the extraction
+//!   fingerprint, and it is never applied between representations.
 
 use serde::{Deserialize, Serialize};
 
+use crate::audio::ChannelLayout;
 use crate::error::CeError;
 use crate::ids::RepresentationId;
 use crate::privacy::DataClass;
 
-use super::common::{Confidence, VoiceProvenance, codes, fingerprint};
+use super::analysis::ClipFormat;
+use super::common::{Confidence, ImplementationKind, VoiceProvenance, codes, fingerprint};
 
 /// What a representation means. A statistical acoustic vector is **not** an
 /// identity embedding, and comparing two of them is acoustic similarity,
@@ -71,6 +93,120 @@ pub enum Normalization {
     Standardized,
 }
 
+/// Lowest source sample rate a descriptor may carry, Hz (the contract
+/// bound of `VoiceSettings`).
+pub const SOURCE_RATE_MIN_HZ: u32 = 8_000;
+/// Highest source sample rate a descriptor may carry, Hz.
+pub const SOURCE_RATE_MAX_HZ: u32 = 192_000;
+/// Most source channels a descriptor may carry (the contract bound of
+/// `VoiceSettings`).
+pub const SOURCE_MAX_CHANNELS: u16 = 8;
+
+/// The format of the audio a representation was extracted from (Phase 8.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SourceFormat {
+    /// Sample rate of the analysed signal, Hz. It is the input rate:
+    /// nothing in CE resamples.
+    pub sample_rate_hz: u32,
+    /// Channel layout of the input before the documented mean-to-mono mix.
+    pub layout: ChannelLayout,
+}
+
+impl SourceFormat {
+    /// The source format of a validated clip.
+    pub fn of_clip(format: &ClipFormat) -> Self {
+        Self {
+            sample_rate_hz: format.sample_rate,
+            layout: ChannelLayout::from_channels(format.channels),
+        }
+    }
+
+    /// Within the contract bounds, with a canonical layout: `mono`,
+    /// `stereo`, or `discrete(n)` with 3 ≤ n ≤ 8. `discrete(1)` and
+    /// `discrete(2)` contradict the canonical names, and `discrete(0)` is
+    /// meaningless.
+    pub fn is_valid(&self) -> bool {
+        (SOURCE_RATE_MIN_HZ..=SOURCE_RATE_MAX_HZ).contains(&self.sample_rate_hz)
+            && match self.layout {
+                ChannelLayout::Mono | ChannelLayout::Stereo => true,
+                ChannelLayout::Discrete(n) => (3..=SOURCE_MAX_CHANNELS).contains(&n),
+            }
+    }
+}
+
+/// Why a representation's descriptor is unusable (Phase 8.5). Decided from
+/// metadata alone, before any value is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DescriptorFault {
+    /// The schema version is not the supported one
+    /// (`voice.unsupported_version`).
+    UnsupportedSchemaVersion,
+    /// The data class is not `Biometric`.
+    NotBiometric,
+    /// The extraction fingerprint is missing or malformed.
+    MalformedExtractionFingerprint,
+    /// `dims` is zero or over the limit.
+    InvalidDimensions,
+    /// No source format (for example, data produced before 8.5).
+    MissingSourceFormat,
+    /// The source format is out of bounds or non-canonical.
+    InvalidSourceFormat,
+    /// The provenance is malformed (`voice.input_invalid`).
+    InvalidProvenance,
+}
+
+impl DescriptorFault {
+    /// The error, with the fault name in context `fault`. Codes stay those
+    /// used before 8.5 for the same defects.
+    pub fn into_error(self) -> CeError {
+        let (code, msg) = match self {
+            DescriptorFault::UnsupportedSchemaVersion => (
+                codes::UNSUPPORTED_VERSION,
+                "unsupported voice schema version",
+            ),
+            DescriptorFault::NotBiometric => (
+                codes::REPRESENTATION_INVALID,
+                "representations are biometric data",
+            ),
+            DescriptorFault::MalformedExtractionFingerprint => (
+                codes::REPRESENTATION_INVALID,
+                "the extraction fingerprint is missing or malformed",
+            ),
+            DescriptorFault::InvalidDimensions => (
+                codes::REPRESENTATION_INVALID,
+                "dimensions are zero or over the limit",
+            ),
+            DescriptorFault::MissingSourceFormat => (
+                codes::REPRESENTATION_INVALID,
+                "the representation's source format is missing",
+            ),
+            DescriptorFault::InvalidSourceFormat => (
+                codes::REPRESENTATION_INVALID,
+                "the representation's source format is out of bounds or non-canonical",
+            ),
+            DescriptorFault::InvalidProvenance => (
+                codes::INPUT_INVALID,
+                "provenance adapter id or version is malformed",
+            ),
+        };
+        CeError::invalid_input(code, msg).with_context("fault", self.as_str())
+    }
+
+    /// Stable snake-case name (as serialized).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DescriptorFault::UnsupportedSchemaVersion => "unsupported_schema_version",
+            DescriptorFault::NotBiometric => "not_biometric",
+            DescriptorFault::MalformedExtractionFingerprint => "malformed_extraction_fingerprint",
+            DescriptorFault::InvalidDimensions => "invalid_dimensions",
+            DescriptorFault::MissingSourceFormat => "missing_source_format",
+            DescriptorFault::InvalidSourceFormat => "invalid_source_format",
+            DescriptorFault::InvalidProvenance => "invalid_provenance",
+        }
+    }
+}
+
 /// Metadata of a representation (no values).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RepresentationMeta {
@@ -95,6 +231,40 @@ pub struct RepresentationMeta {
     /// 8.3: deserializes as empty and then fails validation.
     #[serde(default)]
     pub extraction_fingerprint: String,
+    /// Format of the source audio (Phase 8.5). Absent in data produced
+    /// before 8.5: it deserializes as `None` and then fails validation.
+    /// It is never defaulted to an assumed format.
+    #[serde(default)]
+    pub source: Option<SourceFormat>,
+}
+
+impl RepresentationMeta {
+    /// Validate the compatibility descriptor from metadata alone, in a fixed
+    /// order: schema, data class, fingerprint, dims, source format,
+    /// provenance.
+    pub fn check_descriptor(&self, max_dims: u32) -> Result<(), DescriptorFault> {
+        if self.schema_version != super::VOICE_SCHEMA_VERSION {
+            return Err(DescriptorFault::UnsupportedSchemaVersion);
+        }
+        if self.data_class != DataClass::Biometric {
+            return Err(DescriptorFault::NotBiometric);
+        }
+        if !extraction_fingerprint_ok(&self.extraction_fingerprint) {
+            return Err(DescriptorFault::MalformedExtractionFingerprint);
+        }
+        if self.dims == 0 || self.dims > max_dims {
+            return Err(DescriptorFault::InvalidDimensions);
+        }
+        match &self.source {
+            None => return Err(DescriptorFault::MissingSourceFormat),
+            Some(s) if !s.is_valid() => return Err(DescriptorFault::InvalidSourceFormat),
+            Some(_) => {}
+        }
+        if self.provenance.validate().is_err() {
+            return Err(DescriptorFault::InvalidProvenance);
+        }
+        Ok(())
+    }
 }
 
 /// Whether `s` is a well-formed extraction fingerprint (16 lowercase hex).
@@ -120,28 +290,16 @@ fn invalid(msg: &'static str) -> CeError {
 }
 
 impl VoiceRepresentation {
-    /// Version, class, bounded dims matching the values, finite values,
-    /// normalization honoured, valid provenance and quality.
+    /// The descriptor ([`RepresentationMeta::check_descriptor`]), then dims
+    /// matching the values, finite values, normalization honoured, and valid
+    /// quality.
     pub fn validate(&self, max_dims: u32) -> Result<(), CeError> {
         let m = &self.meta;
-        if m.schema_version != super::VOICE_SCHEMA_VERSION {
-            return Err(CeError::invalid_input(
-                codes::UNSUPPORTED_VERSION,
-                "unsupported voice schema version",
-            ));
-        }
-        if m.data_class != DataClass::Biometric {
-            return Err(invalid("representations are biometric data"));
-        }
-        if !extraction_fingerprint_ok(&m.extraction_fingerprint) {
-            return Err(invalid(
-                "the extraction fingerprint is missing or malformed",
-            ));
-        }
-        if m.dims == 0 || m.dims > max_dims || self.values.len() != m.dims as usize {
-            return Err(invalid(
-                "dimensions are zero, over the limit or do not match the values",
-            ));
+        // Metadata first (Phase 8.5), then values.
+        m.check_descriptor(max_dims)
+            .map_err(DescriptorFault::into_error)?;
+        if self.values.len() != m.dims as usize {
+            return Err(invalid("dimensions do not match the values"));
         }
         if self.values.iter().any(|v| !v.is_finite()) {
             return Err(invalid("representation values must be finite"));
@@ -162,7 +320,7 @@ impl VoiceRepresentation {
         if let Some(q) = &m.quality {
             q.validate()?;
         }
-        m.provenance.validate()
+        Ok(())
     }
 
     /// Non-cryptographic fingerprint of metadata and values (for integrity
@@ -196,6 +354,20 @@ pub enum IncompatibilityReason {
     /// One is real (DSP/model/provider) and the other another kind, e.g.
     /// scripted (Phase 8.3).
     ImplementationKindMismatch,
+    /// A schema version that is not the supported one (Phase 8.5).
+    UnknownSchemaVersion,
+    /// A source format is missing (Phase 8.5).
+    SourceFormatMissing,
+    /// A source format is out of bounds or non-canonical (Phase 8.5).
+    SourceFormatInvalid,
+    /// Different source sample rates. No resampling exists (Phase 8.5).
+    SampleRateMismatch,
+    /// Different source channel layouts. Nothing converts between them
+    /// (Phase 8.5).
+    ChannelLayoutMismatch,
+    /// The comparator does not recognize the extractor (id, version, kind,
+    /// fingerprint, shape or rate) (Phase 8.5).
+    UnrecognizedExtractor,
 }
 
 /// Comparison compatibility.
@@ -216,6 +388,25 @@ pub fn compatibility(a: &RepresentationMeta, b: &RepresentationMeta) -> Compatib
     let mut r = Vec::new();
     if a.schema_version != b.schema_version {
         r.push(IncompatibilityReason::SchemaMismatch);
+    }
+    if a.schema_version != super::VOICE_SCHEMA_VERSION
+        || b.schema_version != super::VOICE_SCHEMA_VERSION
+    {
+        r.push(IncompatibilityReason::UnknownSchemaVersion);
+    }
+    match (&a.source, &b.source) {
+        (Some(x), Some(y)) if !x.is_valid() || !y.is_valid() => {
+            r.push(IncompatibilityReason::SourceFormatInvalid);
+        }
+        (Some(x), Some(y)) => {
+            if x.sample_rate_hz != y.sample_rate_hz {
+                r.push(IncompatibilityReason::SampleRateMismatch);
+            }
+            if x.layout != y.layout {
+                r.push(IncompatibilityReason::ChannelLayoutMismatch);
+            }
+        }
+        _ => r.push(IncompatibilityReason::SourceFormatMissing),
     }
     if a.kind != b.kind {
         r.push(IncompatibilityReason::KindMismatch);
@@ -252,6 +443,76 @@ pub fn compatibility(a: &RepresentationMeta, b: &RepresentationMeta) -> Compatib
     } else {
         Compatibility::Incompatible { reasons: r }
     }
+}
+
+/// An extractor a comparator recognizes (Phase 8.5). A representation is
+/// recognized only when every field matches its metadata. Unknown
+/// extractors and versions are refused, not guessed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtractorSpec {
+    /// Adapter id.
+    pub adapter: String,
+    /// Adapter version.
+    pub version: String,
+    /// Real or scripted.
+    pub implementation: ImplementationKind,
+    /// Representation kind.
+    pub kind: RepresentationKind,
+    /// Normalization.
+    pub normalization: Normalization,
+    /// Extraction fingerprint.
+    pub extraction_fingerprint: String,
+    /// Exact dimensions. `None` only for test doubles, whose length the test
+    /// chooses.
+    pub dims: Option<u32>,
+    /// Lowest source sample rate the extractor supports, Hz.
+    pub min_sample_rate_hz: u32,
+}
+
+impl ExtractorSpec {
+    /// Whether `m` comes from this extractor.
+    pub fn recognizes(&self, m: &RepresentationMeta) -> bool {
+        m.provenance.adapter == self.adapter
+            && m.provenance.version == self.version
+            && m.provenance.implementation == self.implementation
+            && m.kind == self.kind
+            && m.normalization == self.normalization
+            && m.extraction_fingerprint == self.extraction_fingerprint
+            && self.dims.is_none_or(|d| d == m.dims)
+            && m.source
+                .is_some_and(|s| s.sample_rate_hz >= self.min_sample_rate_hz)
+    }
+}
+
+/// The comparators' fail-closed decision (Phase 8.5), from metadata only:
+/// 1. both descriptors valid, else the typed fault as an error;
+/// 2. [`compatibility`], else `Incompatible` with every reason;
+/// 3. both sides recognized by one of `recognized`, else `Incompatible
+///    { unrecognized_extractor }`.
+///
+/// Deterministic: a pure function of its inputs. Compatibility is never
+/// authorization; callers authorize separately.
+pub fn decide_comparison(
+    a: &RepresentationMeta,
+    b: &RepresentationMeta,
+    recognized: &[ExtractorSpec],
+    max_dims: u32,
+) -> Result<Compatibility, CeError> {
+    a.check_descriptor(max_dims)
+        .map_err(DescriptorFault::into_error)?;
+    b.check_descriptor(max_dims)
+        .map_err(DescriptorFault::into_error)?;
+    let c = compatibility(a, b);
+    if c != Compatibility::Compatible {
+        return Ok(c);
+    }
+    let known = |m: &RepresentationMeta| recognized.iter().any(|s| s.recognizes(m));
+    if !(known(a) && known(b)) {
+        return Ok(Compatibility::Incompatible {
+            reasons: vec![IncompatibilityReason::UnrecognizedExtractor],
+        });
+    }
+    Ok(Compatibility::Compatible)
 }
 
 /// What events and logs may say about a representation (no values).
