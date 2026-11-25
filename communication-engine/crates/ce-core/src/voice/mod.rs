@@ -1,0 +1,80 @@
+//! Voice intelligence and voice creation contracts (Phase 8).
+//!
+//! Contracts only: no logic, no model, no storage. Implementations live in
+//! the `ce-voice` crate (Phase 8.2 onwards).
+//!
+//! **Voice data is biometric.** Audio, characteristic values,
+//! representation values and profile contents are never logged, never put
+//! in events, never persisted and never sent off the device by default.
+//! Every operation needs the session's `voice_profile` consent **and** an
+//! operation-scoped [`VoiceGrant`].
+//!
+//! **What these contracts do not claim.**
+//! * Acoustic similarity is not speaker identity. No identity verification
+//!   or identification exists.
+//! * Voice creation is contracts plus a scripted test adapter. No real
+//!   generation exists.
+//! * Fingerprints are non-cryptographic.
+//!
+//! Modules:
+//! * [`common`]: schema version, subject refs, confidence, provenance,
+//!   error codes, fingerprint;
+//! * [`config`]: validated, bounded, fingerprinted settings;
+//! * [`characteristic`]: extensible characteristics with prohibited
+//!   sensitive namespaces;
+//! * [`analysis`]: requests, input quality, results;
+//! * [`representation`]: representations and their compatibility;
+//! * [`similarity`]: comparisons and consistency (not verification);
+//! * [`policy`]: scopes, grants, decisions;
+//! * [`profile`]: profiles and their lifecycle;
+//! * [`enrollment`]: the enrollment state machine;
+//! * [`creation`]: creation and adaptation contracts;
+//! * [`capability`]: honest adapter capabilities;
+//! * [`event`]: job states, events, counters, status.
+
+pub mod analysis;
+pub mod capability;
+pub mod characteristic;
+pub mod common;
+pub mod config;
+pub mod creation;
+pub mod enrollment;
+pub mod event;
+pub mod policy;
+pub mod profile;
+pub mod representation;
+pub mod similarity;
+
+pub use analysis::{
+    AnalysisOptions, AnalysisRequest, AnalysisStatus, ClipFormat, InputProvenance, InputQuality,
+    InputSource, QualityIssue, QualityVerdict, RejectionReason, VoiceAnalysis,
+};
+pub use capability::{ResourceRequirements, VoiceCapabilities, VoiceOperation};
+pub use characteristic::{
+    Characteristic, CharacteristicId, CharacteristicUnit, CharacteristicValue, DescriptiveLabel,
+    LabelSource, MeasurementConditions, PROHIBITED_NAMESPACES, UnavailableReason,
+    VoiceCharacterization,
+};
+pub use common::{
+    Confidence, FINGERPRINT_ALGORITHM, ImplementationKind, SubjectRef, VOICE_SCHEMA_VERSION,
+    VoiceLocality, VoiceProvenance,
+};
+pub use config::{VoiceInputLimits, VoiceLocalityPolicy, VoiceResourceLimits, VoiceSettings};
+pub use creation::{
+    AdaptationKind, AdaptationRequest, ArtifactRef, CreationMode, CreationRequest, CreationResult,
+    ExtensionValue, ProsodySettings, VoiceCreationConfig,
+};
+pub use enrollment::{
+    EnrollmentFailure, EnrollmentRequest, EnrollmentRequirements, EnrollmentState, EnrollmentStatus,
+};
+pub use event::{CancelReason, JobState, VoiceCounters, VoiceEvent, VoiceStatus};
+pub use policy::{DenyReason, GrantRequest, GrantStatus, PolicyDecision, VoiceGrant, VoiceScope};
+pub use profile::{ProfileIntegrity, ProfileKind, ProfileProvenance, ProfileStatus, VoiceProfile};
+pub use representation::{
+    Compatibility, IncompatibilityReason, Normalization, RepresentationKind, RepresentationMeta,
+    RepresentationSummary, VoiceRepresentation, compatibility,
+};
+pub use similarity::{
+    ComparisonLimitation, ComparisonOutcome, ComparisonRequest, ComparisonTarget,
+    ConsistencyReport, ConsistencyRequest, ConsistencyVerdict, SimilarityKind, SimilarityScore,
+};

@@ -54,6 +54,7 @@ pub mod time;
 pub mod translation;
 pub mod value;
 pub mod version;
+pub mod voice;
 
 pub use error::{CeError, ErrorCategory, Recoverability};
 

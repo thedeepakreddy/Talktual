@@ -90,6 +90,41 @@ uuid_id!(
     AudioStreamId,
     "aud"
 );
+uuid_id!(
+    /// Identifies one voice profile (Phase 8).
+    VoiceProfileId,
+    "vpr"
+);
+uuid_id!(
+    /// Identifies one voice representation (Phase 8).
+    RepresentationId,
+    "vrp"
+);
+uuid_id!(
+    /// Identifies one voice analysis result (Phase 8).
+    VoiceAnalysisId,
+    "van"
+);
+uuid_id!(
+    /// Identifies one voice enrollment (Phase 8).
+    EnrollmentId,
+    "ven"
+);
+uuid_id!(
+    /// Identifies one operation-scoped voice grant (Phase 8).
+    VoiceGrantId,
+    "vgr"
+);
+uuid_id!(
+    /// Identifies one voice job (Phase 8).
+    VoiceJobId,
+    "vjb"
+);
+uuid_id!(
+    /// Identifies one voice creation artifact (Phase 8).
+    VoiceArtifactId,
+    "var"
+);
 
 /// Maximum length of a namespaced identifier.
 pub const MAX_NAME_LEN: usize = 128;
