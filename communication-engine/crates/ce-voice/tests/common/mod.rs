@@ -100,6 +100,9 @@ pub struct Faults {
     pub get: AtomicU32,
     pub ids: AtomicU32,
     pub corrupt: AtomicBool,
+    /// Silent metadata corruption: the first stored representation's
+    /// source rate changes; its values do not (Phase 8.7).
+    pub corrupt_meta: AtomicBool,
     pub grant_get: AtomicU32,
     pub grant_put: AtomicU32,
     /// Insert stores the record but still reports failure.
@@ -141,6 +144,15 @@ impl ProfileStore for FaultyProfiles {
                 if let Some(v) = rec.values.first_mut().and_then(|v| v.values.first_mut()) {
                     *v += 0.25;
                 }
+            }
+        }
+        if self.faults.corrupt_meta.load(Ordering::SeqCst) {
+            if let Some(src) = r
+                .as_mut()
+                .and_then(|rec| rec.values.first_mut())
+                .and_then(|v| v.meta.source.as_mut())
+            {
+                src.sample_rate_hz = 44_100;
             }
         }
         Ok(r)
@@ -274,6 +286,16 @@ pub fn harness_with(
     limits: LifecycleLimits,
     pipeline: Option<Adapters>,
 ) -> Harness {
+    harness_full(settings, limits, pipeline, Arc::new(CosineComparator))
+}
+
+/// Like [`harness_with`], with an injected comparator (Phase 8.7).
+pub fn harness_full(
+    settings: VoiceSettings,
+    limits: LifecycleLimits,
+    pipeline: Option<Adapters>,
+    comparator: Arc<dyn Comparator>,
+) -> Harness {
     let gate = Arc::new(Gate::default());
     let (analyzer, reps) = pipeline.unwrap_or_else(|| {
         (
@@ -297,6 +319,7 @@ pub fn harness_with(
             inner: InMemoryProfileStore::new(settings.resources.max_profiles as usize),
             faults: faults.clone(),
         }),
+        comparator,
     };
     let lc = Arc::new(VoiceLifecycle::new(settings, limits, pipeline, deps).unwrap());
     Harness {

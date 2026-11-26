@@ -46,8 +46,19 @@
 //! | suspend, reactivate | `modify_profile` |
 //! | update (new biometric data) | `enroll` + `modify_profile` |
 //! | delete, erase a subject | `delete` |
+//! | compare a caller-held representation with a profile (8.7) | `compare` + `extract_representation` |
 //!
 //! Every other scope is denied here (`restricted`).
+//!
+//! **Comparison is extraction-equivalent (Phase 8.7).** A precise score
+//! against an arbitrary caller-held representation reveals one linear
+//! projection of the stored vector, so 32 crafted probes reconstruct a
+//! `ce.voice.stats` vector. `compare` is therefore never sufficient alone
+//! and is not a least-privilege capability. No budget, rate limit or
+//! rounding is applied (deliberately deferred), and the bounded audit ring
+//! does not prevent probing campaigns. In a host's hands, comparison can
+//! serve as a 1:1 verification primitive. CE itself returns only an
+//! uncalibrated measurement and makes no identity decision.
 //!
 //! **Not here.** Identification, search, verification, matching, voice
 //! creation, persistence, runtime wiring and the job service.
@@ -76,6 +87,7 @@ use ce_core::voice::{
 };
 
 use crate::pipeline::AnalysisPipeline;
+use crate::similarity::Comparator;
 
 use self::audit::AuditLog;
 use self::enroll::{Candidate, Finished};
@@ -223,6 +235,8 @@ pub struct VoiceLifecycle {
     /// never waits behind a running analysis).
     kinds: Vec<ce_core::voice::RepresentationKind>,
     pipeline: Mutex<AnalysisPipeline>,
+    /// Comparator for `compare_with_profile` (injected, Phase 8.7).
+    comparator: Arc<dyn Comparator>,
     state: Mutex<State>,
 }
 
@@ -247,6 +261,8 @@ pub struct LifecycleDeps {
     pub grants: Box<dyn GrantStore>,
     /// Profile store.
     pub profiles: Box<dyn ProfileStore>,
+    /// Comparator used by `compare_with_profile` (Phase 8.7).
+    pub comparator: Arc<dyn Comparator>,
 }
 
 impl std::fmt::Debug for dyn GrantStore {
@@ -268,17 +284,20 @@ impl std::fmt::Debug for dyn ConsentSource {
 }
 
 impl LifecycleDeps {
-    /// In-memory reference stores sized from `settings`.
+    /// In-memory reference stores sized from `settings`, with the given
+    /// comparator.
     pub fn in_memory(
         settings: &VoiceSettings,
         clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
         consent: Arc<dyn ConsentSource>,
+        comparator: Arc<dyn Comparator>,
     ) -> Self {
         Self {
             clock,
             ids,
             consent,
+            comparator,
             grants: Box::new(InMemoryGrantStore::new(
                 settings.resources.max_grants as usize,
             )),
@@ -335,6 +354,7 @@ impl VoiceLifecycle {
             ids: deps.ids,
             consent: deps.consent,
             pipeline: Mutex::new(pipeline),
+            comparator: deps.comparator,
             state: Mutex::new(State {
                 grants: deps.grants,
                 profiles: deps.profiles,

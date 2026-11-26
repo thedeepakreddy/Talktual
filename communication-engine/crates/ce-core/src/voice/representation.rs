@@ -239,6 +239,15 @@ pub struct RepresentationMeta {
 }
 
 impl RepresentationMeta {
+    /// Non-cryptographic FNV-1a fingerprint of **all** metadata fields
+    /// (Phase 8.7): schema, kind, dims, normalization, provenance, source
+    /// speech, quality, data class, extraction fingerprint and source
+    /// format. It reads no value. It detects accidental corruption only and
+    /// is not tamper protection (D7).
+    pub fn fingerprint(&self) -> String {
+        fingerprint(&format!("repr.meta.v1|{self:?}"))
+    }
+
     /// Validate the compatibility descriptor from metadata alone, in a fixed
     /// order: schema, data class, fingerprint, dims, source format,
     /// provenance.
@@ -528,8 +537,14 @@ pub struct RepresentationSummary {
     pub adapter: String,
     /// Producer version.
     pub version: String,
-    /// Non-cryptographic fingerprint.
+    /// Non-cryptographic fingerprint of metadata and values.
     pub fingerprint: String,
+    /// Non-cryptographic fingerprint of the metadata alone
+    /// ([`RepresentationMeta::fingerprint`], Phase 8.7). It lets a stored
+    /// descriptor be checked before any value is read. Like every FNV
+    /// fingerprint here it detects accidental corruption; it is **not**
+    /// tamper protection.
+    pub meta_fingerprint: String,
 }
 
 impl VoiceRepresentation {
@@ -542,6 +557,7 @@ impl VoiceRepresentation {
             adapter: self.meta.provenance.adapter.clone(),
             version: self.meta.provenance.version.clone(),
             fingerprint: self.fingerprint(),
+            meta_fingerprint: self.meta.fingerprint(),
         }
     }
 }

@@ -68,6 +68,7 @@ fn lifecycle(max_profiles: u32) -> VoiceLifecycle {
         Arc::new(Fixed(AtomicU64::new(1_700_000_000_000_000_000))),
         Arc::new(Seq::default()),
         Arc::new(Always),
+        Arc::new(CosineComparator),
     );
     let limits = LifecycleLimits {
         max_profiles_per_subject: 64,

@@ -41,9 +41,9 @@ use ce_core::ids::VoiceProfileId;
 use ce_core::time::WallTime;
 use ce_core::voice::common::codes;
 use ce_core::voice::{
-    AnalysisRequest, AuditSubsystem, DenyReason, EnrollmentState, ErasureCause, GrantStatus,
-    ProfileKind, ProfileStatus, RequestContext, VoiceErasureTarget, VoiceEvent, VoiceProfile,
-    VoiceRepresentation, VoiceScope,
+    AnalysisRequest, AuditSubsystem, ComparisonOutcome, Compatibility, DenyReason, EnrollmentState,
+    ErasureCause, GrantStatus, IncompatibilityReason, ProfileKind, ProfileStatus, RequestContext,
+    VoiceErasureTarget, VoiceEvent, VoiceProfile, VoiceRepresentation, VoiceScope,
 };
 
 use crate::clip::Budget;
@@ -80,7 +80,19 @@ fn version_conflict() -> CeError {
 }
 
 impl VoiceLifecycle {
-    fn check_record(&self, rec: &ProfileRecord) -> Result<(), CeError> {
+    /// Integrity of everything except representation values (Phase 8.7):
+    /// * the profile contract and content fingerprint (which covers the
+    ///   summaries);
+    /// * for each stored representation, its id, kind, dims, adapter and
+    ///   version against its summary;
+    /// * its metadata fingerprint ([`RepresentationMeta::fingerprint`])
+    ///   against the summary's `meta_fingerprint`.
+    ///
+    /// No value is read. FNV detects accidental corruption, not deliberate
+    /// tampering.
+    ///
+    /// [`RepresentationMeta::fingerprint`]: ce_core::voice::RepresentationMeta::fingerprint
+    fn check_metadata(&self, rec: &ProfileRecord) -> Result<(), CeError> {
         let r = &self.settings.resources;
         rec.profile.validate(r.max_representations_per_profile)?;
         let consistent = rec.values.len() == rec.profile.representations.len()
@@ -88,7 +100,34 @@ impl VoiceLifecycle {
                 .values
                 .iter()
                 .zip(&rec.profile.representations)
-                .all(|(v, s)| v.summary() == *s && v.validate(r.max_representation_dims).is_ok());
+                .all(|(v, s)| {
+                    v.id == s.id
+                        && v.meta.kind == s.kind
+                        && v.meta.dims == s.dims
+                        && v.meta.provenance.adapter == s.adapter
+                        && v.meta.provenance.version == s.version
+                        && v.meta.fingerprint() == s.meta_fingerprint
+                });
+        if !consistent {
+            return Err(CeError::invalid_input(
+                codes::INTEGRITY_MISMATCH,
+                "profile metadata does not match its summaries",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Integrity of the stored values: each representation's full
+    /// fingerprint (metadata and values) matches its summary, and its values
+    /// are valid.
+    fn check_values(&self, rec: &ProfileRecord) -> Result<(), CeError> {
+        let max = self.settings.resources.max_representation_dims;
+        let consistent = rec.values.len() == rec.profile.representations.len()
+            && rec
+                .values
+                .iter()
+                .zip(&rec.profile.representations)
+                .all(|(v, s)| v.summary() == *s && v.validate(max).is_ok());
         if !consistent {
             return Err(CeError::invalid_input(
                 codes::INTEGRITY_MISMATCH,
@@ -96,6 +135,36 @@ impl VoiceLifecycle {
             ));
         }
         Ok(())
+    }
+
+    /// Full integrity (metadata, then values), as used by every operation
+    /// before Phase 8.7.
+    fn check_record(&self, rec: &ProfileRecord) -> Result<(), CeError> {
+        self.check_metadata(rec)?;
+        self.check_values(rec)
+    }
+
+    /// Block a profile whose integrity check failed and report it
+    /// (`voice.integrity_mismatch`), as every load does.
+    fn integrity_failed(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        e: &CeError,
+    ) -> CeError {
+        st.blocked.insert(id);
+        self.audit(
+            st,
+            Some(ctx.correlation),
+            AuditSubsystem::Profiles,
+            VoiceEvent::ProfileUpdateRefused {
+                profile: id,
+                code: codes::INTEGRITY_MISMATCH.into(),
+            },
+        );
+        CeError::invalid_input(codes::INTEGRITY_MISMATCH, "profile integrity check failed")
+            .with_context("detail", e.code().to_string())
     }
 
     fn deny_profile(
@@ -119,14 +188,29 @@ impl VoiceLifecycle {
         );
     }
 
-    /// Load a profile for `ctx` (see the module docs); applies retention
-    /// and anchor-grant status first.
+    /// Load a profile for `ctx` (see the module docs), with full integrity
+    /// (metadata and values); applies retention and anchor-grant status.
     fn load(
         &self,
         st: &mut State,
         ctx: &RequestContext,
         scope: VoiceScope,
         id: VoiceProfileId,
+    ) -> Result<ProfileRecord, CeError> {
+        self.load_checked(st, ctx, scope, id, true)
+    }
+
+    /// Like [`Self::load`], but `verify_values: false` checks metadata
+    /// integrity only and leaves the stored values unread (Phase 8.7
+    /// comparison; the caller must run [`Self::check_values`] before any
+    /// value is used).
+    fn load_checked(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        scope: VoiceScope,
+        id: VoiceProfileId,
+        verify_values: bool,
     ) -> Result<ProfileRecord, CeError> {
         if st.blocked.contains(&id) {
             self.deny_profile(st, ctx, scope, id, DenyReason::ProfileNotActive);
@@ -139,22 +223,13 @@ impl VoiceLifecycle {
             self.deny_profile(st, ctx, scope, id, DenyReason::SubjectMismatch);
             return Err(unavailable());
         }
-        if let Err(e) = self.check_record(&rec) {
-            st.blocked.insert(id);
-            self.audit(
-                st,
-                Some(ctx.correlation),
-                AuditSubsystem::Profiles,
-                VoiceEvent::ProfileUpdateRefused {
-                    profile: id,
-                    code: codes::INTEGRITY_MISMATCH.into(),
-                },
-            );
-            return Err(CeError::invalid_input(
-                codes::INTEGRITY_MISMATCH,
-                "profile integrity check failed",
-            )
-            .with_context("detail", e.code().to_string()));
+        let checked = if verify_values {
+            self.check_record(&rec)
+        } else {
+            self.check_metadata(&rec)
+        };
+        if let Err(e) = checked {
+            return Err(self.integrity_failed(st, ctx, id, &e));
         }
         self.refresh(st, rec, Some(ctx))?.ok_or_else(unavailable)
     }
@@ -320,6 +395,107 @@ impl VoiceLifecycle {
             },
         );
         Ok(rec.values)
+    }
+
+    /// Compare one stored profile representation with one caller-held
+    /// representation (Phase 8.7), delegating to the injected
+    /// [`Comparator`](crate::similarity::Comparator).
+    ///
+    /// **Scopes: `compare` and `extract_representation`, on the same
+    /// grant.** Neither is enough alone. Comparison against arbitrary
+    /// caller-held representations is extraction-equivalent: 32 crafted
+    /// probes reconstruct a stored `ce.voice.stats` vector.
+    ///
+    /// **Order** (under the commit lock):
+    /// 1. authorize both scopes (one use);
+    /// 2. metadata-only load (blocked, subject, profile integrity, metadata
+    ///    fingerprints; a failure blocks the profile);
+    /// 3. retention and anchor refresh;
+    /// 4. require `Active`;
+    /// 5. select the stored representation of the probe's kind (none:
+    ///    `Refused { kind_mismatch }`);
+    /// 6. the comparator's metadata-only decision (`Comparator::decide`);
+    ///    an incompatible pair is refused **without reading stored
+    ///    values**;
+    /// 7. stored-value integrity (a failure blocks the profile);
+    /// 8. `Comparator::compare`;
+    /// 9. audit `ProfileCompared { profile }`.
+    ///
+    /// **Returns** the comparator's `ComparisonOutcome` (an uncalibrated
+    /// measurement, never a decision). Never returns stored values. It is not
+    /// identification, verification or authentication. A host can still use
+    /// it as a 1:1 verification primitive.
+    pub fn compare_with_profile(
+        &self,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        probe: &VoiceRepresentation,
+    ) -> Result<ComparisonOutcome, CeError> {
+        let mut st = self.lock()?;
+        // 1. Both scopes; one use of the grant.
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::Compare,
+            ProfileRequirement::None,
+            Some(id),
+            false,
+        )?;
+        self.authorize(
+            &mut st,
+            ctx,
+            VoiceScope::ExtractRepresentation,
+            ProfileRequirement::None,
+            Some(id),
+            true,
+        )?;
+        // 2–3. Metadata-only load, then refresh.
+        let rec = self.load_checked(&mut st, ctx, VoiceScope::Compare, id, false)?;
+        // 4. Active only.
+        let s = rec.profile.status;
+        self.require(
+            &mut st,
+            ctx,
+            VoiceScope::Compare,
+            &rec,
+            ProfileRequirement::Active(s),
+        )?;
+        let audit_compared = |st: &mut State| {
+            self.audit(
+                st,
+                Some(ctx.correlation),
+                AuditSubsystem::Profiles,
+                VoiceEvent::ProfileCompared { profile: id },
+            );
+        };
+        // 5. The stored representation of the probe's kind (kinds are
+        // unique per profile).
+        let Some(stored) = rec.values.iter().find(|v| v.meta.kind == probe.meta.kind) else {
+            audit_compared(&mut st);
+            return Ok(ComparisonOutcome::Refused {
+                compatibility: Compatibility::Incompatible {
+                    reasons: vec![IncompatibilityReason::KindMismatch],
+                },
+            });
+        };
+        // 6. Metadata-only decision; refused pairs never reach the values.
+        let max = self.settings.resources.max_representation_dims;
+        let decision = self.comparator.decide(&stored.meta, &probe.meta, max)?;
+        if decision != Compatibility::Compatible {
+            audit_compared(&mut st);
+            return Ok(ComparisonOutcome::Refused {
+                compatibility: decision,
+            });
+        }
+        // 7. Stored-value integrity before any value is used.
+        if let Err(e) = self.check_values(&rec) {
+            return Err(self.integrity_failed(&mut st, ctx, id, &e));
+        }
+        // 8. Delegate.
+        let outcome = self.comparator.compare(stored, probe, max)?;
+        // 9. Audit (no score, no reasons, no values).
+        audit_compared(&mut st);
+        Ok(outcome)
     }
 
     /// List the caller's subject's profiles (metadata only), at most

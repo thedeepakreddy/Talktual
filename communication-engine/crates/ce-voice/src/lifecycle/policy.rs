@@ -45,16 +45,22 @@ pub trait ConsentSource: Send + Sync {
     fn voice_profile_consent(&self, session: SessionId) -> Result<ConsentState, CeError>;
 }
 
-/// Scopes the Phase 8.4 lifecycle serves. Every other scope is denied as
-/// `restricted` here (comparison, consistency, creation and adaptation are
-/// later phases; analysis and characterization are not lifecycle
-/// operations).
-pub const SERVED_SCOPES: [VoiceScope; 5] = [
+/// Scopes the lifecycle serves. Every other scope is denied as
+/// `restricted` (consistency, creation and adaptation are later phases;
+/// analysis and characterization are not lifecycle operations).
+///
+/// `compare` was added in Phase 8.7: an intentional change to the 8.4
+/// policy. It is **never sufficient alone**. The comparison operation also
+/// requires `extract_representation`, because comparing against arbitrary
+/// caller-held representations can reconstruct the stored vector:
+/// comparison is extraction-equivalent in information exposure.
+pub const SERVED_SCOPES: [VoiceScope; 6] = [
     VoiceScope::Enroll,
     VoiceScope::ReadProfile,
     VoiceScope::ExtractRepresentation,
     VoiceScope::ModifyProfile,
     VoiceScope::Delete,
+    VoiceScope::Compare,
 ];
 
 /// What the profile must be for the operation.

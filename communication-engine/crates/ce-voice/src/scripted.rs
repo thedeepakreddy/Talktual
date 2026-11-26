@@ -413,6 +413,15 @@ impl Comparator for ScriptedComparator {
         Self::describe()
     }
 
+    fn decide(
+        &self,
+        a: &RepresentationMeta,
+        b: &RepresentationMeta,
+        max_dims: u32,
+    ) -> Result<Compatibility, CeError> {
+        decide_comparison(a, b, &[ScriptedRepresenter::spec()], max_dims)
+    }
+
     fn compare(
         &self,
         a: &VoiceRepresentation,
@@ -420,7 +429,7 @@ impl Comparator for ScriptedComparator {
         max_dims: u32,
     ) -> Result<ComparisonOutcome, CeError> {
         // Metadata first (Phase 8.5): a refused pair's values are never read.
-        let c = decide_comparison(&a.meta, &b.meta, &[ScriptedRepresenter::spec()], max_dims)?;
+        let c = self.decide(&a.meta, &b.meta, max_dims)?;
         if c != Compatibility::Compatible {
             return Ok(ComparisonOutcome::Refused { compatibility: c });
         }

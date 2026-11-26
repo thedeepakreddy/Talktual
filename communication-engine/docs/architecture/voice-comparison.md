@@ -1,6 +1,7 @@
 # Voice representation comparison contract
 
-Consolidated in Phase 8.6. The implementation is the source of truth:
+Consolidated in Phase 8.6; the lifecycle operation was added in Phase 8.7
+(§11). The implementation is the source of truth:
 * `crates/ce-core/src/voice/{similarity,representation}.rs` (contracts);
 * `crates/ce-voice/src/similarity.rs` (`ce.voice.cosine`);
 * `crates/ce-voice/src/scripted.rs` (the scripted test comparator).
@@ -28,15 +29,19 @@ None of these exists anywhere in CE.
 ```rust
 pub trait Comparator: Send + Sync {
     fn capabilities(&self) -> VoiceCapabilities;
+    // Phase 8.7: the metadata-only decision `compare` makes first.
+    fn decide(&self, a: &RepresentationMeta, b: &RepresentationMeta, max_dims: u32)
+        -> Result<Compatibility, CeError>;
     fn compare(&self, a: &VoiceRepresentation, b: &VoiceRepresentation, max_dims: u32)
         -> Result<ComparisonOutcome, CeError>;
 }
 ```
 
 * **Two representations, borrowed from the caller.** No profile id, store,
-  handle, query or collection is accepted. The lifecycle offers no
-  comparison operation: the Phase 8.4 policy denies the `compare` scope.
-  Representations reach a caller only through `profile_representations`
+  handle, query or collection is accepted. Since Phase 8.7 the lifecycle
+  also offers `compare_with_profile` (§11): one stored profile
+  representation against one caller-held representation. Representations
+  otherwise reach a caller only through `profile_representations`
   (`read_profile` + `extract_representation`), or from its own pipeline
   run.
 * `max_dims` is the caller's dimension limit
@@ -192,4 +197,99 @@ ComparisonOutcome::Refused { compatibility: Compatibility::Incompatible { reason
 * Recognition lists are hard-coded to the extractors that exist; new
   versions need an explicit update.
 * The descriptor does not capture recording conditions.
-* No lifecycle comparison operation (an open owner decision since 8.5).
+* Lifecycle comparison exists only as one stored profile representation
+  against one caller-held representation, same subject, one grant (§11).
+  There is no profile-to-profile, cross-subject or multi-grant comparison.
+
+## 11. Lifecycle comparison (Phase 8.7)
+
+```rust
+VoiceLifecycle::compare_with_profile(ctx: &RequestContext, profile: VoiceProfileId,
+                                     probe: &VoiceRepresentation)
+    -> Result<ComparisonOutcome, CeError>
+```
+
+### Authorization
+
+The grant must carry **both `compare` and `extract_representation`**, for
+the profile's subject. One call uses the grant once. Session consent,
+purpose, expiry and revocation apply as for every lifecycle operation.
+
+**`compare` alone is never sufficient**, and `compare` is **not a
+least-privilege capability**. Why:
+* the probe is caller-held, so its values and metadata are whatever the
+  caller supplies;
+* the stored `ce.voice.stats` vector has unit length, so a precise score
+  against a crafted probe reveals one coordinate of it;
+* 32 crafted probes reconstruct the whole stored vector.
+
+Comparison is therefore **extraction-equivalent** in information exposure.
+
+### Order (under the lifecycle's commit lock)
+
+1. Authorize both scopes.
+2. **Metadata-only load**:
+   * blocked profiles are refused;
+   * the subject must match (otherwise `voice.profile_unavailable`, the
+     same as an unknown id);
+   * `VoiceProfile::validate`;
+   * each stored representation's id, kind, dims, adapter and version
+     against its summary;
+   * each stored representation's **metadata fingerprint** against the
+     summary's `meta_fingerprint`.
+
+   A mismatch blocks the profile (`voice.integrity_mismatch`). No stored
+   value is read in this step.
+3. Retention and anchor-grant refresh (erase or suspend), unchanged from
+   8.4.
+4. The profile must be `Active`.
+5. Select the stored representation of the probe's kind. If there is none,
+   the result is `Refused { kind_mismatch }`.
+6. `Comparator::decide` on stored and probe **metadata**. Incompatible
+   pairs return `Refused` **without reading stored values**.
+7. Stored-value integrity: full fingerprints and value validity. A failure
+   blocks the profile.
+8. `Comparator::compare(stored, probe, max_representation_dims)`.
+9. Audit `ProfileCompared { profile }`.
+
+### Integrity
+
+`RepresentationSummary.meta_fingerprint` (Phase 8.7) is an FNV-1a
+fingerprint of all representation metadata. The profile's content
+fingerprint covers the summaries, so the stored descriptor is verified
+before it is trusted.
+
+Like every fingerprint here, it **detects accidental corruption; it is not
+tamper protection** and makes no cryptographic claim (decision D7).
+
+### Comparator
+
+The comparator is injected through `LifecycleDeps.comparator`: no metric
+lives in the lifecycle. `decide` is exactly the metadata decision `compare`
+makes first (cosine and scripted both call `decide_comparison`).
+
+### Result and audit
+
+* **Result:** the comparator's own outcome, unchanged. Stored values and
+  metadata are never returned. A refusal's reasons may reveal facts about
+  the stored descriptor, which the required `extract_representation`
+  scope already permits.
+* **Audit:** `ProfileCompared` carries only the profile id: no score,
+  outcome, reasons, metadata or values. Authorization denials are audited
+  as before.
+* **Probing is not prevented by auditing.** The bounded audit ring does
+  not prevent probing campaigns: old records are dropped, and only a
+  counter remains.
+
+### Residual exposure
+
+* There is **no comparison budget, rate limit or rounding** (deliberately
+  deferred). Every permitted call returns a precise score.
+* Grant use limits (`max_uses`) cap one grant only; hosts can issue
+  others.
+* The returned measurement is **not calibrated identity confidence**, and
+  CE **makes no identity decision**: no threshold, ranking or
+  authentication.
+* Even so, a host can use a stored-profile-vs-probe comparison as a **1:1
+  verification primitive**. That use, and its consequences, lie outside
+  CE's contract and are the host's responsibility.

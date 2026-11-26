@@ -27,8 +27,9 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.3 Representation integrity and characterization comparison (scope A) | done, verified; accepted by the user | `407219b` |
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
-| 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | **done, verified** (report `phase-8-6-report.md`) | the Phase 8.6 commit |
-| 8.7–8.9 | not started (awaiting authorization) | — |
+| 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
+| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **done, verified** (report `phase-8-7-report.md`) | the Phase 8.7 commit |
+| 8.8–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists
 
@@ -522,3 +523,45 @@ the 8.5 metadata-first decision. Three gaps were reported.
 **Not added:** a comparator, any identity or search feature, thresholds,
 calibration, or lifecycle changes. Phase 8.7 is not started. Details are in
 `phase-8-6-report.md`.
+
+## Phase 8.7 — lifecycle comparison integration
+
+**Scope divergence (owner decision).** The original plan's 8.7, runtime
+integration and the D5 job service, is **deferred** to a later phase. 8.7
+became lifecycle comparison integration, run in stages:
+* Stage A: reconnaissance;
+* Stage B: design, plus a security amendment;
+* Stage C: implementation.
+
+**Implemented:**
+* `VoiceLifecycle::compare_with_profile(ctx, profile, probe)`. It needs
+  **`compare` + `extract_representation`**: comparison is
+  extraction-equivalent, since 32 crafted probes reconstruct the stored
+  vector.
+* `RepresentationSummary.meta_fingerprint` (FNV; corruption detection,
+  not tamper protection), checked before any stored value is read.
+* `Comparator::decide`; the comparator injected through
+  `LifecycleDeps.comparator`; `VoiceEvent::ProfileCompared { profile }`.
+* `Compare` added to the lifecycle's served scopes, an intentional 8.4
+  policy change.
+
+**Not implemented:** comparison budgets, rate limits or rounding (deferred
+by owner decision), audio-derived probes, profile-to-profile, cross-subject
+or multi-grant comparison, thresholds, and identity decisions.
+
+**Evidence:**
+
+| Check | Result |
+|---|---|
+| `scripts/verify.sh` | exit 0 |
+| Tests, default features | 558 passed, 0 failed |
+| Tests, all features | 565 passed, 0 failed |
+| Ignored tests | 7 in both runs: the pre-existing Phase 7 audit reproductions |
+| MSRV 1.85.0 | 558 passed; all-features check ok |
+| Cross targets | 5, compile only |
+| `cargo deny` | ok |
+| Release repeats | ×10 clean |
+| Mutation check | 6/6 caught |
+| `Cargo.lock` | unchanged |
+
+Details are in `phase-8-7-report.md`.

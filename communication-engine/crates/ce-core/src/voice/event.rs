@@ -202,6 +202,13 @@ pub enum VoiceEvent {
         /// Error code.
         code: String,
     },
+    /// A profile was compared with a caller-held representation (Phase
+    /// 8.7). Deliberately minimal: no score, outcome, refusal reason,
+    /// representation metadata or value.
+    ProfileCompared {
+        /// Profile.
+        profile: VoiceProfileId,
+    },
     /// An erasure changed state (Phase 8.4).
     Erasure {
         /// Erasure.
@@ -236,6 +243,7 @@ impl VoiceEvent {
             VoiceEvent::ProfileRead { .. } => "profile_read",
             VoiceEvent::ProfileUpdateRefused { .. } => "profile_update_refused",
             VoiceEvent::Erasure { .. } => "erasure",
+            VoiceEvent::ProfileCompared { .. } => "profile_compared",
         }
     }
 }

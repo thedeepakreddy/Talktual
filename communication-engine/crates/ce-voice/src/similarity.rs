@@ -31,8 +31,9 @@ use ce_core::privacy::ConsentPurpose;
 use ce_core::voice::common::codes;
 use ce_core::voice::{
     ComparisonLimitation, ComparisonOutcome, Compatibility, ImplementationKind, RepresentationKind,
-    ResourceRequirements, SimilarityKind, SimilarityScore, SimilaritySemantics, VoiceCapabilities,
-    VoiceLocality, VoiceOperation, VoiceProvenance, VoiceRepresentation, decide_comparison,
+    RepresentationMeta, ResourceRequirements, SimilarityKind, SimilarityScore, SimilaritySemantics,
+    VoiceCapabilities, VoiceLocality, VoiceOperation, VoiceProvenance, VoiceRepresentation,
+    decide_comparison,
 };
 
 use crate::representation::StatsRepresenter;
@@ -48,6 +49,16 @@ pub const SHORT_INPUT_MS: u32 = 3_000;
 pub trait Comparator: Send + Sync {
     /// Declared capabilities.
     fn capabilities(&self) -> VoiceCapabilities;
+    /// The comparator's compatibility decision from **metadata alone**
+    /// (Phase 8.7): exactly the decision `compare` makes before it reads any
+    /// value. `compare` must refuse precisely when this returns
+    /// `Incompatible`, and must fail with the same error when this fails.
+    fn decide(
+        &self,
+        a: &RepresentationMeta,
+        b: &RepresentationMeta,
+        max_dims: u32,
+    ) -> Result<Compatibility, CeError>;
     /// Compare (both inputs are validated first).
     fn compare(
         &self,
@@ -55,6 +66,12 @@ pub trait Comparator: Send + Sync {
         b: &VoiceRepresentation,
         max_dims: u32,
     ) -> Result<ComparisonOutcome, CeError>;
+}
+
+impl std::fmt::Debug for dyn Comparator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Comparator({})", self.capabilities().adapter)
+    }
 }
 
 /// Cosine comparator.
@@ -112,6 +129,15 @@ impl Comparator for CosineComparator {
         Self::describe()
     }
 
+    fn decide(
+        &self,
+        a: &RepresentationMeta,
+        b: &RepresentationMeta,
+        max_dims: u32,
+    ) -> Result<Compatibility, CeError> {
+        decide_comparison(a, b, &[StatsRepresenter::spec()], max_dims)
+    }
+
     fn compare(
         &self,
         a: &VoiceRepresentation,
@@ -119,7 +145,7 @@ impl Comparator for CosineComparator {
         max_dims: u32,
     ) -> Result<ComparisonOutcome, CeError> {
         // Metadata first (Phase 8.5): a refused pair's values are never read.
-        let compat = decide_comparison(&a.meta, &b.meta, &[StatsRepresenter::spec()], max_dims)?;
+        let compat = self.decide(&a.meta, &b.meta, max_dims)?;
         if compat != Compatibility::Compatible {
             return Ok(ComparisonOutcome::Refused {
                 compatibility: compat,
