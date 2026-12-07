@@ -521,6 +521,9 @@ fn retention_expiry_erases_before_any_comparison() {
     assert_eq!(h.status().profiles, 0);
 }
 
+/// Stress test only (Phase 8.7 Stage D, F-2): the threads usually finish
+/// before or after the revocation, so the race boundary is not reliably
+/// exercised. Deterministic interleavings are in `lifecycle_compare_races.rs`.
 #[test]
 fn concurrent_revocation_is_linearizable() {
     let s = setup();
@@ -563,6 +566,9 @@ fn concurrent_revocation_is_linearizable() {
     );
 }
 
+/// Stress test only (Phase 8.7 Stage D, F-2): the update usually commits
+/// after the comparing threads finish, so every comparison may see the old
+/// version. Deterministic interleavings are in `lifecycle_compare_races.rs`.
 #[test]
 fn comparisons_racing_an_update_see_one_whole_version() {
     let s = setup();

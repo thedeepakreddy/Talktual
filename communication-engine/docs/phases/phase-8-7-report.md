@@ -5,6 +5,11 @@
   `12456ab`.
 * **Status:** Stage C implemented and verified locally; awaiting
   independent review.
+* **Status update (added after Stage D):** the Stage D review required
+  remediation (F-1 to F-3). The remediation and its evidence are in
+  `phase-8-7-remediation.md`. This report is otherwise left as written at
+  Stage C; where it differs from the remediated code, the remediation
+  report is authoritative.
 
 ## 1. How this phase ran
 

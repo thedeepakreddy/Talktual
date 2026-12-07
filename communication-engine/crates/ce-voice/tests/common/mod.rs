@@ -107,6 +107,9 @@ pub struct Faults {
     pub grant_put: AtomicU32,
     /// Insert stores the record but still reports failure.
     pub insert_then_fail: AtomicBool,
+    /// Successful profile-store mutations (insert, replace, remove). A test
+    /// that sees this unchanged knows nothing was written (Phase 8.7 F-1).
+    pub profile_writes: AtomicU32,
 }
 
 fn take(c: &AtomicU32) -> bool {
@@ -129,9 +132,12 @@ impl ProfileStore for FaultyProfiles {
         }
         if self.faults.insert_then_fail.load(Ordering::SeqCst) {
             self.inner.insert(r)?;
+            self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
             return Err(boom());
         }
-        self.inner.insert(r)
+        self.inner.insert(r)?;
+        self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
     fn get(&self, id: VoiceProfileId) -> Result<Option<ProfileRecord>, CeError> {
         if take(&self.faults.get) {
@@ -161,13 +167,19 @@ impl ProfileStore for FaultyProfiles {
         if take(&self.faults.replace) {
             return Err(boom());
         }
-        self.inner.replace(r, v)
+        self.inner.replace(r, v)?;
+        self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
     fn remove(&mut self, id: VoiceProfileId) -> Result<bool, CeError> {
         if take(&self.faults.remove) {
             return Err(boom());
         }
-        self.inner.remove(id)
+        let removed = self.inner.remove(id)?;
+        if removed {
+            self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(removed)
     }
     fn ids(&self) -> Result<Vec<VoiceProfileId>, CeError> {
         if take(&self.faults.ids) {
@@ -232,7 +244,7 @@ impl Gate {
         g.2 = true;
         self.cv.notify_all();
     }
-    fn pass(&self) {
+    pub fn pass(&self) {
         let mut g = self.m.lock().unwrap();
         if !g.0 {
             return;

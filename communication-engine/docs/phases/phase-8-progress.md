@@ -28,8 +28,13 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
-| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **done, verified** (report `phase-8-7-report.md`) | the Phase 8.7 commit |
-| 8.8–8.9 | not started (awaiting authorization) | — |
+| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **not accepted.** Stage C implemented (`9cb78e5`); Stage D review required remediation (F-1–F-3); remediation implemented and verified locally (`phase-8-7-remediation.md`); awaiting independent re-review and Stage E | `9cb78e5`, then the remediation commit |
+| 8.8–8.9 | not started (scope not specified in the repository beyond `phase-8-plan.md` §18; see `phase-8-7-remediation.md` §9) | — |
+
+*Correction (Phase 8.7 remediation F-3).* Until the remediation commit,
+the 8.7 row read "**done, verified**". That was inaccurate: the 8.7 report
+itself said "awaiting independent review", and the Stage D review then
+required remediation. The row now states the actual status.
 
 ## Phase 8.1 — what exists
 
@@ -565,3 +570,19 @@ or multi-grant comparison, thresholds, and identity decisions.
 | `Cargo.lock` | unchanged |
 
 Details are in `phase-8-7-report.md`.
+
+## Phase 8.7 remediation (after the Stage D review)
+
+The Stage D review of `9cb78e5` (a self-review under an adversarial brief)
+returned **Require Stage C remediation, narrowly**. Its findings and their
+disposition, with evidence, are in `phase-8-7-remediation.md`:
+
+| Finding | Disposition |
+|---|---|
+| F-1 (medium) comparison refresh wrote back an unverified record | **Fixed.** The metadata-only comparison load never writes; `sweep` (8.4) had the same gap and now verifies before writing; 8 regression tests |
+| F-2 (low) race tests did not exercise their races | **Fixed.** 13 deterministic interleaving tests; the old tests are kept and labelled stress-only |
+| F-3 (low) inaccurate status and "unchanged from 8.4" | **Fixed**, with correction notes (this file and `voice-comparison.md`) |
+| F-4, F-5, F-6 (informational) | **Documented** |
+
+Phase 8.7 is **not accepted**: independent re-review and Stage E remain.
+
