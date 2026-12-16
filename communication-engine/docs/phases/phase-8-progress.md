@@ -28,7 +28,7 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
-| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **done, verified** (report `phase-8-7-report.md`) | the Phase 8.7 commit |
+| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | implemented (`9cb78e5`); Stage D findings F-1–F-3 remediated, not yet accepted: acceptance needs a fresh independent re-review and a passing `cargo deny` advisories gate (see the 8.7 remediation note) | `9cb78e5` + remediation |
 | 8.8–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists
@@ -564,4 +564,22 @@ or multi-grant comparison, thresholds, and identity decisions.
 | Mutation check | 6/6 caught |
 | `Cargo.lock` | unchanged |
 
-Details are in `phase-8-7-report.md`.
+These results were recorded at `9cb78e5`. Two later corrections:
+* the race tests were weaker than this table implied, and the mutation
+  check did not cover the refresh write-back (Stage D findings F-1, F-2);
+* the `cargo deny` advisories step now fails on the lockfile (new RustSec
+  advisories and yanked crates published after `9cb78e5`; CI `gates` red).
+
+**Stage D remediation (not yet accepted):**
+* **F-1** (integrity): a comparison's metadata-only load followed by an
+  anchor-grant suspension could write back stored values that had never
+  been verified, and `sweep` wrote back without any check. `refresh` now
+  fully verifies a record before any suspension write-back; a failure
+  blocks the profile, audits `integrity_mismatch` and writes nothing.
+  `sweep` skips such a record and continues.
+* **F-2** (evidence): the race tests are replaced by deterministic,
+  gate-held schedules that prove linearization at the commit lock.
+* **F-3** (documentation): this status, the 8.7 report and
+  `voice-comparison.md` §11 step 3 are corrected.
+
+Details are in `phase-8-7-report.md` §11.

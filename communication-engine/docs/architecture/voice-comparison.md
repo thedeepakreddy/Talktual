@@ -240,8 +240,15 @@ Comparison is therefore **extraction-equivalent** in information exposure.
 
    A mismatch blocks the profile (`voice.integrity_mismatch`). No stored
    value is read in this step.
-3. Retention and anchor-grant refresh (erase or suspend), unchanged from
-   8.4.
+3. Retention and anchor-grant refresh. A profile past its retention, or
+   whose anchor grant is revoked, is erased. An `Active` profile whose
+   anchor grant has expired or is exhausted is suspended, and that
+   suspension writes the record back. Because step 2 read no values,
+   refresh **fully verifies the record (metadata and values) before any
+   write-back**. If that fails, the profile is blocked, an
+   `integrity_mismatch` refusal is audited, nothing is written and the
+   comparison returns `voice.integrity_mismatch`. Erasure writes no record,
+   so it needs no value check.
 4. The profile must be `Active`.
 5. Select the stored representation of the probe's kind. If there is none,
    the result is `Refused { kind_mismatch }`.
