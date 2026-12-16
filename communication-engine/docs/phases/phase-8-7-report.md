@@ -5,8 +5,8 @@
   `12456ab`.
 * **Status:** Stage C implemented (`9cb78e5`). Stage D found F-1–F-3;
   all three are remediated (§11). **Not accepted:** acceptance needs a
-  fresh independent re-review and a passing `cargo deny` advisories gate,
-  which currently fails on the lockfile (§11).
+  fresh independent re-review. The `cargo deny` advisories gate is fixed
+  (§11).
 
 ## 1. How this phase ran
 
@@ -225,6 +225,8 @@ crates (`serde`, `serde_core`, `serde_derive`, `pin-project-lite`) were
 published after `9cb78e5`. Patch bumps fix them. They were proven only
 in a scratch copy and need owner approval.
 
-**Status:** not accepted. Acceptance needs:
-* the advisories gate fixed;
-* a fresh-context independent re-review.
+The owner approved the update; it is applied, and `scripts/verify.sh` now
+exits 0 with every gate passing.
+
+**Status:** not accepted. Acceptance needs a fresh-context independent
+re-review.

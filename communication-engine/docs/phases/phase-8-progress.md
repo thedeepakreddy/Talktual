@@ -28,7 +28,7 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
-| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | implemented (`9cb78e5`); Stage D findings F-1–F-3 remediated, not yet accepted: acceptance needs a fresh independent re-review and a passing `cargo deny` advisories gate (see the 8.7 remediation note) | `9cb78e5` + remediation |
+| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | implemented (`9cb78e5`); Stage D findings F-1–F-3 remediated, not yet accepted: acceptance needs a fresh independent re-review (advisories gate fixed by the approved lockfile update) | `9cb78e5` + remediation |
 | 8.8–8.9 | not started (awaiting authorization) | — |
 
 ## Phase 8.1 — what exists

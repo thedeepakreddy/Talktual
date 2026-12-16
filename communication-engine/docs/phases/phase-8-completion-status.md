@@ -8,7 +8,9 @@ This document follows the Phase 8 completion plan. It records:
 * the D5 placement note;
 * the owner decisions needed before 8.8 can start.
 
-**Status: stopped for owner decisions (§7).**
+**Status: stopped for owner decisions (§7).** O-1 (lockfile) was approved
+and applied: `scripts/verify.sh` now exits 0 with every gate passing,
+`cargo deny` included (§3.2).
 * 8.7 is remediated but **not accepted**.
 * 8.8 and 8.9 have **not started**.
 * D5 is **not implemented** and has no approved slot.
@@ -181,6 +183,19 @@ These are patch bumps of existing dependencies. No new crate is added.
   `ce-translate`, not of `ce-voice`.
 * `pin-project-lite` comes through `tokio`.
 
+### 3.2 Lockfile update applied (O-1 approved)
+
+`cargo update -p serde_json -p pin-project-lite -p serde -p serde_core -p serde_derive`
+in the repository, with the same versions as §3.1:
+
+| Gate | Result |
+|---|---|
+| `cargo deny check` | advisories, bans, licenses and sources ok |
+| `scripts/verify.sh` | **exit 0, "all gates passed"** |
+| Tests, default features | 562 passed, 0 failed, 7 ignored |
+| Tests, all features | 569 passed, 0 failed, 7 ignored |
+| MSRV 1.85.0 (`cargo +1.85.0 test --workspace --all-targets`) | exit 0: 562 passed, 0 failed, 7 ignored |
+
 ## 4. 8.7 review disposition
 
 * **Re-review of the remediation** (my own, so **not independent**):
@@ -198,8 +213,8 @@ These are patch bumps of existing dependencies. No new crate is added.
     audit;
   * the update-race schedule 2 has no mutation demonstration.
 * **Disposition: NOT ACCEPTED.** Two things block acceptance:
-  1. the `cargo deny` advisories gate fails, and CI `gates` is red; the
-     fix needs owner approval of the §3.1 lockfile bump;
+  1. ~~the `cargo deny` advisories gate fails~~: resolved by the approved
+     lockfile update (§3.2);
   2. the plan's Appendix B/C requires a fresh-context independent review
      (Master Prompt 2), which this session cannot provide.
 * **Recommendation for that reviewer:** ACCEPTED WITH LIMITATIONS, once
@@ -308,9 +323,9 @@ owner to name the phase.
 
 | ID | Decision | Evidence | My recommendation |
 |---|---|---|---|
-| O-1 | Approve the `Cargo.lock` patch bumps in §3.1 (5 crates, no new crate) | §1, §3.1 | approve; commit separately, before the 8.7 acceptance |
+| O-1 | Approve the `Cargo.lock` patch bumps in §3.1 (5 crates, no new crate) | §1, §3.1 | **approved and applied** (§3.2) |
 | O-2 | D5 placement (A, B or C, and the phase name if B) | §6 | B |
 | O-3 | 8.8 scope: approve, amend or reject the proposal in §5.2 | §5 | 8.8 = R8-13…R8-17 (evaluation document plus pinned gate), R8-02 and R8-08 coverage audits, R8-19 and R8-20 docs, the F-1 sweep observability gap; D5 rows deferred under O-2 |
 | O-4 | 8.9 scope: Phase 8 only, or also its integration with later runtime components? | §5.1 | Phase 8 only (with B) |
 | O-5 | The fresh-context independent re-review of 8.7 (Master Prompt 2) | §4 | run it after O-1 |
-| O-6 | Commit and push: the remediation is committed locally on `claude/youthful-cannon-l2se16` only; nothing is pushed | — | push after review |
+| O-6 | Commit and push | — | **done by owner instruction**: remediation and lockfile pushed to `main` and `claude/youthful-cannon-l2se16` |
