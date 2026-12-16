@@ -105,6 +105,15 @@ pub struct Faults {
     pub corrupt_meta: AtomicBool,
     pub grant_get: AtomicU32,
     pub grant_put: AtomicU32,
+    /// Successful `replace` writes into the profile store (F-1 evidence).
+    pub writes: AtomicU32,
+    /// The last record written by `replace` (F-1 evidence).
+    pub last_written: Mutex<Option<ProfileRecord>>,
+    /// Holds a `replace` (under the lifecycle's commit lock) when armed
+    /// (F-2 race schedules).
+    pub replace_gate: Gate,
+    /// Holds a grant-store `put` (under the commit lock) when armed (F-2).
+    pub grant_put_gate: Gate,
     /// Insert stores the record but still reports failure.
     pub insert_then_fail: AtomicBool,
 }
@@ -158,10 +167,15 @@ impl ProfileStore for FaultyProfiles {
         Ok(r)
     }
     fn replace(&mut self, r: ProfileRecord, v: u32) -> Result<(), CeError> {
+        self.faults.replace_gate.pass();
         if take(&self.faults.replace) {
             return Err(boom());
         }
-        self.inner.replace(r, v)
+        let written = r.clone();
+        self.inner.replace(r, v)?;
+        self.faults.writes.fetch_add(1, Ordering::SeqCst);
+        *self.faults.last_written.lock().unwrap() = Some(written);
+        Ok(())
     }
     fn remove(&mut self, id: VoiceProfileId) -> Result<bool, CeError> {
         if take(&self.faults.remove) {
@@ -195,6 +209,7 @@ impl GrantStore for FaultyGrants {
         self.inner.get(id)
     }
     fn put(&mut self, g: VoiceGrant) -> Result<(), CeError> {
+        self.faults.grant_put_gate.pass();
         if take(&self.faults.grant_put) {
             return Err(boom());
         }
@@ -232,7 +247,7 @@ impl Gate {
         g.2 = true;
         self.cv.notify_all();
     }
-    fn pass(&self) {
+    pub fn pass(&self) {
         let mut g = self.m.lock().unwrap();
         if !g.0 {
             return;

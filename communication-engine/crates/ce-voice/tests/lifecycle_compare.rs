@@ -9,7 +9,8 @@
 mod common;
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use ce_core::CeError;
 use ce_core::ids::*;
@@ -521,95 +522,397 @@ fn retention_expiry_erases_before_any_comparison() {
     assert_eq!(h.status().profiles, 0);
 }
 
-#[test]
-fn concurrent_revocation_is_linearizable() {
-    let s = setup();
-    let probe = other_probe(&s);
-    let g = s.h.grant("subj-a", session(1), &BOTH);
-    let n = 4;
-    let barrier = Arc::new(Barrier::new(n + 1));
-    let workers: Vec<_> = (0..n)
-        .map(|_| {
-            let (lc, b, g, p) = (s.h.lc.clone(), barrier.clone(), g.clone(), probe.clone());
-            std::thread::spawn(move || {
-                b.wait();
-                (0..200)
-                    .map(|_| lc.compare_with_profile(&ctx(&g), s.id, &p).is_ok())
-                    .collect::<Vec<_>>()
-            })
-        })
-        .collect();
-    barrier.wait();
-    // Revoking the anchor erases the profile; every later call fails.
-    s.h.lc.revoke_grant(s.owner.id).unwrap();
-    for w in workers {
-        let oks = w.join().unwrap();
-        if let Some(first_err) = oks.iter().position(|ok| !ok) {
-            assert!(
-                oks[first_err..].iter().all(|ok| !ok),
-                "no success after the first failure"
-            );
-        }
+// ------------------------------------------------------------ F-1: no unverified write-back
+
+/// A lifecycle whose profile is anchored to a grant that expires after 1 s,
+/// with a long-lived comparison grant and the stored representation.
+struct Expiring {
+    h: Harness,
+    counting: Arc<Counting>,
+    id: VoiceProfileId,
+    cmp: RequestContext,
+    stored: VoiceRepresentation,
+}
+
+fn expiring() -> Expiring {
+    let counting = Arc::new(Counting::default());
+    let h = harness_full(
+        settings(),
+        LifecycleLimits::default(),
+        None,
+        counting.clone(),
+    );
+    let owner = h.grant_with("subj-a", session(1), &ENROLL, 1_000, None);
+    let id = enroll(&h, &owner);
+    let stored =
+        h.lc.profile_representations(&ctx(&owner), id)
+            .unwrap()
+            .remove(0);
+    let cmp = ctx(&h.grant("subj-a", session(1), &BOTH));
+    h.clock.advance_ms(1_000); // the anchor has expired: the next load suspends
+    Expiring {
+        h,
+        counting,
+        id,
+        cmp,
+        stored,
     }
-    // The compared profile is gone (the probe's own profile, anchored to
-    // another grant, remains).
-    assert_eq!(s.h.status().profiles, 1);
+}
+
+fn no_values_in_audit(h: &Harness) {
+    for r in h.lc.audit_records().unwrap() {
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(
+            !json.contains("\"values\"") && !json.contains("\"score\""),
+            "{json}"
+        );
+    }
+}
+
+#[test]
+fn f1_corrupted_values_are_never_written_back_by_a_comparison_suspension() {
+    let e = expiring();
+    // The store returns corrupted values (metadata intact): the
+    // metadata-only load passes, then the suspension must not persist them.
+    e.h.faults.corrupt.store(true, Ordering::SeqCst);
+    let err =
+        e.h.lc
+            .compare_with_profile(&e.cmp, e.id, &e.stored)
+            .unwrap_err();
+    e.h.faults.corrupt.store(false, Ordering::SeqCst);
+    assert_eq!(err.code(), codes::INTEGRITY_MISMATCH);
     assert_eq!(
-        s.h.lc
-            .compare_with_profile(&ctx(&g), s.id, &probe)
-            .unwrap_err()
-            .code(),
-        codes::PROFILE_UNAVAILABLE
+        e.h.faults.writes.load(Ordering::SeqCst),
+        0,
+        "nothing written"
+    );
+    assert!(e.h.faults.last_written.lock().unwrap().is_none());
+    assert_eq!(e.h.status().blocked, 1, "blocked instead");
+    assert_eq!(e.counting.decides.load(Ordering::SeqCst), 0);
+    assert_eq!(e.counting.compares.load(Ordering::SeqCst), 0);
+    assert!(e.h.lc.audit_records().unwrap().iter().any(|r| matches!(
+        &r.event,
+        VoiceEvent::ProfileUpdateRefused { profile, code }
+            if *profile == e.id && code == codes::INTEGRITY_MISMATCH
+    )));
+    no_values_in_audit(&e.h);
+    // The (pristine) stored record is still erasable.
+    let del = e.h.grant("subj-a", session(1), &[VoiceScope::Delete]);
+    let r = e.h.lc.delete_profile(&ctx(&del), e.id).unwrap();
+    assert_eq!((r.state, r.profiles_erased), (ErasureState::Completed, 1));
+}
+
+#[test]
+fn f1_metadata_corruption_with_a_due_suspension_writes_nothing() {
+    let e = expiring();
+    e.h.faults.corrupt_meta.store(true, Ordering::SeqCst);
+    let err =
+        e.h.lc
+            .compare_with_profile(&e.cmp, e.id, &e.stored)
+            .unwrap_err();
+    assert_eq!(err.code(), codes::INTEGRITY_MISMATCH);
+    assert_eq!(e.h.faults.writes.load(Ordering::SeqCst), 0);
+    assert_eq!(e.h.status().blocked, 1);
+}
+
+#[test]
+fn f1_legitimate_suspension_still_happens_and_writes_only_verified_data() {
+    let e = expiring();
+    e.h.lc
+        .compare_with_profile(&e.cmp, e.id, &e.stored)
+        .unwrap_err();
+    assert_eq!(last_denial(&e.h), Some(DenyReason::ProfileNotActive));
+    assert_eq!(
+        e.h.faults.writes.load(Ordering::SeqCst),
+        1,
+        "one suspension write"
+    );
+    let written = e.h.faults.last_written.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        (written.profile.status, written.profile.version),
+        (ProfileStatus::Suspended, 2)
+    );
+    assert_eq!(
+        written.values[0].values, e.stored.values,
+        "the verified values, unchanged"
+    );
+    assert_eq!(
+        written.values[0].summary(),
+        written.profile.representations[0]
+    );
+    written.profile.validate(4).unwrap();
+    assert_eq!(e.h.status().blocked, 0);
+    let reader = e.h.grant("subj-a", session(1), &[VoiceScope::ReadProfile]);
+    assert_eq!(
+        e.h.lc.profile(&ctx(&reader), e.id).unwrap().status,
+        ProfileStatus::Suspended
     );
 }
 
 #[test]
-fn comparisons_racing_an_update_see_one_whole_version() {
-    let s = setup();
-    let probe = other_probe(&s);
-    let g = s.h.grant("subj-a", session(1), &BOTH);
-    let before = CosineComparator.compare(&s.stored, &probe, MAX).unwrap();
-    let barrier = Arc::new(Barrier::new(3));
-    let workers: Vec<_> = (0..2)
-        .map(|_| {
-            let (lc, b, g, p) = (s.h.lc.clone(), barrier.clone(), g.clone(), probe.clone());
-            std::thread::spawn(move || {
-                b.wait();
-                (0..100)
-                    .map(|_| lc.compare_with_profile(&ctx(&g), s.id, &p).unwrap())
-                    .collect::<Vec<_>>()
-            })
-        })
-        .collect();
-    barrier.wait();
-    let upd = s.h.grant(
+fn f1_sweep_never_writes_an_unverified_record() {
+    let e = expiring();
+    e.h.faults.corrupt.store(true, Ordering::SeqCst);
+    let report = e.h.lc.sweep().unwrap();
+    e.h.faults.corrupt.store(false, Ordering::SeqCst);
+    assert_eq!(report.profiles_suspended, 0);
+    assert_eq!(e.h.faults.writes.load(Ordering::SeqCst), 0);
+    assert_eq!(e.h.status().blocked, 1);
+    no_values_in_audit(&e.h);
+    // With clean reads the same sweep suspends normally.
+    let clean = expiring();
+    assert_eq!(clean.h.lc.sweep().unwrap().profiles_suspended, 1);
+    assert_eq!(clean.h.faults.writes.load(Ordering::SeqCst), 1);
+}
+
+// ------------------------------------------------------------ F-2: forced race schedules
+//
+// The lifecycle serializes every operation on one commit lock; that lock is
+// the linearization point. Each schedule below holds one operation *inside*
+// its critical section with a test-only gate (in an injected comparator or
+// test store, never a production hook), starts the competing operation, and
+// releases. `stays_blocked` is a bounded observation that the competitor
+// cannot finish meanwhile: it can only false-pass (if the competitor is not
+// scheduled within the bound), never false-fail. All other waits are hang
+// guards.
+
+/// The cosine comparator behind a gate, counting comparisons.
+struct GatedComparator {
+    gate: Arc<Gate>,
+    compares: AtomicU32,
+}
+impl Comparator for GatedComparator {
+    fn capabilities(&self) -> VoiceCapabilities {
+        CosineComparator.capabilities()
+    }
+    fn decide(
+        &self,
+        a: &RepresentationMeta,
+        b: &RepresentationMeta,
+        max_dims: u32,
+    ) -> Result<Compatibility, CeError> {
+        CosineComparator.decide(a, b, max_dims)
+    }
+    fn compare(
+        &self,
+        a: &VoiceRepresentation,
+        b: &VoiceRepresentation,
+        max_dims: u32,
+    ) -> Result<ComparisonOutcome, CeError> {
+        self.compares.fetch_add(1, Ordering::SeqCst);
+        self.gate.pass(); // inside compare_with_profile, under the commit lock
+        CosineComparator.compare(a, b, max_dims)
+    }
+}
+
+const HANG_GUARD: Duration = Duration::from_secs(20);
+
+fn stays_blocked<T>(rx: &mpsc::Receiver<T>) -> bool {
+    matches!(
+        rx.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    )
+}
+
+struct Gated {
+    h: Harness,
+    gate: Arc<Gate>,
+    cmp_impl: Arc<GatedComparator>,
+    owner: VoiceGrant,
+    id: VoiceProfileId,
+    cmp: VoiceGrant,
+    stored: VoiceRepresentation,
+}
+
+fn gated() -> Gated {
+    let gate = Arc::new(Gate::default());
+    let cmp_impl = Arc::new(GatedComparator {
+        gate: gate.clone(),
+        compares: AtomicU32::new(0),
+    });
+    let h = harness_full(
+        settings(),
+        LifecycleLimits::default(),
+        None,
+        cmp_impl.clone(),
+    );
+    let owner = h.grant("subj-a", session(1), &ENROLL);
+    let id = enroll(&h, &owner);
+    let stored =
+        h.lc.profile_representations(&ctx(&owner), id)
+            .unwrap()
+            .remove(0);
+    let cmp = h.grant("subj-a", session(1), &BOTH);
+    Gated {
+        h,
+        gate,
+        cmp_impl,
+        owner,
+        id,
+        cmp,
+        stored,
+    }
+}
+
+fn spawn_compare(
+    g: &Gated,
+    probe: &VoiceRepresentation,
+) -> mpsc::Receiver<Result<ComparisonOutcome, CeError>> {
+    let (tx, rx) = mpsc::channel();
+    let (lc, c, id, p) = (g.h.lc.clone(), ctx(&g.cmp), g.id, probe.clone());
+    std::thread::spawn(move || tx.send(lc.compare_with_profile(&c, id, &p)).unwrap());
+    rx
+}
+
+fn seq_of(h: &Harness, pred: impl Fn(&VoiceEvent) -> bool) -> u64 {
+    h.lc.audit_records()
+        .unwrap()
+        .into_iter()
+        .find(|r| pred(&r.event))
+        .map(|r| r.seq)
+        .expect("event present")
+}
+
+#[test]
+fn f2_revocation_racing_a_comparison_is_linearized_at_the_commit_lock() {
+    // Schedule 1: the comparison is inside its critical section (past
+    // authorization and integrity, in the comparator) when the anchor grant
+    // is revoked. Expected: the comparison completes on the pre-revocation
+    // state; the revocation waits and erases afterwards.
+    let g = gated();
+    g.gate.arm();
+    let rx1 = spawn_compare(&g, &g.stored);
+    g.gate.wait_entered();
+    let (tx2, rx2) = mpsc::channel();
+    let (lc, owner) = (g.h.lc.clone(), g.owner.id);
+    std::thread::spawn(move || tx2.send(lc.revoke_grant(owner)).unwrap());
+    assert!(
+        stays_blocked(&rx2),
+        "revocation finished inside a comparison's critical section"
+    );
+    g.gate.release();
+    let out = rx1.recv_timeout(HANG_GUARD).unwrap().unwrap();
+    assert!(matches!(out, ComparisonOutcome::Compared { .. }), "{out:?}");
+    let rev = rx2.recv_timeout(HANG_GUARD).unwrap().unwrap();
+    assert_eq!(rev.erasure.profiles_erased, 1);
+    let compared = seq_of(&g.h, |e| matches!(e, VoiceEvent::ProfileCompared { .. }));
+    let erased = seq_of(&g.h, |e| matches!(e, VoiceEvent::Erasure { .. }));
+    assert!(compared < erased, "linearized: comparison before erasure");
+    assert_eq!(
+        g.h.lc
+            .compare_with_profile(&ctx(&g.cmp), g.id, &g.stored)
+            .unwrap_err()
+            .code(),
+        codes::PROFILE_UNAVAILABLE
+    );
+
+    // Schedule 2: the revocation is inside its critical section (in the
+    // grant-store write that marks the grant revoked) when the comparison
+    // starts. Expected: the comparison waits, then finds the profile erased;
+    // the comparator never runs.
+    let g = gated();
+    g.h.faults.grant_put_gate.arm();
+    let (tx2, rx2) = mpsc::channel();
+    let (lc, owner) = (g.h.lc.clone(), g.owner.id);
+    std::thread::spawn(move || tx2.send(lc.revoke_grant(owner)).unwrap());
+    g.h.faults.grant_put_gate.wait_entered();
+    let rx1 = spawn_compare(&g, &g.stored);
+    assert!(
+        stays_blocked(&rx1),
+        "comparison finished inside a revocation's critical section"
+    );
+    g.h.faults.grant_put_gate.release();
+    assert_eq!(
+        rx2.recv_timeout(HANG_GUARD)
+            .unwrap()
+            .unwrap()
+            .erasure
+            .profiles_erased,
+        1
+    );
+    let err = rx1.recv_timeout(HANG_GUARD).unwrap().unwrap_err();
+    assert_eq!(err.code(), codes::PROFILE_UNAVAILABLE);
+    assert_eq!(g.cmp_impl.compares.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn f2_comparison_racing_an_update_sees_one_whole_version() {
+    let g = gated();
+    let probe = {
+        // A compatible probe from another sample of the same subject.
+        let pg = g.h.grant("subj-a", session(1), &ENROLL);
+        let c = ctx(&pg);
+        let e = g.h.lc.begin_enrollment(&c, &request(&pg)).unwrap();
+        g.h.lc
+            .add_sample(
+                &c,
+                e.id,
+                &sample_of(&pg, &voice_clip(190.0, 2.0)),
+                &Budget::unbounded(),
+            )
+            .unwrap();
+        let p = g.h.lc.finish_enrollment(&c, e.id).unwrap().profile.unwrap();
+        g.h.lc.profile_representations(&c, p).unwrap().remove(0)
+    };
+    let upd = g.h.grant(
         "subj-a",
         session(1),
         &[VoiceScope::Enroll, VoiceScope::ModifyProfile],
     );
-    s.h.lc
-        .update_profile(
-            &ctx(&upd),
-            s.id,
-            1,
-            &sample_of(&upd, &voice_clip(230.0, 2.0)),
-            &Budget::unbounded(),
-        )
+    let before = CosineComparator.compare(&g.stored, &probe, MAX).unwrap();
+    let spawn_update = |version: u32, f0: f32| {
+        let (tx, rx) = mpsc::channel();
+        let (lc, u) = (g.h.lc.clone(), upd.clone());
+        let id = g.id;
+        std::thread::spawn(move || {
+            let s = sample_of(&u, &voice_clip(f0, 2.0));
+            tx.send(lc.update_profile(&ctx(&u), id, version, &s, &Budget::unbounded()))
+                .unwrap()
+        });
+        rx
+    };
+
+    // Schedule 1: the update is in its analysis phase (outside the commit
+    // lock). Expected: a comparison runs to completion meanwhile and sees
+    // the old version, whole.
+    g.h.gate.arm(); // the analyzer gate
+    let rx_u = spawn_update(1, 230.0);
+    g.h.gate.wait_entered();
+    let out = spawn_compare(&g, &probe)
+        .recv_timeout(HANG_GUARD)
+        .expect("not blocked by an analysis")
         .unwrap();
-    let after_stored =
-        s.h.lc
-            .profile_representations(&ctx(&s.owner), s.id)
+    assert_eq!(out, before);
+    g.h.gate.release();
+    assert_eq!(rx_u.recv_timeout(HANG_GUARD).unwrap().unwrap().version, 2);
+    let v2 =
+        g.h.lc
+            .profile_representations(&ctx(&g.owner), g.id)
             .unwrap()
             .remove(0);
-    let after = CosineComparator
-        .compare(&after_stored, &probe, MAX)
-        .unwrap();
-    assert_ne!(before, after);
-    for w in workers {
-        for out in w.join().unwrap() {
-            assert!(out == before || out == after, "{out:?}");
-        }
-    }
+
+    // Schedule 2: the update is inside its commit (in the store write,
+    // under the commit lock) when a comparison starts. Expected: the
+    // comparison waits, then sees the new version, whole.
+    g.h.faults.replace_gate.arm();
+    let rx_u = spawn_update(2, 260.0);
+    g.h.faults.replace_gate.wait_entered();
+    let rx_c = spawn_compare(&g, &probe);
+    assert!(
+        stays_blocked(&rx_c),
+        "comparison finished inside an update's commit"
+    );
+    g.h.faults.replace_gate.release();
+    assert_eq!(rx_u.recv_timeout(HANG_GUARD).unwrap().unwrap().version, 3);
+    let v3 =
+        g.h.lc
+            .profile_representations(&ctx(&g.owner), g.id)
+            .unwrap()
+            .remove(0);
+    let out = rx_c.recv_timeout(HANG_GUARD).unwrap().unwrap();
+    assert_ne!(v2.values, v3.values);
+    assert_eq!(out, CosineComparator.compare(&v3, &probe, MAX).unwrap());
+    assert_ne!(out, CosineComparator.compare(&v2, &probe, MAX).unwrap());
 }
 
 // ------------------------------------------------------------ privacy and audit

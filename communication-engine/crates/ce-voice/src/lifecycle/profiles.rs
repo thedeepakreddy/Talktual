@@ -55,6 +55,18 @@ use super::{
     PendingUpdate, State, SweepReport, VoiceLifecycle, not_authorized, store_failed, unavailable,
 };
 
+/// A profile record whose metadata and values passed full verification
+/// (F-1). It can only be built by `VoiceLifecycle::verify`, and the
+/// suspension write-back in `refresh` takes its record from one, so an
+/// unverified record cannot be made durable there.
+struct Verified(ProfileRecord);
+
+impl Verified {
+    fn into_inner(self) -> ProfileRecord {
+        self.0
+    }
+}
+
 /// One entry of a subject's profile list (metadata only).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileListing {
@@ -144,6 +156,13 @@ impl VoiceLifecycle {
         self.check_values(rec)
     }
 
+    /// Fully verify a record (metadata and values) and wrap it as
+    /// [`Verified`]. That is the only way to obtain a `Verified` (F-1).
+    fn verify(&self, rec: ProfileRecord) -> Result<Verified, CeError> {
+        self.check_record(&rec)?;
+        Ok(Verified(rec))
+    }
+
     /// Block a profile whose integrity check failed and report it
     /// (`voice.integrity_mismatch`), as every load does.
     fn integrity_failed(
@@ -153,10 +172,21 @@ impl VoiceLifecycle {
         id: VoiceProfileId,
         e: &CeError,
     ) -> CeError {
+        self.block_integrity(st, Some(ctx.correlation), id, e)
+    }
+
+    /// [`Self::integrity_failed`] without a request context (sweep).
+    fn block_integrity(
+        &self,
+        st: &mut State,
+        correlation: Option<ce_core::ids::CorrelationId>,
+        id: VoiceProfileId,
+        e: &CeError,
+    ) -> CeError {
         st.blocked.insert(id);
         self.audit(
             st,
-            Some(ctx.correlation),
+            correlation,
             AuditSubsystem::Profiles,
             VoiceEvent::ProfileUpdateRefused {
                 profile: id,
@@ -237,6 +267,15 @@ impl VoiceLifecycle {
     /// Apply retention and the anchor grant's status: an expired profile is
     /// erased, an anchor revoked is erased, an anchor expired or exhausted
     /// suspends an active profile. `None`: erased.
+    ///
+    /// **No unverified write-back (F-1).** Suspension changes only status
+    /// and version, but the store writes whole records. So the suspended
+    /// record is written only after it passes full verification
+    /// ([`Self::verify`]: metadata and values), whatever the caller checked
+    /// before. If verification fails, the profile is blocked, the failure is
+    /// audited (code only), `voice.integrity_mismatch` is returned and
+    /// **nothing is written**. This covers every caller: `load`, the
+    /// metadata-only load of `compare_with_profile`, and `sweep`.
     fn refresh(
         &self,
         st: &mut State,
@@ -268,6 +307,12 @@ impl VoiceLifecycle {
         }
         if rec.profile.status == ProfileStatus::Active && anchor_status != Some(GrantStatus::Active)
         {
+            let id = rec.profile.id;
+            let verified = match self.verify(rec) {
+                Ok(v) => v,
+                Err(e) => return Err(self.block_integrity(st, corr, id, &e)),
+            };
+            let rec = verified.into_inner();
             let mut next = rec.clone();
             next.profile.status = rec.profile.status.transition(ProfileStatus::Suspended)?;
             next.profile.version = rec
@@ -410,7 +455,8 @@ impl VoiceLifecycle {
     /// 1. authorize both scopes (one use);
     /// 2. metadata-only load (blocked, subject, profile integrity, metadata
     ///    fingerprints; a failure blocks the profile);
-    /// 3. retention and anchor refresh;
+    /// 3. retention and anchor refresh; a suspension write-back first fully
+    ///    verifies the record, and a failure blocks it and writes nothing;
     /// 4. require `Active`;
     /// 5. select the stored representation of the probe's kind (none:
     ///    `Refused { kind_mismatch }`);
@@ -915,7 +961,13 @@ impl VoiceLifecycle {
                 rec.profile.status == ProfileStatus::Active,
                 rec.profile.expires_at.is_some_and(|t| now >= t),
             );
-            match self.refresh(&mut st, rec, None)? {
+            let refreshed = match self.refresh(&mut st, rec, None) {
+                Ok(r) => r,
+                // F-1: blocked, audited and not written; keep sweeping.
+                Err(e) if e.code() == codes::INTEGRITY_MISMATCH => continue,
+                Err(e) => return Err(e),
+            };
+            match refreshed {
                 None if expired && st.blocked.contains(&id) => report.erasures_incomplete += 1,
                 None if expired => report.profiles_expired += 1,
                 None => {}
