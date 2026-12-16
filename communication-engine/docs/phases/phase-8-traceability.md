@@ -31,11 +31,11 @@ three-phase execution blueprint). Status is updated as gates close.
 
 | ID | Requirement | Evidence location | Status |
 |---|---|---|---|
-| A-01 | F-1: structural no-unverified-write-back guarantee, with regression evidence | `lifecycle/profiles.rs` `refresh`/`verify`; `lifecycle_compare.rs` `f1_*` | review |
-| A-02 | F-2: deterministic race schedules that reach the linearization boundary | `lifecycle_compare.rs` `f2_*`; `tests/common/mod.rs` gates | review |
-| A-03 | F-3: status and refresh docs accurate everywhere | progress ledger, 8.7 report, `voice-comparison.md` | review |
-| A-04 | Fresh re-review of source, tests and diffs; Stage E disposition recorded | `phase-8-7-review.md` | review |
-| A-05 | 8.1–8.6 regressions, `verify.sh`, MSRV, targets and `cargo deny` rerun; exact results recorded | `phase-8-7-review.md` | review |
+| A-01 | F-1: structural no-unverified-write-back guarantee, with regression evidence | `lifecycle/profiles.rs` `refresh`/`verify`; `lifecycle_compare.rs` `f1_*` | done (`phase-8-7-review.md`) |
+| A-02 | F-2: deterministic race schedules that reach the linearization boundary | `lifecycle_compare.rs` `f2_*`; `tests/common/mod.rs` gates | done (`phase-8-7-review.md`) |
+| A-03 | F-3: status and refresh docs accurate everywhere | progress ledger, 8.7 report, `voice-comparison.md` | done (`phase-8-7-review.md`) |
+| A-04 | Fresh re-review of source, tests and diffs; Stage E disposition recorded | `phase-8-7-review.md` | done (`phase-8-7-review.md`) |
+| A-05 | 8.1–8.6 regressions, `verify.sh`, MSRV, targets and `cargo deny` rerun; exact results recorded | `phase-8-7-review.md` | done (`phase-8-7-review.md`) |
 
 ## 2. Gate G2: 8.8 hardening, evaluation and documentation
 
@@ -86,6 +86,8 @@ three-phase execution blueprint). Status is updated as gates close.
 |---|---|---|---|---|
 | H-01 | §12 | each threat's mitigation checked against code and tests; residuals stated; D5-dependent mitigations flagged | threat-model section of `docs/architecture/voice.md` | open |
 | H-02 | §19 | risk register brought up to date | `phase-8-8-report.md` | open |
+| H-05 | 8.7 review R-1 | the revocation commit-lock property (mutation M4) pinned by a deterministic test | new `lifecycle_compare` test | open |
+| H-06 | 8.7 review R-3 | doc inaccuracies (8.7 report test counts and §8 table, completion-status severities, `privacy.md`, ledger and plan wording of 8.7) | docs | open |
 | H-03 | §18 "hardening" | defects found by the T- and H- audits fixed within the approved architecture, with tests; anything beyond that is recorded, not built | `phase-8-8-report.md` | open |
 | H-04 | owner decisions | preserved: dual scope, no budgets/rate limits/rounding, FNV is not cryptographic, no persistence, no profile-to-profile or cross-subject comparison; reconstruction and 1:1 risks documented | docs, plus a doc-contract test where one exists | open |
 | DOC-01 | §18 "docs"; repository convention (one `docs/architecture/<area>.md` per area) | a voice architecture document describing actual behaviour: modules, contracts, lifecycle, policy, integrity, threat model, limitations, commands | `docs/architecture/voice.md` | open |

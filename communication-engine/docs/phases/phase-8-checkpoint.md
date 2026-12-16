@@ -11,8 +11,7 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 
 ## State
 
-* **Last update:** gate G0 (baseline and specs) complete; G1 (8.7
-  independent review) running.
+* **Last update:** G0 and G1 complete; G2 (8.8) in progress.
 * **Baseline verified:** `c273872932de01f664e4325f0978562ab0d4fe59`.
   * `main`, `origin/main` and `origin/claude/youthful-cannon-l2se16` are
     all at this commit.
@@ -29,8 +28,8 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 | Gate | Status |
 |---|---|
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
-| G1 8.7 independent review and Stage E | in progress. A fresh-context reviewer works on a detached worktree at `c273872`; its output goes to `phase-8-7-review.md`. |
-| G2 8.8 | not started. Requirements E-01…E-19, T-01…T-12, H-01…H-04, DOC-01, DOC-02. |
+| G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
+| G2 8.8 | in progress. Requirements E-01…E-19, T-01…T-12, H-01…H-04, DOC-01, DOC-02. |
 | G3 8.9 | not started. X-01…X-06. |
 | G4 Phase 8 closure | not started |
 
@@ -43,10 +42,34 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 * D5 deferred, with no slot (propose a slot, do not implement it).
 * 8.9 scope: Phase 8 and its integration boundaries and dependencies.
 
+## Work in progress (uncommitted, G2 draft)
+
+* `crates/ce-voice/src/eval.rs` (E-19): §15 experiments and `report()`.
+* `examples/evaluate_voice.rs`: prints the report and the cost table.
+* `tests/evaluation.rs` (E-18): snapshot plus properties.
+* The snapshot `tests/data/evaluation.snapshot.md` is not yet recorded.
+
+These stay uncommitted until G1 has a disposition.
+
+**Results seen so far (to document in the evaluation report):**
+* the clip detector flags full-scale saturation only;
+* the SNR estimate needs pauses;
+* `ce.voice.stats` refuses rates below 16 kHz (by design,
+  `STATS_MIN_RATE`).
+
+**Incident.** A shared `CARGO_TARGET_DIR` between the reviewer's worktree
+and this checkout let `ce-voice` artifacts collide (cargo hashes workspace
+crates by relative path). The reviewer was told to `cargo clean -p
+ce-voice` and re-run. This session runs no cargo until the review
+returns.
+
 ## Next action
 
-When the G1 review arrives:
-1. Commit it as `phase-8-7-review.md`.
-2. If ACCEPTED or ACCEPTED WITH LIMITATIONS: update the ledger and start
-   G2 with E-19 (`ce-voice/src/eval.rs`).
-3. If NOT ACCEPTED: remediate within scope and re-review.
+1. Wait for the G1 review. Commit it as `phase-8-7-review.md` and act on
+   its disposition.
+2. Then record the snapshot: run the example and copy everything before
+   "## E-10".
+3. Run `tests/evaluation.rs` in debug and release.
+4. Continue G2: `phase-8-evaluation.md`, the §14 and §12 audits,
+   `docs/architecture/voice.md`, `verify.sh` voice step, and
+   `phase-8-8-report.md`.

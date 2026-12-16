@@ -28,8 +28,9 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
-| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | implemented (`9cb78e5`); Stage D findings F-1–F-3 remediated, not yet accepted: acceptance needs a fresh independent re-review (advisories gate fixed by the approved lockfile update) | `9cb78e5` + remediation |
-| 8.8–8.9 | not started (awaiting authorization) | — |
+| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
+| 8.8 Hardening, evaluation and documentation | in progress | — |
+| 8.9 Audit and handoff | not started | — |
 
 ## Phase 8.1 — what exists
 
@@ -570,7 +571,7 @@ These results were recorded at `9cb78e5`. Two later corrections:
 * the `cargo deny` advisories step now fails on the lockfile (new RustSec
   advisories and yanked crates published after `9cb78e5`; CI `gates` red).
 
-**Stage D remediation (not yet accepted):**
+**Stage D remediation:**
 * **F-1** (integrity): a comparison's metadata-only load followed by an
   anchor-grant suspension could write back stored values that had never
   been verified, and `sweep` wrote back without any check. `refresh` now
@@ -583,3 +584,30 @@ These results were recorded at `9cb78e5`. Two later corrections:
   `voice-comparison.md` §11 step 3 are corrected.
 
 Details are in `phase-8-7-report.md` §11.
+
+**Stage E: ACCEPTED WITH LIMITATIONS.** A fresh-context independent
+review (`phase-8-7-review.md`) examined exactly `c273872`:
+* `verify.sh` exit 0;
+* tests: 562 / 569 passed, 0 failed, 7 ignored;
+* MSRV 1.85: 562 passed;
+* `cargo deny` ok;
+* 11 mutation experiments.
+
+It found no critical, high or medium issue. F-1 and F-3 are closed; F-2
+is closed with limitations.
+
+Accepted limitations:
+* R-1: the revocation-lock mutation M4 survives; the "stays blocked"
+  observation is bounded at 300 ms; update-race schedule 2 has no
+  killing mutation;
+* R-2: the `Verified` guarantee is local to `refresh`;
+* R-3: minor documentation inaccuracies, fixed in 8.8;
+* R-4: `SweepReport` has no integrity-blocked count;
+* R-5: fingerprints hash the Debug form;
+* R-6: integrity failures are audited as `ProfileUpdateRefused`;
+* R-7: API changes are recorded as owner-approved;
+* the standing owner-decided risks.
+
+The repository has no written Stage E procedure; the owner's Completion
+Plan §4 makes the reviewer's recorded disposition the gate, and the owner
+may ratify it.
