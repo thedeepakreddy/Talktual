@@ -124,7 +124,7 @@ No adjustment to the approved order was needed.
 | `the_injected_comparator_does_the_comparison_and_the_result_is_unchanged` | the outcome equals `CosineComparator.compare` bit for bit; `UncalibratedMeasure`; `decide` agrees with `compare`; an injected scripted comparator is the one consulted |
 | `refusals_and_errors_are_typed_and_refused_pairs_are_never_compared` | rate, layout, version and kind refusals with `compare` never called; missing source and oversized dims give typed faults; NaN, ±∞, zero, `f32::MAX`, non-unit and count mismatches are `representation_invalid`; no blocking or version change |
 | `incompatible_probes_never_reach_corrupted_stored_values` | value-corrupted store plus incompatible probe: `Refused` and **not blocked** (values unread); compatible probe: `integrity_mismatch`, blocked, comparator never run |
-| `stored_metadata_tampering_is_caught_before_any_decision` | metadata corruption gives `integrity_mismatch` + blocked, with `decide` never called; the full load catches it too |
+| `stored_metadata_corruption_is_caught_before_any_decision` (named `…_tampering_…` until 8.9; FNV detects corruption, not tampering) | metadata corruption gives `integrity_mismatch` + blocked, with `decide` never called; the full load catches it too |
 | `the_metadata_fingerprint_covers_every_descriptor_field` | coverage (10 fields), independence from values |
 | `only_active_profiles_can_be_compared` | explicit suspension, anchor-expiry suspension, reactivation, session-end erasure |
 | `retention_expiry_erases_before_any_comparison` | a temporary profile past its TTL is erased and unavailable |

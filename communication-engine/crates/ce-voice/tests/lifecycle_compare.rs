@@ -391,7 +391,7 @@ fn incompatible_probes_never_reach_corrupted_stored_values() {
 }
 
 #[test]
-fn stored_metadata_tampering_is_caught_before_any_decision() {
+fn stored_metadata_corruption_is_caught_before_any_decision() {
     let s = setup();
     let c = comparer(&s);
     // The stored descriptor's rate changes; its values do not.

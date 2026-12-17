@@ -177,3 +177,41 @@ fn a_store_failure_defers_the_withdrawal_and_access_stays_denied() {
     assert_eq!(grant_revoked_events(&h, g.id), vec![1]);
     assert_eq!(h.lc.grant_status(g.id).unwrap(), Some(GrantStatus::Revoked));
 }
+
+/// Re-check C-1: a withdrawal also revokes an anchor grant that has
+/// expired but was never revoked, and erases the profile it anchors. This
+/// holds both at access time and at `sweep`.
+#[test]
+fn a_withdrawal_erases_profiles_whose_anchor_grant_has_expired() {
+    for via_sweep in [false, true] {
+        let h = harness();
+        let g = h.grant_with("subj-a", session(1), &ALL_LIFECYCLE, 60_000, None);
+        let p = enroll(&h, &g);
+        h.clock.advance_ms(120_000);
+        assert_eq!(h.lc.grant_status(g.id).unwrap(), Some(GrantStatus::Expired));
+        assert_eq!(h.status().profiles, 1);
+        withdraw(&h, session(1));
+        if via_sweep {
+            h.lc.sweep().unwrap();
+        } else {
+            h.lc.profile(&ctx(&g), p).unwrap_err();
+        }
+        assert_eq!(h.status().profiles, 0, "via_sweep = {via_sweep}");
+        assert_eq!(grant_revoked_events(&h, g.id), vec![1]);
+    }
+}
+
+/// Re-check C-2: a grant-store read failure while a withdrawal is applied
+/// keeps the session recorded, and the next critical section completes it.
+#[test]
+fn a_grant_read_failure_defers_the_withdrawal() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let p = enroll(&h, &g);
+    withdraw(&h, session(1));
+    h.lc.profile(&ctx(&g), p).unwrap_err();
+    h.faults.grant_get.store(1, Ordering::SeqCst);
+    assert_eq!(h.status().profiles, 1);
+    assert_eq!(h.status().profiles, 0);
+    assert_eq!(grant_revoked_events(&h, g.id), vec![1]);
+}

@@ -3,12 +3,16 @@
 * **Audience:** whoever integrates, extends or audits Phase 8 next.
 * **Scope (owner):** Phase 8 deliverables plus their integration
   boundaries and dependencies.
-* **Code state:** `4062ac8`: the 8.8 implementation `08296d0` plus the
-  review follow-up. The follow-up changed tests and documentation, and
-  `src/eval.rs` (the `tampered` field was renamed `malformed`; reporting
-  text only). Later commits change documentation and evidence only. Branch `claude/youthful-cannon-l2se16`.
-  `main` is at `c273872`; later commits are local until the owner
-  approves a push.
+* **Code state:** the 8.9 A-1 fix `b4f0d7a` plus the re-check
+  follow-up after it (C-1, C-2, C-13 and documentation). This is the
+  last code change; the final SHA is in `phase-8-closure.md`. History:
+  * the 8.8 implementation `08296d0`;
+  * the review follow-up `4062ac8` (tests, documentation, and the
+    `src/eval.rs` field renamed from `tampered` to `malformed`);
+  * the A-1 fix `b4f0d7a` (`lifecycle/mod.rs`, `profiles.rs`, tests).
+
+  Branch `claude/youthful-cannon-l2se16`. `main` is at `c273872`; later
+  commits are local until the owner approves a push.
 * **Companion documents:**
   * `docs/architecture/voice.md`: how it works;
   * `docs/architecture/voice-comparison.md`: the comparison contract;
@@ -72,8 +76,8 @@ host ──▶ ce_voice::VoiceLifecycle ── commit lock (Mutex<State>) ──
 
 **Every grant-scoped operation needs two consents.** Host-level calls
 differ: `issue_grant` needs session consent only, while `revoke_grant`,
-`erase_subject_data`, `end_session`, `sweep`, `status` and
-`audit_records` need neither. The two consents are:
+`grant_status`, `erase_subject_data`, `end_session`, `sweep`, `status`
+and `audit_records` need neither. The two consents are:
 1. the session's `voice_profile` consent from the host's
    `ConsentSource`;
 2. a `VoiceGrant` bound to subject, session, purpose, scopes, expiry and
@@ -153,7 +157,9 @@ checkout's paths baked in.
 | No new third-party dependency in Phase 8 | `git diff c5320eb^ 08296d0 -- Cargo.toml Cargo.lock 'crates/*/Cargo.toml'`: adds only the workspace crate `ce-voice`, which uses existing workspace dependencies. The lockfile patch bumps in `e4d3a5b` were owner-approved. `cargo deny` passes. | this session; `phase-8-audit.md` |
 | CI green on the pushed baseline | Actions runs 49854587748 and 49854583917 (`gates`, `msrv`) at `c273872` | GitHub (not used as acceptance) |
 | 8.8 independent review: ACCEPTED WITH LIMITATIONS | `phase-8-8-review.md`; `evidence/phase-8-8/review/` | reviewer run at `7f8f627` |
-| 8.9 independent audit | `phase-8-audit.md` | auditor run |
+| 8.9 independent audit: NOT ACCEPTED on A-1 | `phase-8-audit.md`; `evidence/phase-8-9/audit/` | auditor run at `f8a1a48` |
+| A-1 fixed: withdrawing consent erases (owner decision B) | `lifecycle/mod.rs` `authorize`, `lock`, `apply_withdrawals`, `revoke_locked`; `profiles.rs` `sweep`; `tests/lifecycle_consent_withdrawal.rs` (7 tests); `evidence/phase-8-9/a1-mutations.txt`, `verify-a1.txt`, `msrv-a1.txt` | `b4f0d7a`, plus the re-check follow-up |
+| A-1 re-check: ACCEPTED WITH LIMITATIONS | `phase-8-9-recheck.md`; `evidence/phase-8-9/recheck/` | reviewer run at `b4f0d7a` |
 
 ## 6. Risk register
 
@@ -165,7 +171,7 @@ checkout's paths baked in.
 | VR-04 | FNV is not tamper-proof | undetected deliberate tampering | detects corruption only; in-memory | adversarial memory access | D7: no crypto | accepted |
 | VR-05 | no job service: no queue, deadlines or supervision; work runs on the host's thread | a host thread can be held for one analysis | per-call deadline and cancellation in the pipeline | no abandonment or pool | D5 slot | deferred |
 | VR-06 | synthetic evidence only | real-world accuracy unknown | labelled everywhere | full | none | standing |
-| A-1 / VR-08 | consent withdrawal did not erase (plan §11) | biometric data outlived withdrawal | **fixed:** a withdrawal revokes the session's grants and erases what they anchor, at the next lifecycle call or `sweep`; access is denied at once | until that next call or sweep, data is held but unreadable | **owner decision B** (implement) | **closed** |
+| A-1 / VR-08 | consent withdrawal did not erase (plan §11) | biometric data outlived withdrawal | **fixed:** a withdrawal revokes the session's grants and erases what they anchor, at the next lifecycle call or `sweep`; access is denied at once | until that next call or sweep, data is held but unreadable; edge cases C-3 and C-5 (`voice.md` VR-08) | **owner decision B** (implement) | **closed** |
 | A-2 / VR-09 | last permitted use of a use-limited anchor grant is counted, then denied, and the profile suspended | a host loses one use and the profile is suspended | documented | — | optional fix (behaviour change) | recorded |
 | A-8 | `list_profiles` skips records that fail integrity, without blocking or auditing them | an integrity failure is noticed later (at the next read or sweep) | no data leaks | — | optional fix | recorded |
 | VR-07 | clipping flagged only at full scale; SNR needs pauses | poor input rated `Usable` | measured and documented (E-03, E-04) | full | analyzer version change | open |

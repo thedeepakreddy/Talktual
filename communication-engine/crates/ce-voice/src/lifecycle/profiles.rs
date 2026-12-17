@@ -33,8 +33,9 @@
 //!   * the non-cryptographic fingerprint;
 //!   * that values match their summaries.
 //!
-//!   A record that fails is blocked and reported (`voice.integrity_mismatch`),
-//!   never returned.
+//!   A record that fails is never returned. A direct read blocks it and
+//!   reports `voice.integrity_mismatch`. `list_profiles` only skips it,
+//!   and the next direct read or sweep blocks it (audit A-8).
 
 use ce_core::CeError;
 use ce_core::ids::VoiceProfileId;
@@ -953,8 +954,10 @@ impl VoiceLifecycle {
         // session holding a live grant; a withdrawal revokes the session's
         // grants and erases what they anchor. A consent-source error erases
         // nothing (access is already denied, fail closed).
+        // A grant-store failure here skips the poll for this sweep only;
+        // retention and the rest of the sweep still run (re-check C-13).
         let mut sessions = std::collections::BTreeSet::new();
-        for g in st.grants.ids().map_err(|e| store_failed(&e))? {
+        for g in st.grants.ids().unwrap_or_default() {
             if let Ok(Some(grant)) = st.grants.get(g) {
                 if grant.revoked_at.is_none() {
                     sessions.insert(grant.session);

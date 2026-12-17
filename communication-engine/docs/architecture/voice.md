@@ -82,8 +82,8 @@ version check.
 
 **Two consent layers, both required at every grant-scoped operation.**
 Host-level calls are different: `issue_grant` needs session consent only,
-while `revoke_grant`, `erase_subject_data`, `end_session`, `sweep`,
-`status` and `audit_records` need neither:
+while `revoke_grant`, `grant_status`, `erase_subject_data`,
+`end_session`, `sweep`, `status` and `audit_records` need neither:
 1. the session's `voice_profile` consent (`ConsentSource`, supplied by
    the host);
 2. a `VoiceGrant` bound to subject, session, purpose, scopes, expiry and
@@ -201,6 +201,6 @@ Cross targets (iOS, Android, Windows MSVC, macOS, wasm32) are
 | VR-04 | FNV fingerprints detect corruption, not tampering | accepted (D7) |
 | VR-05 | no job service: no queue bounds, deadlines, supervision or abandonment for voice work; the host's thread does the work | deferred (D5) |
 | VR-06 | synthetic evidence only; no claim about real speech, speakers or biometric performance | standing limitation |
-| VR-08 | consent withdrawal (plan §11; audit A-1). **Resolved by owner decision B.** A withdrawal (`ConsentState::Revoked`) revokes the session's live grants and erases what they anchor. It takes effect at the next lifecycle call after any operation sees it, and at every `sweep`, which polls the consent of each session holding a live grant. Until then, access is already denied. `Denied`, `Unknown` and consent-source errors deny without erasing. | closed (`lifecycle_consent_withdrawal.rs`) |
-| VR-09 | when a use-limited grant also anchors the profile, its last permitted use is counted, then denied (`ProfileNotActive`), and the profile is suspended (audit A-2) | recorded; undocumented before 8.9 |
 | VR-07 | input quality flags clipping only at full scale, and estimates SNR only when the clip has pauses | measured limitation (evaluation E-03, E-04) |
+| VR-08 | consent withdrawal (plan §11; audit A-1). **Resolved by owner decision B.** A withdrawal (`ConsentState::Revoked`) revokes the session's live grants and erases what they anchor. It takes effect at the next lifecycle call after any operation sees it, and at every `sweep`, which polls the consent of each session holding a live grant. Until then, access is already denied. `Denied`, `Unknown` and consent-source errors deny without erasing. Edge cases (8.9 re-check): an erasure that does not complete leaves the profile blocked, and the host retries it with `revoke_grant` or `erase` (C-3). A profile re-anchored by reactivation under another session's grant is erased only when that grant's session withdraws, or by `end_session` of its own session (C-5). The call that observes the withdrawal is denied, and the erasure runs at the next call, which may then report `already_revoked` or 0 erased (C-4, C-7). | closed (`lifecycle_consent_withdrawal.rs`) |
+| VR-09 | when a use-limited grant also anchors the profile, its last permitted use is counted, then denied (`ProfileNotActive`), and the profile is suspended (audit A-2) | recorded; undocumented before 8.9 |

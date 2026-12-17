@@ -410,8 +410,11 @@ impl VoiceLifecycle {
     /// enrollments end `Revoked`, its pending updates are cancelled, and
     /// the profiles it anchors are erased (status `Revoked`), all audited.
     ///
-    /// * A session whose grants could not be read or revoked stays
-    ///   recorded and is retried at the next critical section.
+    /// * A session whose grant list or any grant could not be read, or a
+    ///   grant that could not be marked revoked, stays recorded and is
+    ///   retried at the next critical section.
+    /// * Revocation covers every unrevoked grant of the session, expired
+    ///   ones included.
     /// * An erasure that does not complete leaves its profiles blocked
     ///   (unreadable). As for any erasure, a repeated request
     ///   (`revoke_grant`, `erase`) retries it.
@@ -428,12 +431,18 @@ impl VoiceLifecycle {
                 st.withdrawn.insert(session);
                 continue;
             };
-            let live: Vec<VoiceGrantId> = ids
-                .into_iter()
-                .filter(|g| {
-                    matches!(st.grants.get(*g), Ok(Some(x)) if x.session == session && x.revoked_at.is_none())
-                })
-                .collect();
+            let mut live: Vec<VoiceGrantId> = Vec::new();
+            for g in ids {
+                match st.grants.get(g) {
+                    Ok(Some(x)) if x.session == session && x.revoked_at.is_none() => live.push(g),
+                    Ok(_) => {}
+                    // Unknown whether it belongs to the session: retry the
+                    // whole session later (8.9 re-check C-2).
+                    Err(_) => {
+                        st.withdrawn.insert(session);
+                    }
+                }
+            }
             for g in live {
                 match self.revoke_locked(st, g) {
                     Ok(r) if r.erasure.verified => {}

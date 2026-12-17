@@ -92,11 +92,6 @@ representations, similarity and a grant-scoped profile lifecycle. See
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
                           │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`
-            ┌────────────────────────────┐
- hosts ───► │ ce-voice (Phase 8)         │  voice analysis, representation, similarity,
- (direct;   │                            │  lifecycle (grants, profiles, erasure), eval
-  no facade)│                            │  (deps: ce-core, ce-audio-intel; not wired
-            └────────────────────────────┘   into the facade or runtime: D5)
             ┌─────────────▼──────────────┐
             │ ce-orchestrate (Phase 7)   │  pipeline graph, generations, reconciliation,
             │                            │  timeline, latency, observer (deps: ce-core only)
@@ -134,6 +129,12 @@ representations, similarity and a grant-scoped profile lifecycle. See
             ┌─────────────┴──────────────┐
             │ ce-testkit (tests only)    │  mock module/provider, manual clock,
             └────────────────────────────┘  sequential ids, recorder, fixtures
+
+            ┌────────────────────────────┐
+ hosts ───► │ ce-voice (Phase 8)         │  voice analysis, representation, similarity,
+ (direct;   │                            │  lifecycle (grants, profiles, erasure), eval
+  no facade)│                            │  deps: ce-core, ce-audio-intel; not wired
+            └────────────────────────────┘  into the facade or runtime (D5)
 ```
 
 * **Modules and adapters depend on `ce-core` only.** They never link the
