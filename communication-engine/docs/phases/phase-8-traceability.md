@@ -107,12 +107,12 @@ closure document.
 
 | ID | Requirement | Planned evidence | Status |
 |---|---|---|---|
-| X-01 | independent audit of the whole Phase 8 change set against this matrix (reviewer in a fresh context) | `phase-8-audit.md` | done: `phase-8-audit.md`, **NOT ACCEPTED** (A-1 pending an owner decision) |
+| X-01 | independent audit of the whole Phase 8 change set against this matrix (reviewer in a fresh context) | `phase-8-audit.md` | done: audit NOT ACCEPTED on A-1; after owner decision B and the fix, the independent re-check is ACCEPTED WITH LIMITATIONS (`phase-8-9-recheck.md`) |
 | X-02 | verification matrix: build, test, lint, `cargo deny`, MSRV and targets; executed vs compile-only vs ignored | `phase-8-audit.md` | done (`phase-8-audit.md` §4) |
 | X-03 | handoff: architecture map, contracts, lifecycle, grants, scopes and consent, commands, operational constraints | `phase-8-handoff.md` | done (`phase-8-handoff.md` §2, §3; audit corrections A-3 to A-5 applied) |
 | X-04 | evidence index: claims mapped to files, tests, logs, CI and the exact SHA | `phase-8-handoff.md` | done (`phase-8-handoff.md` §5) |
 | X-05 | risk register, accepted limitations, deferred work, D5 status, next-phase prerequisites | `phase-8-handoff.md` | done (`phase-8-handoff.md` §6 to §8, including A-1, A-2 and A-8) |
-| X-06 | accurate ledger and explicit final disposition | `phase-8-progress.md`, `phase-8-closure.md` | ledger updated; final disposition after the A-1 re-check |
+| X-06 | accurate ledger and explicit final disposition | `phase-8-progress.md`, `phase-8-closure.md` | done: `phase-8-progress.md` and `phase-8-closure.md` (Phase 8 closed, accepted with limitations) |
 
 ## 4. D5
 

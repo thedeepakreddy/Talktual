@@ -30,7 +30,7 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
 | 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
 | 8.8 Hardening, evaluation and documentation | **accepted with limitations** by independent review at `7f8f627` (`phase-8-8-review.md`); review findings V-1–V-10 addressed in `4062ac8` | `08296d0`, `7f8f627`, `398283e`, `4062ac8` |
-| 8.9 Audit and handoff | handoff written; independent audit at `f8a1a48`: NOT ACCEPTED on A-1 (consent withdrawal did not erase). **Owner decision B: implemented** (erase on withdrawal) with tests; independent re-check pending | `918a947`, `cf02bf6`, `f8a1a48`, `fec9429`, `3a99614`, and the A-1 fix |
+| 8.9 Audit and handoff | audit NOT ACCEPTED on A-1 (`f8a1a48`). Owner decision B; A-1 fixed; independent re-check **accepted with limitations** (`phase-8-9-recheck.md`); follow-up verified | `918a947`, `cf02bf6`, `f8a1a48`, `fec9429`, `3a99614`, `b4f0d7a`, `18e1bb2`, `1d6bf84` |
 
 ## Phase 8.1 — what exists
 
@@ -692,3 +692,13 @@ may ratify it.
   * Mutation checks W1 to W4 were all killed
     (`evidence/phase-8-9/a1-mutations.txt`).
 * **Phase 8 closure (G4)** needs the independent re-check of this change.
+
+**Re-check and closure.**
+* The fresh-context re-check of `b4f0d7a` (`phase-8-9-recheck.md`) is
+  **ACCEPTED WITH LIMITATIONS**, with no Medium or higher finding.
+* Its follow-up `1d6bf84` fixed C-1, C-2 and C-13 with tests, and
+  corrected or recorded C-3, C-5 and C-8 to C-12.
+* Results at `1d6bf84`:
+  * `verify.sh` exit 0: 583/590 passed, 7 ignored; voice 132;
+  * MSRV: 583 passed.
+* **Phase 8 is closed, accepted with limitations** (`phase-8-closure.md`).

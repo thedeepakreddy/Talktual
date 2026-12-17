@@ -11,12 +11,10 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 
 ## State
 
-* **Last update:** owner chose **B** for A-1, and it is implemented
-  and verified:
-  * `verify.sh` exit 0: 581/588 passed, 7 ignored; voice 130;
-  * MSRV: 581 passed;
-  * mutations W1–W4 killed.
-  * Next: an independent re-check, then G4. Nothing is pushed.
+* **Last update:** **all gates done.** Phase 8 is closed, accepted with
+  limitations (`phase-8-closure.md`).
+  * Final code state: `1d6bf84`.
+  * All commits are local. A push needs owner approval.
 * **Baseline verified:** `c273872932de01f664e4325f0978562ab0d4fe59`.
   * `main`, `origin/main` and `origin/claude/youthful-cannon-l2se16` are
     all at this commit.
@@ -34,9 +32,9 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 |---|---|
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
 | G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
-| G2 8.8 | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-8-review.md`, at `7f8f627`); follow-up for V-1–V-10 committed and re-verified (report §9) |
-| G3 8.9 | handoff done; audit NOT ACCEPTED on A-1 (`fec9429`). **A-1 fixed (owner decision B)**; independent re-check pending |
-| G4 Phase 8 closure | after the re-check |
+| G2 8.8 | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-8-review.md`); V-1–V-10 addressed (`4062ac8`) |
+| G3 8.9 | **done.** The audit was NOT ACCEPTED on A-1. Owner decision B; fixed (`b4f0d7a`); re-check **ACCEPTED WITH LIMITATIONS** (`phase-8-9-recheck.md`); follow-up `1d6bf84`. |
+| G4 Phase 8 closure | **done: CLOSED, ACCEPTED WITH LIMITATIONS** (`phase-8-closure.md`) |
 
 ## Decisions in force
 
@@ -65,14 +63,12 @@ worktree had its fixture path baked in.
 * **Rule for the next reviews:** give each reviewer its own
   `CARGO_TARGET_DIR` (inside its worktree) to avoid sharing.
 
-## Owner decision on A-1: **B** (implement erase on withdrawal)
-
-See `phase-8-progress.md` §8.9 and `voice.md` VR-08.
+## Owner decision on A-1: **B** (implemented in `b4f0d7a`)
 
 ## Next action
 
-1. Run a fresh-context re-check of `3a99614..HEAD` (the A-1 fix plus
-   the audit's documentation corrections), in its own worktree and
-   target directory. Record it in `phase-8-9-recheck.md`.
-2. If accepted: G4, `phase-8-closure.md`, the final ledger and the
-   final report. Pushing needs owner approval.
+* None inside this assignment.
+* **Owner:**
+  1. approve a push (the branch, then `main`) and confirm CI;
+  2. decide the D5 slot;
+  3. decide the open items in `phase-8-handoff.md` §8.
