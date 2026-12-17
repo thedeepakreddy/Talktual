@@ -1,0 +1,9 @@
+phase-8-evaluation.md tables (## E-01 .. before ## Cost) vs tests/data/evaluation.snapshot.md (from ## E-01):
+154d153
+< 
+diff exit=1 (only difference: one trailing blank line in the doc before the Cost section)
+
+evaluate_voice output before '## E-10' vs snapshot (2 release runs):
+156d155
+< 
+(only difference: one trailing blank line printed before '## E-10'); runs 1 and 2 byte-identical

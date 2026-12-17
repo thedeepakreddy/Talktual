@@ -1,0 +1,51 @@
+applied MUT1
+== MUT1: cargo test --release -p ce-voice --test evaluation -> exit=101
+test the_deterministic_report_matches_the_pinned_snapshot ... FAILED
+thread 'the_deterministic_report_matches_the_pinned_snapshot' (18965) panicked at crates/ce-voice/tests/evaluation.rs:47:13:
+assertion `left == right` failed: first difference at line 132
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.32s
+applied MUT2
+== MUT2: cargo test --release -p ce-voice --test evaluation -> exit=101
+test degradation_with_noise_is_monotone_and_ends_in_rejection ... FAILED
+test the_deterministic_report_matches_the_pinned_snapshot ... FAILED
+thread 'degradation_with_noise_is_monotone_and_ends_in_rejection' (19046) panicked at crates/ce-voice/tests/evaluation.rs:104:17:
+thread 'the_deterministic_report_matches_the_pinned_snapshot' (19054) panicked at crates/ce-voice/tests/evaluation.rs:47:13:
+assertion `left == right` failed: first difference at line 55
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.35s
+applied MUT3
+== MUT3: cargo test --release -p ce-voice --test evaluation -> exit=101
+test the_deterministic_report_matches_the_pinned_snapshot ... FAILED
+thread 'the_deterministic_report_matches_the_pinned_snapshot' (19143) panicked at crates/ce-voice/tests/evaluation.rs:47:13:
+assertion `left == right` failed: first difference at line 139
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.40s
+applied MUT4
+== MUT4: cargo test --release -p ce-voice --test evaluation -> exit=101
+test every_lifecycle_scenario_matches_its_contract ... FAILED
+test the_deterministic_report_matches_the_pinned_snapshot ... FAILED
+thread 'every_lifecycle_scenario_matches_its_contract' (19225) panicked at crates/ce-voice/tests/evaluation.rs:178:9:
+thread 'the_deterministic_report_matches_the_pinned_snapshot' (19232) panicked at crates/ce-voice/tests/evaluation.rs:47:13:
+assertion `left == right` failed: first difference at line 149
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.39s
+applied MUT5
+== MUT5: cargo test --release -p ce-voice --test serde_roundtrip -> exit=101
+test produced_analysis_representation_and_comparison_values_round_trip ... FAILED
+thread 'produced_analysis_representation_and_comparison_values_round_trip' (19345) panicked at crates/ce-voice/tests/serde_roundtrip.rs:58:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+applied MUT7
+== MUT7: cargo test --release -p ce-voice --test evaluation -> exit=101
+test incompatible_rates_are_refused_and_equal_rates_compared ... FAILED
+test synthetic_generators_separate_and_scores_are_uncalibrated ... FAILED
+test the_deterministic_report_matches_the_pinned_snapshot ... FAILED
+thread 'incompatible_rates_are_refused_and_equal_rates_compared' (19429) panicked at crates/ce-voice/tests/evaluation.rs:150:69:
+thread 'synthetic_generators_separate_and_scores_are_uncalibrated' (19433) panicked at crates/ce-voice/tests/evaluation.rs:168:47:
+thread 'the_deterministic_report_matches_the_pinned_snapshot' (19434) panicked at crates/ce-voice/tests/evaluation.rs:42:69:
+test result: FAILED. 7 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.40s
+applied MUT6
+ communication-engine/crates/ce-voice/src/lifecycle/mod.rs | 2 ++
+ 1 file changed, 2 insertions(+)
+== MUT6 (8.7 M4) run 1: cargo test --release -p ce-voice --tests -> exit=0 passed=125 failed=0
+== MUT6 (8.7 M4) run 2: cargo test --release -p ce-voice --tests -> exit=0 passed=125 failed=0
+== MUT6 (8.7 M4) run 3: cargo test --release -p ce-voice --tests -> exit=0 passed=125 failed=0
+== SERDE-GAP probe (temporary test appended to ce-core/tests/voice_contracts.rs): exit=0
+test review88_uncovered_types_round_trip ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s

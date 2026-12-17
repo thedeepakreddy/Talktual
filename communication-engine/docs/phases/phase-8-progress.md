@@ -29,7 +29,7 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
 | 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
-| 8.8 Hardening, evaluation and documentation | done, verified; independent review pending | — |
+| 8.8 Hardening, evaluation and documentation | **accepted with limitations** by independent review at `7f8f627` (`phase-8-8-review.md`); Low findings V-1–V-10 addressed afterwards | `08296d0`, `7f8f627` |
 | 8.9 Audit and handoff | not started | — |
 
 ## Phase 8.1 — what exists

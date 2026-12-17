@@ -1,0 +1,23 @@
+fn main() {
+    let mut state: u64 = 0x9E3779B97F4A7C15;
+    let mut next = || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state };
+    // category: 0 = uniform [0,500), 1 = uniform [-100, 0) dB-like, 2 = [0,1) ratios, 3 = random bits
+    let mut stats = [(0u64, 0u64, 0i64, None::<(f64,f64,f64)>); 4];
+    let n = 10_000_000u64;
+    for i in 0..n {
+        let c = (i % 4) as usize;
+        let u = next() as f64 / u64::MAX as f64;
+        let x = match c { 0 => u * 500.0, 1 => -u * 100.0, 2 => u, _ => { let v = f64::from_bits(next()); if !v.is_finite() { continue } v } };
+        let y: f64 = serde_json::from_str(&serde_json::to_string(&x).unwrap()).unwrap();
+        if y.to_bits() != x.to_bits() {
+            let s = &mut stats[c];
+            s.0 += 1;
+            s.2 = s.2.max((y.to_bits() as i64 - x.to_bits() as i64).abs());
+            let z: f64 = serde_json::from_str(&serde_json::to_string(&y).unwrap()).unwrap();
+            if z.to_bits() != y.to_bits() { s.1 += 1; if s.3.is_none() { s.3 = Some((x, y, z)); } }
+        }
+    }
+    for (c, s) in stats.iter().enumerate() {
+        println!("cat {c} (n={}) drifted={} not_fixed_after_one_trip={} max_ulps={} example={:?}", n/4, s.0, s.1, s.2, s.3);
+    }
+}

@@ -30,7 +30,7 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 |---|---|
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
 | G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
-| G2 8.8 | implemented and verified (`phase-8-8-report.md` §7: verify.sh exit 0; tests 576/583 passed, 7 ignored; MSRV 576; voice ×5); committed locally (`08296d0`, evidence `7f8f627`); **independent review running** (worktree `scratchpad/review-88`, own target dir, output `scratchpad/review-88-out/`) |
+| G2 8.8 | **done: ACCEPTED WITH LIMITATIONS** by independent review at `7f8f627` (`phase-8-8-review.md`). Low and Info findings V-1–V-10 are being addressed. |
 | G3 8.9 | not started. X-01…X-06. |
 | G4 Phase 8 closure | not started |
 

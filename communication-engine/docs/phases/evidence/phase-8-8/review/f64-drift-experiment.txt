@@ -1,0 +1,4 @@
+cat 0 (n=2500000) drifted=285862 not_fixed_after_one_trip=0 max_ulps=1 example=None
+cat 1 (n=2500000) drifted=230964 not_fixed_after_one_trip=0 max_ulps=1 example=None
+cat 2 (n=2500000) drifted=262529 not_fixed_after_one_trip=0 max_ulps=1 example=None
+cat 3 (n=2500000) drifted=742590 not_fixed_after_one_trip=246208 max_ulps=2 example=Some((1.263462896392155e-11, 1.2634628963921549e-11, 1.2634628963921548e-11))
