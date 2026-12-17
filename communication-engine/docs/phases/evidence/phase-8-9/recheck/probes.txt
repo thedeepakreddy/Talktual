@@ -1,0 +1,14 @@
+test p1_grant_get_failure_during_apply_drops_the_withdrawal ... P1 profiles after faulty apply: 1, next call: 1, 1, after sweep: 0
+test p2_reanchored_profile_survives_original_session_withdrawal ... P2 after session-1 withdrawal + sweep: profiles=1 report=SweepReport { profiles_expired: 0, profiles_suspended: 0, enrollments_expired: 0, grants_removed: 1, erasures_incomplete: 0 }
+P2 end_session(1) profiles_erased=1
+test p3_revoke_grant_after_recorded_withdrawal_reports_nothing ... P3 already_revoked=true profiles_erased=0 profiles_now=0
+test p4_incomplete_withdrawal_erasure_not_retried_by_sweep ... P4 after apply: profiles=1 blocked=1; sweep=SweepReport { profiles_expired: 0, profiles_suspended: 0, enrollments_expired: 0, grants_removed: 0, erasures_incomplete: 0 }; after sweep profiles=1 blocked=1
+P4 incomplete/failed erasure audited: true
+P4 revoke_grant retry verified=true
+test p5_enrollment_seeing_withdrawal_ends_failed_not_revoked ... P5 finish after withdrawal: state=Failed failure=Some(NotAuthorized)
+P5 later status: state=Failed
+test p6_withdrawal_erases_profiles_of_expired_grants ... P6 report=SweepReport { profiles_expired: 0, profiles_suspended: 0, enrollments_expired: 0, grants_removed: 1, erasures_incomplete: 0 } profiles=0 blocked=0
+test p7_new_grant_after_restore_survives_pending_withdrawal ... P7 profiles=0 old=Some(Revoked) new=Some(Active)
+test p8_withdrawal_during_update_analysis ... P8 update result code=Some("voice.cancelled") profiles=0 writes=0
+test p9_withdrawal_during_add_sample_analysis ... P9 add_sample result=Ok(Revoked)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s

@@ -1,0 +1,28 @@
+cargo test --release -p ce-voice --test lifecycle_consent_withdrawal --test lifecycle_policy --test lifecycle_erasure --test lifecycle_compare, 3 runs
+     Running tests/lifecycle_compare.rs lifecycle_compare-29bf4d636219d18c
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+     Running tests/lifecycle_consent_withdrawal.rs lifecycle_consent_withdrawal-626d23d69df02a6d
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/lifecycle_erasure.rs lifecycle_erasure-331b7aca78d39b39
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests/lifecycle_policy.rs lifecycle_policy-d4746415e6a771e5
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+RUN1 EXIT=0
+     Running tests/lifecycle_compare.rs lifecycle_compare-29bf4d636219d18c
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+     Running tests/lifecycle_consent_withdrawal.rs lifecycle_consent_withdrawal-626d23d69df02a6d
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/lifecycle_erasure.rs lifecycle_erasure-331b7aca78d39b39
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests/lifecycle_policy.rs lifecycle_policy-d4746415e6a771e5
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+RUN2 EXIT=0
+     Running tests/lifecycle_compare.rs lifecycle_compare-29bf4d636219d18c
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+     Running tests/lifecycle_consent_withdrawal.rs lifecycle_consent_withdrawal-626d23d69df02a6d
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/lifecycle_erasure.rs lifecycle_erasure-331b7aca78d39b39
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests/lifecycle_policy.rs lifecycle_policy-d4746415e6a771e5
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+RUN3 EXIT=0

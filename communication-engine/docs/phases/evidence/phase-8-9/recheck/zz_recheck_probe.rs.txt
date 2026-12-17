@@ -1,0 +1,224 @@
+//! Re-check probes (independent reviewer; not part of the repository).
+//! Each probe prints what it observed; assertions pin the observed
+//! behaviour of b4f0d7a so the run documents it.
+
+mod common;
+
+use std::sync::atomic::Ordering;
+
+use ce_core::privacy::ConsentState;
+use ce_core::time::WallTime;
+use ce_core::voice::*;
+use ce_voice::*;
+use common::*;
+
+fn withdraw(h: &Harness, s: ce_core::ids::SessionId) {
+    h.consent.set(
+        s,
+        ConsentState::Revoked {
+            at: WallTime::from_unix_nanos(T0 + 1),
+        },
+    );
+}
+
+/// P1: a transient grant-store `get` failure while applying a recorded
+/// withdrawal drops it (no retry at the next critical section); only a
+/// later sweep (or a new observation) recovers.
+#[test]
+fn p1_grant_get_failure_during_apply_drops_the_withdrawal() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let p = enroll(&h, &g);
+    withdraw(&h, session(1));
+    h.lc.profile(&ctx(&g), p).unwrap_err();
+    h.faults.grant_get.store(1, Ordering::SeqCst);
+    let a = h.status().profiles; // apply runs here; get fails
+    let b = h.status().profiles; // not retried
+    let c = h.status().profiles;
+    h.lc.sweep().unwrap();
+    let d = h.status().profiles;
+    println!("P1 profiles after faulty apply: {a}, next call: {b}, {c}, after sweep: {d}");
+    assert_eq!((a, b, c, d), (1, 1, 1, 0));
+}
+
+/// P2: a profile enrolled in session 1 and re-anchored (reactivated) by a
+/// grant of session 2 is not erased when session 1 withdraws; end_session(1)
+/// would erase it (it covers `rec.session`).
+#[test]
+fn p2_reanchored_profile_survives_original_session_withdrawal() {
+    let h = harness();
+    let g1 = h.grant_with("subj-a", session(1), &ALL_LIFECYCLE, 1_000, None);
+    let p = enroll(&h, &g1);
+    h.clock.advance_ms(2_000); // g1 expired
+    h.lc.sweep().unwrap(); // suspends p
+    let g2 = h.grant("subj-a", session(2), &ALL_LIFECYCLE);
+    let v = h.lc.profile(&ctx(&g2), p).unwrap().version;
+    h.lc.reactivate_profile(&ctx(&g2), p, v).unwrap();
+    withdraw(&h, session(1));
+    let r = h.lc.sweep().unwrap();
+    let held = h.status().profiles;
+    println!("P2 after session-1 withdrawal + sweep: profiles={held} report={r:?}");
+    assert_eq!(held, 1);
+    let rep = h.lc.end_session(session(1)).unwrap();
+    println!("P2 end_session(1) profiles_erased={}", rep.profiles_erased);
+}
+
+/// P3: host revoke_grant after a recorded withdrawal: the erasure has
+/// already run inside lock(), and the host's report says already_revoked
+/// with nothing erased.
+#[test]
+fn p3_revoke_grant_after_recorded_withdrawal_reports_nothing() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let p = enroll(&h, &g);
+    withdraw(&h, session(1));
+    h.lc.profile(&ctx(&g), p).unwrap_err();
+    let r = h.lc.revoke_grant(g.id).unwrap();
+    println!(
+        "P3 already_revoked={} profiles_erased={} profiles_now={}",
+        r.already_revoked,
+        r.erasure.profiles_erased,
+        h.status().profiles
+    );
+    assert!(r.already_revoked);
+    assert_eq!(r.erasure.profiles_erased, 0);
+}
+
+/// P4: an incomplete withdrawal erasure applied at lock time leaves the
+/// profile blocked; sweep neither retries nor reports it; revoke_grant
+/// retries it.
+#[test]
+fn p4_incomplete_withdrawal_erasure_not_retried_by_sweep() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let p = enroll(&h, &g);
+    withdraw(&h, session(1));
+    h.lc.profile(&ctx(&g), p).unwrap_err();
+    h.faults.remove.store(10, Ordering::SeqCst);
+    let s1 = h.status();
+    h.faults.remove.store(0, Ordering::SeqCst);
+    let sw = h.lc.sweep().unwrap();
+    let s2 = h.status();
+    println!(
+        "P4 after apply: profiles={} blocked={}; sweep={sw:?}; after sweep profiles={} blocked={}",
+        s1.profiles, s1.blocked, s2.profiles, s2.blocked
+    );
+    let incomplete_audited = h.lc.audit_records().unwrap().iter().any(|r| {
+        matches!(
+            r.event,
+            VoiceEvent::Erasure {
+                cause: ErasureCause::GrantRevoked,
+                state: ErasureState::Incomplete | ErasureState::Failed,
+                ..
+            }
+        )
+    });
+    println!("P4 incomplete/failed erasure audited: {incomplete_audited}");
+    assert_eq!((s1.profiles, s1.blocked), (1, 1));
+    assert_eq!((s2.profiles, s2.blocked), (1, 1));
+    assert_eq!(sw.erasures_incomplete, 0);
+    let r = h.lc.revoke_grant(g.id).unwrap();
+    println!("P4 revoke_grant retry verified={}", r.erasure.verified);
+    assert_eq!(h.status().profiles, 0);
+}
+
+/// P5: an enrollment that itself observes the withdrawal ends Failed
+/// {NotAuthorized}, not Revoked.
+#[test]
+fn p5_enrollment_seeing_withdrawal_ends_failed_not_revoked() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let c = ctx(&g);
+    let e = h.lc.begin_enrollment(&c, &request(&g)).unwrap();
+    withdraw(&h, session(1));
+    let r = h.lc.finish_enrollment(&c, e.id).unwrap();
+    println!("P5 finish after withdrawal: state={:?} failure={:?}", r.state, r.failure);
+    let s = h.lc.enrollment_status(&c, e.id).unwrap();
+    println!("P5 later status: state={:?}", s.state);
+}
+
+/// P6: expired (not revoked) anchor grant: withdrawal still erases.
+#[test]
+fn p6_withdrawal_erases_profiles_of_expired_grants() {
+    let h = harness();
+    let g = h.grant_with("subj-a", session(1), &ALL_LIFECYCLE, 1_000, None);
+    enroll(&h, &g);
+    h.clock.advance_ms(2_000);
+    withdraw(&h, session(1));
+    let r = h.lc.sweep().unwrap();
+    let s = h.status();
+    println!("P6 report={r:?} profiles={} blocked={}", s.profiles, s.blocked);
+    assert_eq!(s.profiles, 0);
+}
+
+/// P7: a recorded withdrawal followed by restored consent and a new grant:
+/// the old grant's data is erased, the new grant survives.
+#[test]
+fn p7_new_grant_after_restore_survives_pending_withdrawal() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let p = enroll(&h, &g);
+    withdraw(&h, session(1));
+    h.lc.profile(&ctx(&g), p).unwrap_err(); // recorded, not applied
+    let g2 = h.grant("subj-a", session(1), &ALL_LIFECYCLE); // restores consent
+    let s = h.status();
+    println!(
+        "P7 profiles={} old={:?} new={:?}",
+        s.profiles,
+        h.lc.grant_status(g.id).unwrap(),
+        h.lc.grant_status(g2.id).unwrap()
+    );
+    assert_eq!(s.profiles, 0);
+    assert_eq!(h.lc.grant_status(g2.id).unwrap(), Some(GrantStatus::Active));
+}
+
+/// P8: withdrawal while an update is mid-analysis (gated): the update is
+/// cancelled at its commit, nothing is written back, the profile is gone.
+#[test]
+fn p8_withdrawal_during_update_analysis() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let p = enroll(&h, &g);
+    let v = h.lc.profile(&ctx(&g), p).unwrap().version;
+    h.gate.arm();
+    let lc = h.lc.clone();
+    let c = ctx(&g);
+    let smp = sample(&g);
+    let t = std::thread::spawn(move || lc.update_profile(&c, p, v, &smp, &Budget::unbounded()));
+    h.gate.wait_entered();
+    withdraw(&h, session(1));
+    h.lc.sweep().unwrap(); // applies the withdrawal while analysis runs
+    h.gate.release();
+    let r = t.join().unwrap();
+    let writes = h.faults.writes.load(Ordering::SeqCst);
+    println!(
+        "P8 update result code={:?} profiles={} writes={writes}",
+        r.as_ref().err().map(|e| e.code().to_string()),
+        h.status().profiles
+    );
+    assert!(r.is_err());
+    assert_eq!(h.status().profiles, 0);
+}
+
+/// P9: withdrawal while an enrollment sample is mid-analysis.
+#[test]
+fn p9_withdrawal_during_add_sample_analysis() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let c = ctx(&g);
+    let e = h.lc.begin_enrollment(&c, &request(&g)).unwrap();
+    h.gate.arm();
+    let lc = h.lc.clone();
+    let c2 = c.clone();
+    let smp = sample(&g);
+    let t = std::thread::spawn(move || lc.add_sample(&c2, e.id, &smp, &Budget::unbounded()));
+    h.gate.wait_entered();
+    withdraw(&h, session(1));
+    h.lc.sweep().unwrap();
+    h.gate.release();
+    let r = t.join().unwrap();
+    println!("P9 add_sample result={:?}", r.as_ref().map(|s| s.state));
+    assert_eq!(r.unwrap().state, EnrollmentState::Revoked);
+    assert_eq!(h.status().enrollments, 0);
+    assert_eq!(h.status().profiles, 0);
+}

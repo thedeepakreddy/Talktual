@@ -1,0 +1,18 @@
+verify.sh at b4f0d7a (reviewer run; log verify-full.log)
+
+==> rustc / cargo
+rustc 1.97.0 (2d8144b78 2026-07-07)
+cargo 1.97.0 (c980f4866 2026-06-30)
+passed/failed/ignored 2/0/0 :: ==> translation: pinned evaluation gate and pair-level report
+passed/failed/ignored 2/0/0 :: ==> speech: optimized replay, held-out regression gate and evaluation tables
+passed/failed/ignored 11/0/0 :: ==> audio intelligence: optimized replay, regression gate and stress
+passed/failed/ignored 130/0/0 :: ==> voice (Phase 8.2-8.8): DSP analysis, representation integrity and compatibility, comparison contract, lifecycle comparison, characterization, lifecycle policy/grant/enrollment/profile/erasure tests, serde round trips and the pinned synthetic evaluation gate (release); synthetic measurements and evaluation report
+passed/failed/ignored 35/0/0 :: ==> orchestration: replay (observer rules) and runtime pipelines, optimized; observer overhead
+passed/failed/ignored 588/0/7 :: ==> tests (all features, including doctests and the cpal adapter on ALSA's null device)
+passed/failed/ignored 581/0/7 :: ==> tests (all targets, default features)
+passed/failed/ignored 1/0/0 :: ==> semantics: replay regression gate (pinned scores) and evaluation report
+Phase 3-7 gates: 11+2+1+2+35 = 51
+cross-target: 5 'Finished' in section, 0 skip
+advisories ok, bans ok, licenses ok, sources ok
+==> all gates passed
+EXIT=0

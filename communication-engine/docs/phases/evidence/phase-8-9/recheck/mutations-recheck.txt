@@ -1,0 +1,13 @@
+R1_no_apply_in_lock | KILLED | rc=101 | failing: a_store_failure_defers_the_withdrawal_and_access_stays_denied a_withdrawal_seen_at_access_erases_the_sessions_data_and_nothing_else 
+R2_no_record_in_authorize | KILLED | rc=101 | failing: a_store_failure_defers_the_withdrawal_and_access_stays_denied a_withdrawal_seen_at_access_erases_the_sessions_data_and_nothing_else 
+R3_no_sweep_poll | KILLED | rc=101 | failing: sweep_erases_after_a_withdrawal_no_operation_has_seen 
+R4_authorize_erase_on_denied | KILLED | rc=101 | failing: only_an_explicit_withdrawal_erases 
+R5_sweep_erase_on_not_granted_or_error | KILLED | rc=101 | failing: only_an_explicit_withdrawal_erases 
+R6_drop_same_session_guard | SURVIVED | rc=0 | failing: 
+R7_record_grant_session | KILLED | rc=101 | failing: a_caller_cannot_trigger_another_sessions_erasure 
+R8_drop_live_guard | SURVIVED | rc=0 | failing: 
+R9_apply_all_sessions | KILLED | rc=101 | failing: a_withdrawal_seen_at_access_erases_the_sessions_data_and_nothing_else consent_withdrawal_and_policy_outage_fail_closed_everywhere 
+R10_no_retry_on_revoke_error | KILLED | rc=101 | failing: a_store_failure_defers_the_withdrawal_and_access_stays_denied 
+R11_apply_active_only | SURVIVED | rc=0 | failing: 
+R12_sweep_poll_active_only | SURVIVED | rc=0 | failing: 
+R13_withdrawal_marks_only | KILLED | rc=101 | failing: a_store_failure_defers_the_withdrawal_and_access_stays_denied sweep_erases_after_a_withdrawal_no_operation_has_seen a_withdrawal_seen_at_access_erases_the_sessions_data_and_nothing_else 
