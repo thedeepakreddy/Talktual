@@ -29,7 +29,7 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
 | 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
-| 8.8 Hardening, evaluation and documentation | in progress | — |
+| 8.8 Hardening, evaluation and documentation | done, verified; independent review pending | — |
 | 8.9 Audit and handoff | not started | — |
 
 ## Phase 8.1 — what exists
@@ -61,7 +61,8 @@ integration, no storage.
 * `crates/ce-core/src/lib.rs`: `pub mod voice`.
 
 Not touched: `EventPayload`, `EngineConfig`, `Command`, `RuntimeHealth`,
-runtime and facade. Wiring them is Phase 8.7.
+runtime and facade. Wiring them is Phase 8.7. *(Note added in 8.8:
+the 8.7 re-scope deferred this wiring as D5, with no slot yet.)*
 
 **Tests**:
 * `crates/ce-core/tests/voice_contracts.rs`: 18 tests;
@@ -127,7 +128,8 @@ New crate **`crates/ce-voice`**. Its dependencies are the workspace crates
 
 * Grants and policy enforcement, profiles, enrollment, the job service,
   runtime and facade wiring, and `EventPayload` integration. These are
-  8.4 and 8.7.
+  8.4 and 8.7. *(8.8 note: the job service, runtime and facade wiring
+  and `EventPayload` were deferred out of 8.7 as D5.)*
 * Identity consistency: the 8.1 contract exists, with no implementation
   (8.5).
 * Voice creation and adaptation (8.6), neural embeddings, identity
@@ -205,7 +207,7 @@ New crate **`crates/ce-voice`**. Its dependencies are the workspace crates
 * **Deadlines are cooperative.** They are checked between frames, and
   partial results are never produced from a truncated clip. A
   pathological analyzer that never checks the budget is the job
-  service's concern (8.7: supervision and abandonment).
+  service's concern (planned for 8.7; deferred as D5).
 * **No runtime integration yet.** The pipeline is a library call. There is
   no worker, no queue and no authorization check in 8.2.
 * **Wasm** compiles but is not exercised at runtime.
@@ -348,8 +350,8 @@ search, identity verification or runtime code was added.
   provenance list yet.
 * Cancellation between representations reports the skipped kind and keeps
   an already completed analysis. Whether a late cancellation should
-  instead reject the whole analysis is a policy question for the 8.7 job
-  service.
+  instead reject the whole analysis is a policy question for the job
+  service (planned for 8.7; deferred as D5).
 * All evidence remains synthetic; accuracy on real speech is not
   validated.
 * The fingerprint is non-cryptographic (D7).
@@ -611,3 +613,40 @@ Accepted limitations:
 The repository has no written Stage E procedure; the owner's Completion
 Plan §4 makes the reviewer's recorded disposition the gate, and the owner
 may ratify it.
+
+## Phase 8.8 — hardening, evaluation and documentation
+
+* **Scope:** plan §18, §15, §5, §14, §12 and §19.
+* **Report and requirements:** `phase-8-8-report.md`; requirement ids are
+  in `phase-8-traceability.md`.
+* **No dependency or public API change.** The only addition is the
+  `ce_voice::eval` module (§5).
+
+**Added:**
+* `ce_voice::eval`: the §15 experiments, on synthetic signals only;
+* `examples/evaluate_voice.rs`: prints the report and the cost table;
+* `tests/evaluation.rs`: the pinned gate (a byte-for-byte snapshot plus
+  properties), run by `verify.sh`;
+* `tests/serde_roundtrip.rs`: the §14 contract row;
+* `docs/phases/phase-8-evaluation.md`;
+* `docs/architecture/voice.md`: architecture, the §12 threat model
+  checked against code, and residual risks VR-01…VR-07.
+
+**Corrected:**
+* the `pipeline.rs` authorization doc: library calls enforce no grant
+  (VR-03);
+* `privacy.md`, `README.md` and `ARCHITECTURE.md`;
+* the 8.7 report, the completion-status severities and plan §18
+  (8.7 review R-3);
+* the forward references above;
+* the `revoke_grant` invariant doc (R-1, M4).
+
+**Recorded for owner decision:**
+* F88-1: JSON `f64` drift of 1 ulp (would need the `serde_json`
+  `float_roundtrip` feature);
+* VR-07: the clipping and SNR detector blind spots (an analyzer version
+  change);
+* R-4 and R-6: public API changes;
+* D5: a slot.
+
+**Not evaluated:** creation (E-15). No creator exists.

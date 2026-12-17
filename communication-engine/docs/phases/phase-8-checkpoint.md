@@ -11,7 +11,8 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 
 ## State
 
-* **Last update:** G0 and G1 complete; G2 (8.8) in progress.
+* **Last update:** G0 and G1 complete. G2 (8.8) is implemented and
+  being verified, with commits `370e2d2` (G0) and `53e3972` (G1) local.
 * **Baseline verified:** `c273872932de01f664e4325f0978562ab0d4fe59`.
   * `main`, `origin/main` and `origin/claude/youthful-cannon-l2se16` are
     all at this commit.
@@ -29,7 +30,7 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 |---|---|
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
 | G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
-| G2 8.8 | in progress. Requirements E-01…E-19, T-01…T-12, H-01…H-04, DOC-01, DOC-02. |
+| G2 8.8 | implemented and verified (`phase-8-8-report.md` §7: verify.sh exit 0; tests 576/583 passed, 7 ignored; MSRV 576; voice ×5); committed locally; independent review next |
 | G3 8.9 | not started. X-01…X-06. |
 | G4 Phase 8 closure | not started |
 
@@ -42,34 +43,29 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 * D5 deferred, with no slot (propose a slot, do not implement it).
 * 8.9 scope: Phase 8 and its integration boundaries and dependencies.
 
-## Work in progress (uncommitted, G2 draft)
+## Work in progress (G2)
 
-* `crates/ce-voice/src/eval.rs` (E-19): §15 experiments and `report()`.
-* `examples/evaluate_voice.rs`: prints the report and the cost table.
-* `tests/evaluation.rs` (E-18): snapshot plus properties.
-* The snapshot `tests/data/evaluation.snapshot.md` is not yet recorded.
+All G2 files are written; see `phase-8-8-report.md` §2 for the list.
 
-These stay uncommitted until G1 has a disposition.
+**Checks so far:**
+* `cargo fmt --check`: 0;
+* workspace `clippy -D warnings` (all targets, all features): 0;
+* `tests/evaluation.rs`: 10 of 10 in debug and release;
+* `tests/serde_roundtrip.rs`: 4 of 4.
 
-**Results seen so far (to document in the evaluation report):**
-* the clip detector flags full-scale saturation only;
-* the SNR estimate needs pauses;
-* `ce.voice.stats` refuses rates below 16 kHz (by design,
-  `STATS_MIN_RATE`).
-
-**Incident.** A shared `CARGO_TARGET_DIR` between the reviewer's worktree
-and this checkout let `ce-voice` artifacts collide (cargo hashes workspace
-crates by relative path). The reviewer was told to `cargo clean -p
-ce-voice` and re-run. This session runs no cargo until the review
-returns.
+**Incident 2.** The first G2 `verify.sh` run failed in the
+`ce-audio-intel` lib tests: a stale test binary from the removed reviewer
+worktree had its fixture path baked in.
+* All workspace crates were cleaned, debug and release
+  (`cargo clean -p <each member>`), then `verify.sh` was re-run.
+* **Rule for the next reviews:** give each reviewer its own
+  `CARGO_TARGET_DIR` (inside its worktree) to avoid sharing.
 
 ## Next action
 
-1. Wait for the G1 review. Commit it as `phase-8-7-review.md` and act on
-   its disposition.
-2. Then record the snapshot: run the example and copy everything before
-   "## E-10".
-3. Run `tests/evaluation.rs` in debug and release.
-4. Continue G2: `phase-8-evaluation.md`, the §14 and §12 audits,
-   `docs/architecture/voice.md`, `verify.sh` voice step, and
-   `phase-8-8-report.md`.
+1. Launch a fresh-context 8.8 reviewer with its own target directory.
+   Record its disposition in `phase-8-8-review.md`.
+2. G3: finish `phase-8-handoff.md` (a draft exists, uncommitted;
+   placeholder `@G2@` = the G2 commit SHA). Then run the independent
+   audit (`phase-8-audit.md`).
+3. G4: `phase-8-closure.md` and the final report.

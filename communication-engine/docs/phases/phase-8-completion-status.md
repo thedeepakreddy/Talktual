@@ -44,7 +44,7 @@ These were all published after `9cb78e5`. No code change caused them.
 
 ## 2. Remediation of F-1, F-2 and F-3
 
-### F-1: unverified write-back (integrity, high)
+### F-1: unverified write-back (integrity; Medium in the owner's plan)
 
 **Root cause.**
 * `compare_with_profile` loads metadata only (`load_checked(false)`), so
@@ -85,7 +85,7 @@ These were all published after `9cb78e5`. No code change caused them.
 | `f1_legitimate_suspension_still_happens_and_writes_only_verified_data` | a clean due suspension still happens: one write, `Suspended` v2, values identical to the verified ones, summary consistent |
 | `f1_sweep_never_writes_an_unverified_record` | `sweep` with corrupted values: no write, blocked; the clean case suspends one |
 
-### F-2: race tests that could pass without racing (evidence, medium)
+### F-2: race tests that could pass without racing (evidence; Low in the owner's plan)
 
 **Root cause.** Two tests used free-running threads:
 * `concurrent_revocation_is_linearizable`;

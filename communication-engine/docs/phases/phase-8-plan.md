@@ -333,6 +333,18 @@ representations → 8.4 policy, grants, enrollment, profiles, erasure →
 audit/handoff. One verified commit (or more) per step; progress kept in
 `phase-8-progress.md` and the ledger.
 
+**As executed (note added in Phase 8.8; the plan above is kept as
+written).** Owner decisions changed two steps:
+* 8.6 became comparison semantics and evaluation foundation (Option A).
+  No scripted creator was built.
+* 8.7 became lifecycle comparison integration. Runtime integration and
+  the job service (D5) were deferred to a later phase that has not been
+  named.
+
+8.8 and 8.9 keep their titles. The current status is in
+`phase-8-progress.md`, and the requirement mapping in
+`phase-8-traceability.md`.
+
 ## 19. Risk register
 
 | Risk | Likelihood | Impact | Response |

@@ -66,10 +66,21 @@ Phase 5 adds `ce-semantic`:
   profiles as validated data;
 * a supervised coalescing worker and a deterministic English rule adapter.
 
-See [semantic.md](docs/architecture/semantic.md). There is no
-diarization, translation, voice or TTS functionality, nothing that infers
-personal traits, and no latency or device claims (no audio hardware has
-been tested).
+See [semantic.md](docs/architecture/semantic.md). (Translation was added
+in Phase 6.)
+
+Phase 8 adds `ce-voice`, a **library crate**: voice analysis, acoustic
+representations, similarity and a grant-scoped profile lifecycle. See
+[voice.md](docs/architecture/voice.md).
+* **It is an exception to "hosts depend on `communication-engine` only"
+  below.** The facade does not depend on `ce-voice`, and there is no
+  voice runtime state, job service or event variant. Runtime integration
+  (D5) is deferred to a later phase.
+* There is no diarization, TTS or voice creation, and nothing infers
+  demographic, health or emotional traits (the characteristic registry
+  prohibits them).
+* There are no latency or device claims: no audio hardware has been
+  tested.
 
 ## 1. Crates and dependency direction
 

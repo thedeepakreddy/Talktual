@@ -534,6 +534,15 @@ impl VoiceLifecycle {
     /// under it are cancelled, and every profile anchored to it is erased
     /// (Phase 8.1: `Revoked` means data erased). A repeat call retries an
     /// erasure that was incomplete.
+    ///
+    /// **Invariant: one critical section.** Marking the grant revoked and
+    /// erasing what it anchors happen under one hold of the commit lock;
+    /// `st` must not be released between them. Otherwise a concurrent
+    /// operation could observe a revoked anchor with its profile still
+    /// present (and the revocation report would undercount). No
+    /// deterministic test can detect a violation without a production hook
+    /// inside that window (8.7 review R-1, mutation M4); this comment and
+    /// review are the guard.
     pub fn revoke_grant(&self, grant: VoiceGrantId) -> Result<GrantRevocation, CeError> {
         let mut st = self.lock()?;
         let mut g = st

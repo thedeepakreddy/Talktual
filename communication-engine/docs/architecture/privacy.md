@@ -123,17 +123,16 @@ cancels the open utterance and discards queued audio.
   identity, gender, intent or emotion, and a translated request is not
   executed.
 
-## Voice governance (no implementation)
+## Voice governance
 
-CE implements no voice enrollment, cloning, conversion or TTS. Before any
-voice-profile capability may be added, it must have: explicit, per-purpose
+Phase 1 set these prerequisites for any voice-profile capability: explicit, per-purpose
 consent (`voice_profile`) from the voice's owner; authorization and access
 control; revocation that triggers `DataErasure`; provenance for generated
 audio; abuse prevention; and review. Nothing in Phase 1 certifies compliance
 with any regulation.
 
-**Phase 8.4 status (local, under review).** `ce-voice::lifecycle` now
-implements explicit enrollment and in-memory voice profiles against these
+**Phase 8 status.** Phase 8.4 (accepted) added `ce-voice::lifecycle`:
+explicit enrollment and in-memory voice profiles, against these
 prerequisites:
 * per-purpose consent: the session's `voice_profile` consent is required
   at every boundary, plus an operation-scoped grant bound to subject,
@@ -143,9 +142,17 @@ prerequisites:
   runs the erasure workflow, and `DataErasure` is implemented;
 * a bounded, operational-only audit trail.
 
+Phase 8.7 added same-subject comparison against a stored profile. It
+requires both `compare` and `extract_representation`, because crafted
+probes can reconstruct the stored vector.
+
 Still not implemented: cloning, conversion, TTS, identification,
-verification and persistence. Profiles are process memory only. Review is
-pending (`docs/phases/phase-8-4-report.md`).
+verification, persistence and runtime integration. Profiles are process
+memory only.
+
+The analysis, representation and comparator **library calls** enforce no
+grant. Only the lifecycle does. See [voice.md](voice.md) for the
+architecture, threat model and residual risks.
 
 ## Orchestration (Phase 7)
 

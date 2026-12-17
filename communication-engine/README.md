@@ -47,9 +47,26 @@ established. Phase 7 adds **pipelines** (`ce-orchestrate`):
   timeline normalization, latency and deadline outcomes;
 * fair control-loop scheduling.
 
-All Phase 7 evidence is synthetic or scripted. There is no diarization,
-voice or TTS,
-and **no audio hardware has been tested** — no latency or device claims.
+All Phase 7 evidence is synthetic or scripted.
+
+**Phase 8 (voice intelligence, in progress; see
+[voice.md](docs/architecture/voice.md) and
+[phase-8-progress.md](docs/phases/phase-8-progress.md))** adds the
+library crate `ce-voice`:
+* model-free DSP voice analysis;
+* a 32-value acoustic statistics representation (not an identity
+  embedding);
+* uncalibrated cosine similarity;
+* a grant-scoped `VoiceLifecycle`: default-deny policy, enrollment,
+  in-memory profiles, same-subject comparison, erasure and a bounded
+  audit log.
+
+It is **not** wired into the facade or the runtime: that is D5, deferred.
+There is no identification, verification, voice creation, persistence
+or model. All voice evidence is synthetic.
+
+There is no diarization or TTS, and **no audio hardware has been
+tested**: no latency or device claims.
 All APIs are provisional (facade API `0.1`). See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),

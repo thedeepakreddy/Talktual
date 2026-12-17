@@ -40,7 +40,7 @@
 | `ce-voice/src/lifecycle/profiles.rs` | `check_record` split into `check_metadata` (no values; includes the metadata fingerprints) and `check_values`; `load` now calls `load_checked(.., verify_values: true)`; `integrity_failed` helper; **`compare_with_profile`** |
 | `ce-voice/tests/common/mod.rs` | `harness_full` (injected comparator); `Faults.corrupt_meta` |
 | `ce-voice/examples/lifecycle_bench.rs` | passes `CosineComparator` |
-| `ce-voice/tests/lifecycle_compare.rs` | 13 new tests |
+| `ce-voice/tests/lifecycle_compare.rs` | 13 new tests at `9cb78e5`; 17 after the remediation (2 race tests replaced, 6 added; §11) |
 | `docs/architecture/voice-comparison.md` | `decide` in the interface; new §11 (lifecycle comparison: authorization, order, integrity, comparator, audit, residual exposure) |
 | `scripts/verify.sh` | voice step label only (8.2–8.7) |
 
@@ -115,7 +115,7 @@ No adjustment to the approved order was needed.
 
 ## 7. Tests
 
-`lifecycle_compare.rs`, 13 tests:
+`lifecycle_compare.rs`, 13 tests at `9cb78e5` (the remediation in §11 replaced 2 and added 6, giving 17):
 
 | Test | Proves |
 |---|---|
@@ -143,6 +143,9 @@ No adjustment to the approved order was needed.
   by an assertion).
 
 ## 8. Verification
+
+Results recorded at `9cb78e5`, before the remediation and the lockfile
+update. Current results are in §11 and `phase-8-7-review.md`.
 
 | Gate | Command | Result |
 |---|---|---|

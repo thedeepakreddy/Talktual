@@ -33,6 +33,7 @@
 pub mod analyzer;
 pub mod characterization;
 pub mod clip;
+pub mod eval;
 pub mod features;
 pub mod lifecycle;
 pub mod pipeline;
