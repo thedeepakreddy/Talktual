@@ -158,7 +158,7 @@ checkout's paths baked in.
 | VR-05 | no job service: no queue, deadlines or supervision; work runs on the host's thread | a host thread can be held for one analysis | per-call deadline and cancellation in the pipeline | no abandonment or pool | D5 slot | deferred |
 | VR-06 | synthetic evidence only | real-world accuracy unknown | labelled everywhere | full | none | standing |
 | VR-07 | clipping flagged only at full scale; SNR needs pauses | poor input accepted as `Good` | measured and documented (E-03, E-04) | full | analyzer version change | open |
-| F88-1 | JSON `f64` drift ≤ 1 ulp | serialized values not bit-exact | fixed point after one round; pinned test | 1 ulp | `float_roundtrip` feature | open |
+| F88-1 | JSON `f64` drift (≤ 1 ulp and a fixed point for produced values; up to 2 ulps and not always a fixed point for arbitrary `f64`) | serialized values not bit-exact | pinned test on produced values | a few ulps | `float_roundtrip` feature | open |
 | R-1 | revocation-lock invariant (M4) not testable without a hook | a regression would go unnoticed by tests | invariant doc and code review | until a hook is approved | test hook | accepted limitation |
 | R-2 | `Verified` is local to `refresh` | other write paths rely on per-path checks | per-path verification | convention | optional refactor | accepted |
 | R-4 | `SweepReport` has no integrity-blocked count | observability | `status().blocked`, audit | — | API change | open |

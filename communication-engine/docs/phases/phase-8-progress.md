@@ -642,7 +642,7 @@ may ratify it.
 * the `revoke_grant` invariant doc (R-1, M4).
 
 **Recorded for owner decision:**
-* F88-1: JSON `f64` drift of 1 ulp (would need the `serde_json`
+* F88-1: JSON `f64` drift of a few ulps (would need the `serde_json`
   `float_roundtrip` feature);
 * VR-07: the clipping and SNR detector blind spots (an analyzer version
   change);

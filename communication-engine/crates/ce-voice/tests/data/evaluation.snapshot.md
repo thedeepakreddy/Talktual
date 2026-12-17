@@ -91,7 +91,7 @@
 
 * `ce.voice.stats` version 1.0.0, 32 dims; 3 identical analyses: values bit-identical true, all fingerprints equal true; valid representation accepted true.
 
-| tampered copy | rejected by `validate` |
+| malformed copy | rejected by `validate` (structural) |
 |---|---|
 | one value removed (dims mismatch) | true |
 | declared dims changed | true |

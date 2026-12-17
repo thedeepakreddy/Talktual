@@ -68,7 +68,7 @@ three-phase execution blueprint). Status is updated as gates close.
 | ID | §14 row | Today | 8.8 action | Status |
 |---|---|---|---|---|
 | T-01 | Unit | DSP, config, state machine and policy tests | audit and cite | done (`phase-8-8-report.md` §4) |
-| T-02 | Contract | `ce-core` voice contract tests; integrity; compatibility | audit serde round trips for every voice type; fill gaps | done: gap filled by `serde_roundtrip.rs`; finding F88-1 |
+| T-02 | Contract | `ce-core` voice contract tests; integrity; compatibility | audit serde round trips for every voice type; fill gaps | done: gap filled by `serde_roundtrip.rs` (completed after review V-1); finding F88-1 |
 | T-03 | Integration (facade → runtime → worker → events) | no facade, runtime or `EventPayload` voice variant | none | D5 |
 | T-04 | Lifecycle | enrollment, profile and grant transitions; job transitions absent | audit; job part is D5 | done (lifecycle part, `phase-8-8-report.md` §4) / D5 |
 | T-05 | Concurrency | commit-lock schedules (F-2); no job pool | audit; job part is D5 | done (lifecycle part, `phase-8-8-report.md` §4) / D5 |

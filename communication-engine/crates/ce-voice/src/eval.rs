@@ -403,8 +403,7 @@ pub fn voiced_share(ids: &dyn IdGenerator) -> Result<Vec<VoicedRow>, CeError> {
 }
 
 /// E-06: inputs with no voice that must be rejected or flagged unusable:
-/// digital silence, white and pink noise, a pure sine (no harmonics), and a
-/// 150 ms burst (too short).
+/// digital silence, white and pink noise, and a 150 ms burst (too short).
 pub fn rejection(ids: &dyn IdGenerator) -> Result<Vec<AnalysisRow>, CeError> {
     let n = (CLIP_SECS * RATE as f32) as usize;
     let short = voice(&SynthVoice::default(), RATE, 0.15);
@@ -434,8 +433,11 @@ pub struct RepresentationEval {
     pub version: String,
     /// The valid representation validates.
     pub valid_accepted: bool,
-    /// Rejections of tampered copies: (case, rejected).
-    pub tampered: Vec<(String, bool)>,
+    /// Rejections of malformed copies: (case, rejected). `validate` is a
+    /// structural check (dims, finiteness, norm, version, schema); a
+    /// well-formed altered vector passes it. Tamper detection is out of
+    /// scope (D7: FNV fingerprints detect corruption, not tampering).
+    pub malformed: Vec<(String, bool)>,
 }
 
 /// E-07, E-08.
@@ -454,11 +456,11 @@ pub fn representation(ids: &dyn IdGenerator) -> Result<RepresentationEval, CeErr
         });
     let max = VoiceResourceLimits::default().max_representation_dims;
     let base = reps[0].clone();
-    let mut tampered = Vec::new();
+    let mut malformed = Vec::new();
     let mut case = |name: &str, f: &dyn Fn(&mut VoiceRepresentation)| {
         let mut r = base.clone();
         f(&mut r);
-        tampered.push((name.to_string(), r.validate(max).is_err()));
+        malformed.push((name.to_string(), r.validate(max).is_err()));
     };
     case("one value removed (dims mismatch)", &|r| {
         r.values.pop();
@@ -475,7 +477,7 @@ pub fn representation(ids: &dyn IdGenerator) -> Result<RepresentationEval, CeErr
         dims: base.values.len(),
         version: base.meta.provenance.version.clone(),
         valid_accepted: base.validate(max).is_ok(),
-        tampered,
+        malformed,
     })
 }
 
@@ -503,6 +505,9 @@ pub struct Extraction {
 /// E-09, E-12: extraction per rate, then the cosine comparator's verdict
 /// over every pair of extracted representations. Different rates are
 /// refused (`sample_rate_mismatch`, 8.5 policy); equal rates are compared.
+/// Scope: this matrix varies the sample rate only. The other compatibility
+/// dimensions (kind, version, schema, dims, normalization, source format)
+/// are covered by `tests/compatibility.rs`.
 pub fn compatibility(ids: &dyn IdGenerator) -> Result<(Vec<Extraction>, Vec<CompatCell>), CeError> {
     let max = VoiceResourceLimits::default().max_representation_dims;
     let mut extractions = Vec::new();
@@ -1244,8 +1249,11 @@ pub fn report(
         r.deterministic,
         r.valid_accepted
     );
-    w!(out, "| tampered copy | rejected by `validate` |\n|---|---|");
-    for (case, rejected) in &r.tampered {
+    w!(
+        out,
+        "| malformed copy | rejected by `validate` (structural) |\n|---|---|"
+    );
+    for (case, rejected) in &r.malformed {
         w!(out, "| {case} | {rejected} |");
     }
 

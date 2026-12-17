@@ -138,11 +138,12 @@ fn inputs_with_no_voice_are_rejected() {
 }
 
 #[test]
-fn representations_are_deterministic_and_tampering_is_rejected() {
+fn representations_are_deterministic_and_malformed_copies_are_rejected() {
     let r = eval::representation(&Seq::default()).unwrap();
     assert!(r.deterministic && r.values_bit_identical && r.valid_accepted);
     assert_eq!(r.dims, 32);
-    assert!(r.tampered.iter().all(|(_, rejected)| *rejected), "{r:?}");
+    assert_eq!(r.malformed.len(), 7);
+    assert!(r.malformed.iter().all(|(_, rejected)| *rejected), "{r:?}");
 }
 
 #[test]
@@ -154,6 +155,10 @@ fn incompatible_rates_are_refused_and_equal_rates_compared() {
             .iter()
             .any(|x| x.rate < 16_000 && x.outcome.is_err())
     );
+    // Not vacuous: both an equal-rate and a cross-rate pair must exist
+    // (finding V-4 of the 8.8 review).
+    assert!(cells.iter().any(|c| c.a_rate == c.b_rate));
+    assert!(cells.iter().any(|c| c.a_rate != c.b_rate));
     for c in cells {
         if c.a_rate == c.b_rate {
             assert_eq!(c.verdict, "compared");

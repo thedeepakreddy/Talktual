@@ -91,7 +91,7 @@
 
 * `ce.voice.stats` version 1.0.0, 32 dims; 3 identical analyses: values bit-identical true, all fingerprints equal true; valid representation accepted true.
 
-| tampered copy | rejected by `validate` |
+| malformed copy | rejected by `validate` (structural) |
 |---|---|
 | one value removed (dims mismatch) | true |
 | declared dims changed | true |
@@ -154,18 +154,18 @@ Lowest within-generator score 0.9972; highest between-generator score 0.9432.
 | delete an enrolled profile (`delete` scope) | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | true |
 | revoke the grant that anchors an enrolled profile | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | true |
 
-## E-10 Cost per second of audio (wall clock, this host; not pinned)
+## E-10 Pipeline cost per second of audio (analysis plus representation; wall clock, this host; not pinned)
 
 host: linux x86_64, 4 logical CPUs; single thread; median of 7 runs
 
 | rate | clip s | median ms | ms per audio s |
 |---|---|---|---|
-| 8000 | 1 | 2.53 | 2.53 |
-| 8000 | 5 | 12.84 | 2.57 |
-| 8000 | 10 | 25.68 | 2.57 |
-| 16000 | 1 | 5.61 | 5.61 |
-| 16000 | 5 | 29.35 | 5.87 |
-| 16000 | 10 | 58.46 | 5.85 |
-| 48000 | 1 | 25.22 | 25.22 |
-| 48000 | 5 | 132.18 | 26.44 |
-| 48000 | 10 | 264.94 | 26.49 |
+| 8000 | 1 | 2.58 | 2.58 |
+| 8000 | 5 | 13.46 | 2.69 |
+| 8000 | 10 | 25.90 | 2.59 |
+| 16000 | 1 | 5.45 | 5.45 |
+| 16000 | 5 | 28.32 | 5.66 |
+| 16000 | 10 | 60.42 | 6.04 |
+| 48000 | 1 | 24.83 | 24.83 |
+| 48000 | 5 | 131.56 | 26.31 |
+| 48000 | 10 | 280.00 | 28.00 |

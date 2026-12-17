@@ -38,7 +38,9 @@ fn main() {
             "{}",
             eval::report(&ids, std::sync::Arc::new(Seq::default()))?
         );
-        println!("\n## E-10 Cost per second of audio (wall clock, this host; not pinned)\n");
+        println!(
+            "\n## E-10 Pipeline cost per second of audio (analysis plus representation; wall clock, this host; not pinned)\n"
+        );
         println!(
             "host: {} {}, {} logical CPUs; single thread; median of 7 runs\n",
             std::env::consts::OS,

@@ -34,7 +34,7 @@
    * full-scale clipping flagged;
    * voiced share within 0.05 of the truth;
    * every no-voice input rejected;
-   * representation determinism, and rejection of every tampered copy;
+   * representation determinism, and rejection of every malformed copy;
    * cross-rate pairs refused;
    * all scores uncalibrated;
    * lowest within-generator score > highest between-generator score;
@@ -133,7 +133,7 @@
 
 * `ce.voice.stats` version 1.0.0, 32 dims; 3 identical analyses: values bit-identical true, all fingerprints equal true; valid representation accepted true.
 
-| tampered copy | rejected by `validate` |
+| malformed copy | rejected by `validate` (structural) |
 |---|---|
 | one value removed (dims mismatch) | true |
 | declared dims changed | true |
@@ -196,7 +196,11 @@ Lowest within-generator score 0.9972; highest between-generator score 0.9432.
 | delete an enrolled profile (`delete` scope) | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | true |
 | revoke the grant that anchors an enrolled profile | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | erasure Completed, 1 profile(s) erased; then voice.profile_unavailable | true |
 
-## Cost per second of audio (E-10; measured, not pinned)
+## Pipeline cost per second of audio (E-10; measured, not pinned)
+
+§15 lists cost under Representation. The measurement covers the whole
+pipeline (analysis plus representation extraction), so it is an upper
+bound on representation cost.
 
 host: linux x86_64, 4 logical CPUs; single thread; median of 7 runs
 
@@ -230,7 +234,9 @@ roughly linear in clip length, and about 4.6× higher at 48 kHz than at
   quality assessment cannot estimate SNR and never flags noise**, even at
   5 dB. The estimate relies on inactive frames.
 * **Clipping (E-04; limitation).** Full-scale saturation is flagged
-  (`Clipping`, `Marginal`) from 7.5 % clipped samples upward. **Hard
+  (`Clipping`, `Marginal`) in every saturated case tested; the lowest
+  had 7.5 % clipped samples. The detector's own threshold
+  (`CLIPPING_RATIO`) is 0.1 % of samples at full scale. **Hard
   limiting below full scale (at 0.5 or 0.1) is not detected**: the
   detector counts samples at full scale only. Pitch is unaffected in all
   cases.
@@ -241,11 +247,16 @@ roughly linear in clip length, and about 4.6× higher at 48 kHz than at
 * **Rejection (E-06).** Digital silence, white noise, pink noise and a
   150 ms burst are all rejected (`Unusable`), with no pitch reported.
 * **Representation (E-07, E-08).** Three analyses of the same input give
-  bit-identical values and equal fingerprints. Each of 7 tampered copies
+  bit-identical values and equal fingerprints. Each of 7 malformed copies
   fails validation: dims, NaN, ±∞, non-unit length, version, schema.
+  `validate` is a structural check: a well-formed but altered vector
+  passes it. No tamper detection is claimed (D7).
   `ce.voice.stats` **refuses 8 kHz input by design** (`STATS_MIN_RATE` =
   16 kHz). The code is `voice.representation_invalid`.
-* **Compatibility (E-09, E-12).** Same-rate pairs are compared;
+* **Compatibility (E-09, E-12).** The matrix varies the sample rate
+  only. The other compatibility dimensions (kind, version, schema, dims,
+  normalization and source format) are covered by
+  `tests/compatibility.rs`. Same-rate pairs are compared;
   16↔48 kHz pairs are refused (`SampleRateMismatch`) and never scored.
 * **Similarity (E-11, E-13).** On four synthetic generators (4 seeds
   each), every within-generator score (min 0.9972) exceeds every

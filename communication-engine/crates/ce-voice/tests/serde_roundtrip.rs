@@ -1,13 +1,16 @@
 //! Phase 8.8 (T-02, `phase-8-plan.md` §14 "serde round trips for every
 //! type"): JSON round trips of **real values produced by the pipeline, the
-//! comparator and the lifecycle**, plus the contract-only types that no
-//! earlier suite round-tripped (`ComparisonRequest`, `ConsistencyRequest`,
-//! `CancelReason`, `VoiceLocalityPolicy`, `ProsodySettings`,
-//! `CharacterizationUpdate`).
+//! comparator and the lifecycle**, plus the contract types that no earlier
+//! suite deserialized: `ComparisonRequest`, `ConsistencyRequest`,
+//! `ConsistencyReport`, `ConsistencyVerdict`, `CancelReason`,
+//! `VoiceLocalityPolicy`, `ProsodySettings`, the settings and limits,
+//! `AnalysisRequest`, `CreationResult`, `ArtifactRef`, `ExtensionValue`,
+//! `DescriptiveLabel`, `LabelSource` and `DescriptorFault`. (The gap list
+//! was completed after the 8.8 review, finding V-1.)
 
 mod common;
 
-use ce_core::ids::{RepresentationId, VoiceGrantId, VoiceProfileId};
+use ce_core::ids::{RepresentationId, VoiceArtifactId, VoiceGrantId, VoiceProfileId};
 use ce_core::voice::*;
 use ce_voice::*;
 use common::*;
@@ -36,8 +39,9 @@ macro_rules! rt {
 /// re-serialize and parse again; from the first parse on, the value and
 /// its JSON text are a fixed point. Exact equality with the original is not
 /// asserted: `serde_json` (without its `float_roundtrip` feature) may parse
-/// an `f64` one ulp away (finding F88-1, see
-/// `json_f64_drift_is_at_most_one_ulp`).
+/// an `f64` a few ulps away (finding F88-1). The fixed point holds for the
+/// produced values tested here; it is not a general property of arbitrary
+/// `f64` values (8.8 review V-2).
 macro_rules! rt_wire {
     ($v:expr) => {{
         let v = $v;
@@ -83,6 +87,15 @@ fn produced_analysis_representation_and_comparison_values_round_trip() {
         .unwrap();
     assert!(matches!(refused, ComparisonOutcome::Refused { .. }));
     rt!(&refused);
+    // A consistency report built from produced outcomes (no consistency
+    // operation is served; the contract still has to survive the wire).
+    let compared = CosineComparator.compare(&ra, &rb, max).unwrap();
+    rt!(&ConsistencyReport {
+        reference: VoiceProfileId::from_uuid(Uuid::from_u128(9)),
+        samples: vec![(rb.id, compared), (c.representations[0].id, refused)],
+        threshold: 0.5,
+        verdict: ConsistencyVerdict::Undetermined,
+    });
 }
 
 #[test]
@@ -98,6 +111,7 @@ fn produced_lifecycle_values_round_trip() {
         ],
     );
     rt!(&g);
+    rt!(&sample(&g));
     let c = ctx(&g);
     let e = h.lc.begin_enrollment(&c, &request(&g)).unwrap();
     rt!(&e);
@@ -146,10 +160,76 @@ fn contract_only_types_round_trip() {
     rt!(&VoiceSettings::default());
     rt!(&VoiceInputLimits::default());
     rt!(&VoiceResourceLimits::default());
+    for v in [
+        ConsistencyVerdict::ConsistentWithReference,
+        ConsistencyVerdict::InconsistentSamples,
+        ConsistencyVerdict::Undetermined,
+    ] {
+        rt!(&v);
+    }
+    for f in [
+        DescriptorFault::UnsupportedSchemaVersion,
+        DescriptorFault::NotBiometric,
+        DescriptorFault::MalformedExtractionFingerprint,
+        DescriptorFault::InvalidDimensions,
+        DescriptorFault::MissingSourceFormat,
+        DescriptorFault::InvalidSourceFormat,
+        DescriptorFault::InvalidProvenance,
+    ] {
+        rt!(&f);
+    }
+    for source in [LabelSource::HostProvided, LabelSource::AdapterSuggested] {
+        rt!(&DescriptiveLabel {
+            label: CharacteristicId::parse("x.host.warm_timbre").unwrap(),
+            source,
+            confidence: Some(Confidence::heuristic(0.5)),
+        });
+    }
+    // Creation contracts exist without a creator (E-15); their wire form is
+    // still part of the contract. `0.25` is exactly representable, so the
+    // `f64` extension round-trips exactly.
+    let mut config = VoiceCreationConfig {
+        preset: Some("neutral".into()),
+        ..VoiceCreationConfig::default()
+    };
+    config
+        .extensions
+        .insert("x.flag".into(), ExtensionValue::Bool(true));
+    config
+        .extensions
+        .insert("x.level".into(), ExtensionValue::Number(0.25));
+    config
+        .extensions
+        .insert("x.note".into(), ExtensionValue::Text("t".into()));
+    for artifact in [
+        None,
+        Some(ArtifactRef {
+            id: VoiceArtifactId::from_uuid(Uuid::from_u128(4)),
+            adapter: "scripted".into(),
+            transient: true,
+        }),
+    ] {
+        rt!(&CreationResult {
+            mode: CreationMode::Preset,
+            config: config.clone(),
+            artifact,
+            quality: None,
+            provenance: VoiceProvenance {
+                adapter: "scripted".into(),
+                version: "1.0.0".into(),
+                implementation: ImplementationKind::Scripted,
+                locality: VoiceLocality::InProcess,
+                config_fingerprint: "0123456789abcdef".into(),
+            },
+            profile: None,
+        });
+    }
 }
 
 /// F88-1: `serde_json` (default features) parses `f64` with a fast
-/// algorithm that can land one ulp away from the value that was written.
+/// algorithm that can land away from the value that was written. For the
+/// produced measurement values here the drift is at most one ulp; for
+/// arbitrary bit patterns the reviewer measured up to two (8.8 review V-2).
 /// Recorded, not fixed: enabling `float_roundtrip` is a workspace
 /// dependency-feature change that needs owner approval. Profiles are never
 /// serialized inside CE, so stored-value integrity is unaffected; a host

@@ -48,14 +48,14 @@ model (E-16).
 | ID | Result |
 |---|---|
 | E-01 | pitch error ≤ 0.097 % across 80–400 Hz at 8, 16 and 48 kHz; 8 kHz is flagged `LowSampleRate` |
-| E-02 | error unaffected by jitter (up to 4 %) and by level (0.01–0.9 peak) |
+| E-02 | pitch error 0.008–0.047 % with jitter up to 4 %, and 0.010 % at every level from 0.01 to 0.9 peak |
 | E-03 | monotone degradation with noise, then rejection at 0 dB; SNR is estimated only when the clip has pauses (limitation VR-07) |
 | E-04 | full-scale saturation flagged; limiting below full scale not detected (limitation VR-07) |
 | E-05 | voiced share within 0.011 of the truth |
 | E-06 | silence, white noise, pink noise and a 150 ms burst are all rejected |
-| E-07, E-08 | bit-identical repeat output; 7 of 7 tampered copies rejected |
-| E-09, E-12 | cross-rate pairs refused (`SampleRateMismatch`); `ce.voice.stats` refuses below 16 kHz by design |
-| E-10 | about 2.5, 5.5 and 25.6 ms per audio second at 8, 16 and 48 kHz (one host; not pinned) |
+| E-07, E-08 | bit-identical repeat output; 7 of 7 malformed copies rejected by the structural `validate` (no tamper detection is claimed, D7) |
+| E-09, E-12 | the matrix varies sample rate only (other dimensions: `tests/compatibility.rs`); cross-rate pairs refused (`SampleRateMismatch`); `ce.voice.stats` refuses below 16 kHz by design |
+| E-10 | whole-pipeline cost (analysis plus representation): about 2.5, 5.5 and 25.6 ms per audio second at 8, 16 and 48 kHz (one host; not pinned) |
 | E-11, E-13 | lowest within-generator score 0.9972 > highest between-generator score 0.9432; all scores `calibrated: false` |
 | E-14 | 11 of 11 lifecycle and policy scenarios match the contract |
 | E-15 | **n/a**: no creator exists (D6 scripted creator not built after the 8.6 re-scope) |
@@ -66,12 +66,12 @@ model (E-16).
 | ID | §14 row | Evidence (test file: tests) | Result |
 |---|---|---|---|
 | T-01 | Unit | `ce-voice/tests/analysis.rs` (20: DSP features on known-f0 synthetic signals), `lifecycle_policy.rs` (8: policy), `ce-core/tests/voice_contracts.rs` (18: config and contract validation), `voice_lifecycle_contracts.rs` (6: state machines) | covered |
-| T-02 | Contract | `voice_contracts.rs`, `voice_compat_contracts.rs` (8), `voice_integrity_contracts.rs` (4); `integrity.rs` (12); `compatibility.rs` (13); `comparison_contract.rs` (6); `analysis.rs::declared_capabilities_are_honest`. **Gap filled:** `serde_roundtrip.rs` (4) round-trips the produced analysis, representation, comparison and lifecycle values, plus every contract-only type, through JSON. | covered; finding F88-1 |
+| T-02 | Contract | `voice_contracts.rs`, `voice_compat_contracts.rs` (8), `voice_integrity_contracts.rs` (4); `integrity.rs` (12); `compatibility.rs` (13); `comparison_contract.rs` (6); `analysis.rs::declared_capabilities_are_honest`. **Gap filled:** `serde_roundtrip.rs` (4) round-trips the produced analysis, representation, comparison and lifecycle values, plus the contract types no earlier suite deserialized, through JSON. The list was completed after review finding V-1: `AnalysisRequest`, `ConsistencyReport`/`Verdict`, `CreationResult`, `ArtifactRef`, `ExtensionValue`, `DescriptiveLabel`/`LabelSource`, `DescriptorFault`. | covered; finding F88-1 |
 | T-03 | Integration (facade → runtime → worker → events) | no facade method, runtime job or `EventPayload` voice variant exists | **D5** |
 | T-04 | Lifecycle | `lifecycle_enrollment.rs` (10), `lifecycle_profiles.rs` (9), `lifecycle_erasure.rs` (11), `lifecycle_policy.rs`, `voice_lifecycle_contracts.rs` (invalid transitions); evaluation E-14 | covered; job transitions are **D5** |
 | T-05 | Concurrency | `lifecycle_compare.rs` (17: `f2_*` commit-lock schedules); `lifecycle_erasure.rs` (concurrent erasures, reads racing a deletion); multi-session isolation in `lifecycle_erasure.rs::ending_a_session_…` | covered for the lifecycle; the job pool is **D5**. Limitation R-1 (M4, 300 ms observation) stands. |
 | T-06 | Cancellation | `lifecycle_enrollment.rs::cancellation_and_deadlines_…`, `revocation_during_analysis_…`; pipeline cancellation and deadline in `analysis.rs` | covered for enrollment and pipeline; queued, worker, shutdown and restart cases are **D5** |
-| T-07 | Fault injection | `tests/common` `FaultyProfiles` and `FaultyGrants`; `lifecycle_erasure.rs::store_failures_…`; `lifecycle_enrollment.rs::a_failed_store_commit_…`; consent-source outage in `lifecycle_policy.rs`; analyzer output validation in `analysis.rs` | covered for stores, policy and adapter output; adapter panic and timeout, queue and worker faults are **D5** (there is no worker to supervise a panic) |
+| T-07 | Fault injection | `tests/common` `FaultyProfiles` and `FaultyGrants`; `lifecycle_erasure.rs::store_failures_…`; `lifecycle_enrollment.rs::a_failed_store_commit_…`; consent-source outage in `lifecycle_policy.rs`; analyzer output validation in `analysis.rs` | covered for stores, policy and adapter output; cooperative timeout (deadline) is covered in `analysis.rs`; adapter panic, a non-cooperative hang, and queue and worker faults are **D5** (there is no worker to supervise them) |
 | T-08 | Privacy | `lifecycle_privacy_resources.rs::audit_records_are_operational_and_carry_no_voice_or_personal_data`; `lifecycle_erasure.rs` (verified erasure, Phase 1 erasure contract); `lifecycle_policy.rs` (unauthorized access, revocation, expiry); `voice_contracts.rs::characteristic_ids_are_namespaced_and_sensitive_inferences_are_prohibited`; `lifecycle_compare.rs` audit tests | covered; events, health and metrics are **D5** (no voice events exist) |
 | T-09 | Resource | `lifecycle_privacy_resources.rs` (bounded audit, tombstones, pending updates, saturation, limit validation); `lifecycle_policy.rs::grant_capacity_…`; `lifecycle_enrollment.rs::duplicates_capacity_and_expiry_…` | covered for the lifecycle; queue, concurrency and abandoned accounting are **D5** |
 | T-10 | Regression | `scripts/verify.sh`; MSRV 1.85; Talktual gates are not affected (no Talktual or adapter change) | run (§7) |
@@ -82,7 +82,7 @@ model (E-16).
 
 | ID | Severity | Finding | Disposition |
 |---|---|---|---|
-| F88-1 | Low | `serde_json` without its `float_roundtrip` feature can parse an `f64` back up to **1 ulp** off. Representation values are `f32` and round-trip exactly. Affected: `f64` fields in analysis results, comparison scores and the profile's characterization. A value then reaches a fixed point after one round trip. Pinned by `serde_roundtrip.rs::json_f64_drift_is_at_most_one_ulp`, and those types are tested to that fixed point (`rt_wire!`). Fingerprints are computed in memory and never from parsed JSON, so integrity is unaffected. | **Owner decision:** enabling `float_roundtrip` changes a dependency's features. Recorded, not changed. |
+| F88-1 | Low | `serde_json` without its `float_roundtrip` feature can parse an `f64` back a few ulps off. Representation values are `f32` and round-trip exactly. Affected: `f64` fields in analysis results, comparison scores and the profile's characterization. **For the produced measurement values tested**, the drift is at most 1 ulp, and a value reaches a fixed point after one round trip. **These are not general properties:** the reviewer's experiment with arbitrary `f64` bit patterns found drift of up to 2 ulps, and values that drifted again on a second trip (review V-2, `evidence/phase-8-8/review/f64-drift-experiment.txt`). Pinned for produced values by `serde_roundtrip.rs::json_f64_drift_is_at_most_one_ulp`, and those types are tested to that fixed point (`rt_wire!`). Fingerprints are computed in memory and never from parsed JSON, so integrity is unaffected. | **Owner decision:** enabling `float_roundtrip` changes a dependency's features. Recorded, not changed. |
 | F88-2 | Medium (doc) | The `pipeline.rs` module doc said "the runtime enforces [authorization] before and after a job". No such runtime exists (D5): analysis, representation and comparator **library calls enforce no grant**. | **Fixed (doc):** the module doc now says this. Recorded as VR-03 in `voice.md` and `privacy.md`. A code fix (gating library calls) would be an API change, part of D5. |
 | F88-3 | Low (doc) | `privacy.md`, `README.md` and `ARCHITECTURE.md` did not describe Phase 8: `privacy.md` said voice governance had "no implementation". The plan §18 sequence predated the 8.6 and 8.7 re-scopes. | **Fixed.** `ARCHITECTURE.md` now states that `ce-voice` is the one exception to "hosts depend on `communication-engine` only". |
 | F88-4 | Low (measured) | Input quality flags clipping only at full scale, and estimates SNR only when the clip has pauses (E-03, E-04). | **Recorded** as VR-07. Changing the detectors would change the analyzer's output contract (version), so it needs an owner decision. |
@@ -156,3 +156,43 @@ the artifacts with the removed worktree's fixture path baked in.
 3. VR-07: improve the clipping and SNR detectors (an analyzer version
    change).
 4. D5: approve a slot (a candidate is proposed in `phase-8-handoff.md`).
+
+## 9. Independent review and follow-up
+
+**Disposition:** the fresh-context review of `7f8f627`
+(`phase-8-8-review.md`) is **ACCEPTED WITH LIMITATIONS**.
+* No Critical, High or Medium finding.
+* The reviewer's own runs: `verify.sh` exit 0, 576/583 passed, 7
+  ignored; MSRV 576 passed.
+* In the reviewer's mutation experiments, every relevant mutation made
+  the pinned gate fail. The 8.7 mutation M4 still survives (R-1/H-05),
+  and the reviewer judged the H-05 claim fair.
+
+**Follow-up commit** (after the review; tests strengthened, documents
+reworded; no production behaviour change):
+
+| Finding | Action |
+|---|---|
+| V-1 Low | Added round trips for `AnalysisRequest`, `ConsistencyReport`, `ConsistencyVerdict`, `CreationResult`, `ArtifactRef`, `ExtensionValue`, `DescriptiveLabel`, `LabelSource` and `DescriptorFault` (`serde_roundtrip.rs`). T-02 wording corrected. |
+| V-2 Low | F88-1 reworded: the 1-ulp bound and the fixed point hold for the produced values tested, not for arbitrary `f64` (up to 2 ulps measured). Test docs updated. |
+| V-3 Low | `voice.md` §4: revocation's single critical section is marked as verified by review only (R-1, H-05). |
+| V-4 Low | The E-09/E-12 scope is stated (sample rate only; other dimensions are in `compatibility.rs`). The test now asserts that both an equal-rate and a cross-rate cell exist. |
+| V-5 Low | "tampered" renamed to "malformed" in `eval.rs` (field `malformed`), the snapshot, the test and the documents, with a D7 note: `validate` is structural. |
+| V-6 Info | The stray "pure sine" case was removed from the `rejection` doc. |
+| V-7 Info | Clipping wording now says the lowest tested case was 7.5 % and gives the detector threshold (`CLIPPING_RATIO` = 0.1 %). E-02 gives the measured errors (0.008–0.047 %). |
+| V-8 Info | E-10 is labelled as whole-pipeline cost (an upper bound on representation cost). |
+| V-9 Info | The ledger row has the SHAs. |
+| V-10 Info | T-07 now notes that cooperative timeout is covered in `analysis.rs`. |
+
+**Re-verification after the follow-up:**
+* `cargo fmt --check`: 0.
+* Workspace clippy `-D warnings`: 0.
+* `scripts/verify.sh`: **exit 0**. Tests 576/0/7 (default) and 583/0/7
+  (all features), voice release 125, `cargo deny` ok
+  (`evidence/phase-8-8/verify-after-review.txt`).
+* `cargo +1.85.0 test -p ce-voice --all-targets`: exit 0, 125 passed
+  (`msrv-ce-voice-after-review.txt`).
+* The test counts are unchanged because the new checks were added to
+  existing tests.
+* The follow-up was not re-reviewed separately. It is in the scope of the
+  8.9 independent audit.
