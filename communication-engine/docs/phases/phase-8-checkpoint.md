@@ -31,7 +31,7 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
 | G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
 | G2 8.8 | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-8-review.md`, at `7f8f627`); follow-up for V-1–V-10 committed and re-verified (report §9) |
-| G3 8.9 | in progress: handoff drafted; independent audit next |
+| G3 8.9 | in progress: handoff committed (`f8a1a48`); **independent audit running** at `f8a1a48` (worktree `scratchpad/audit-89`, own target dir, output `scratchpad/audit-89-out/`) |
 | G4 Phase 8 closure | not started |
 
 ## Decisions in force
@@ -63,9 +63,9 @@ worktree had its fixture path baked in.
 
 ## Next action
 
-1. Launch the fresh-context 8.9 auditor in its own worktree, with its own
-   target directory, at the latest local commit. Scope: all of Phase 8
-   (`c5320eb^..HEAD`) and its integration boundaries.
+1. Wait for the 8.9 audit, which is running at `f8a1a48`. If the session
+   resets, check `scratchpad/audit-89-out/phase-8-audit.md`; relaunch the
+   audit if it is missing.
 2. Record `phase-8-audit.md`, then finalize the handoff and the ledger.
 3. G4: `phase-8-closure.md` and the final report. Pushing needs owner
    approval.
