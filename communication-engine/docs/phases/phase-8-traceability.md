@@ -84,7 +84,7 @@ three-phase execution blueprint). Status is updated as gates close.
 
 | ID | Source | Requirement | Planned evidence | Status |
 |---|---|---|---|---|
-| H-01 | §12 | each threat's mitigation checked against code and tests; residuals stated; D5-dependent mitigations flagged | threat-model section of `docs/architecture/voice.md` | done (`voice.md` §4). The 8.9 audit found the consent-withdrawal residual (A-1, VR-08), which is now recorded. |
+| H-01 | §12 | each threat's mitigation checked against code and tests; residuals stated; D5-dependent mitigations flagged | threat-model section of `docs/architecture/voice.md` | done (`voice.md` §4). The 8.9 audit found the consent-withdrawal gap (A-1); it is fixed by owner decision B (`lifecycle_consent_withdrawal.rs`). |
 | H-02 | §19 | risk register brought up to date | `phase-8-8-report.md` | done (`phase-8-8-report.md` §6) |
 | H-05 | 8.7 review R-1 | the revocation commit-lock property (mutation M4) pinned by a deterministic test | new `lifecycle_compare` test | limitation: not testable without a production hook (excluded by the F-2 guidance); invariant documented on `revoke_grant` (`phase-8-8-report.md` §5) |
 | H-06 | 8.7 review R-3 | doc inaccuracies (8.7 report test counts and §8 table, completion-status severities, `privacy.md`, ledger and plan wording of 8.7) | docs | done |
@@ -112,7 +112,7 @@ closure document.
 | X-03 | handoff: architecture map, contracts, lifecycle, grants, scopes and consent, commands, operational constraints | `phase-8-handoff.md` | done (`phase-8-handoff.md` §2, §3; audit corrections A-3 to A-5 applied) |
 | X-04 | evidence index: claims mapped to files, tests, logs, CI and the exact SHA | `phase-8-handoff.md` | done (`phase-8-handoff.md` §5) |
 | X-05 | risk register, accepted limitations, deferred work, D5 status, next-phase prerequisites | `phase-8-handoff.md` | done (`phase-8-handoff.md` §6 to §8, including A-1, A-2 and A-8) |
-| X-06 | accurate ledger and explicit final disposition | `phase-8-progress.md`, `phase-8-closure.md` | ledger updated; **final disposition blocked on A-1** |
+| X-06 | accurate ledger and explicit final disposition | `phase-8-progress.md`, `phase-8-closure.md` | ledger updated; final disposition after the A-1 re-check |
 
 ## 4. D5
 

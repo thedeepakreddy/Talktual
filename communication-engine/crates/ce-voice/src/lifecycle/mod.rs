@@ -18,6 +18,13 @@
 //!  └──────────────────────────────────────────────────────────────────┘
 //! ```
 //!
+//! **Consent withdrawal erases** (plan §11; 8.9 audit A-1, owner decision
+//! B). When the session's `voice_profile` consent reads `Revoked`:
+//! * access is denied at once;
+//! * the session's live grants are revoked, and what they anchor erased,
+//!   at the next critical section ([`VoiceLifecycle::sweep`] polls for
+//!   withdrawals no operation has seen).
+//!
 //! **Concurrency model.** Every state change happens under one commit
 //! lock, and each operation re-validates authorization, profile state and
 //! version inside it before writing. Slow work (DSP analysis) runs outside
@@ -78,6 +85,7 @@ use ce_core::CeError;
 use ce_core::ids::{
     CorrelationId, EnrollmentId, IdGenerator, SessionId, VoiceGrantId, VoiceProfileId,
 };
+use ce_core::privacy::ConsentState;
 use ce_core::time::{Clock, WallTime};
 use ce_core::voice::common::codes;
 use ce_core::voice::{
@@ -222,6 +230,10 @@ pub(crate) struct State {
     pub(crate) blocked: BTreeSet<VoiceProfileId>,
     pub(crate) tombstones: VecDeque<Tombstone>,
     pub(crate) audit: AuditLog,
+    /// Sessions whose `voice_profile` consent was seen withdrawn and whose
+    /// grants are not yet revoked (plan §11, audit A-1). Bounded by the
+    /// grant store: a session is recorded only while it holds a live grant.
+    pub(crate) withdrawn: BTreeSet<SessionId>,
 }
 
 /// The voice lifecycle service.
@@ -365,6 +377,7 @@ impl VoiceLifecycle {
                 blocked: BTreeSet::new(),
                 tombstones: VecDeque::new(),
                 audit,
+                withdrawn: BTreeSet::new(),
             }),
         })
     }
@@ -379,11 +392,60 @@ impl VoiceLifecycle {
         &self.limits
     }
 
+    /// Take the commit lock. Consent withdrawals observed since the last
+    /// critical section are applied first, under the same lock, so no
+    /// operation runs against data whose consent was seen withdrawn.
     pub(crate) fn lock(&self) -> Result<MutexGuard<'_, State>, CeError> {
         // A poisoned lock means a panic mid-change: fail closed.
-        self.state.lock().map_err(|_| {
+        let mut st = self.state.lock().map_err(|_| {
             CeError::internal(codes::STORE_FAILED, "the voice lifecycle state is unusable")
-        })
+        })?;
+        self.apply_withdrawals(&mut st);
+        Ok(st)
+    }
+
+    /// **Consent withdrawal erases** (plan §11; 8.9 audit A-1, owner
+    /// decision B). For every recorded session, each live grant of the
+    /// session is revoked exactly as [`Self::revoke_grant`] does: its
+    /// enrollments end `Revoked`, its pending updates are cancelled, and
+    /// the profiles it anchors are erased (status `Revoked`), all audited.
+    ///
+    /// * A session whose grants could not be read or revoked stays
+    ///   recorded and is retried at the next critical section.
+    /// * An erasure that does not complete leaves its profiles blocked
+    ///   (unreadable). As for any erasure, a repeated request
+    ///   (`revoke_grant`, `erase`) retries it.
+    ///
+    /// Returns the number of revocations whose erasure did not complete.
+    pub(crate) fn apply_withdrawals(&self, st: &mut State) -> u32 {
+        if st.withdrawn.is_empty() {
+            return 0;
+        }
+        let sessions = std::mem::take(&mut st.withdrawn);
+        let mut incomplete = 0;
+        for session in sessions {
+            let Ok(ids) = st.grants.ids() else {
+                st.withdrawn.insert(session);
+                continue;
+            };
+            let live: Vec<VoiceGrantId> = ids
+                .into_iter()
+                .filter(|g| {
+                    matches!(st.grants.get(*g), Ok(Some(x)) if x.session == session && x.revoked_at.is_none())
+                })
+                .collect();
+            for g in live {
+                match self.revoke_locked(st, g) {
+                    Ok(r) if r.erasure.verified => {}
+                    Ok(_) => incomplete += 1,
+                    // The grant could not be marked revoked: retry later.
+                    Err(_) => {
+                        st.withdrawn.insert(session);
+                    }
+                }
+            }
+        }
+        incomplete
     }
 
     pub(crate) fn now(&self) -> WallTime {
@@ -415,6 +477,15 @@ impl VoiceLifecycle {
         let now = self.now();
         let grant = st.grants.get(ctx.grant);
         let consent = self.consent.voice_profile_consent(ctx.session);
+        // Plan §11: a withdrawal seen here is recorded and applied at the
+        // next critical section (see `apply_withdrawals`). Only a live
+        // grant of the caller's own session records it, so the set stays
+        // bounded and one session cannot trigger another's erasure.
+        if let (Ok(ConsentState::Revoked { .. }), Ok(Some(g))) = (&consent, &grant) {
+            if g.session == ctx.session && g.revoked_at.is_none() {
+                st.withdrawn.insert(ctx.session);
+            }
+        }
         let decision = evaluate(&PolicyInput {
             ctx,
             scope,
@@ -545,6 +616,16 @@ impl VoiceLifecycle {
     /// review are the guard.
     pub fn revoke_grant(&self, grant: VoiceGrantId) -> Result<GrantRevocation, CeError> {
         let mut st = self.lock()?;
+        self.revoke_locked(&mut st, grant)
+    }
+
+    /// `revoke_grant` under a lock the caller holds (also used for consent
+    /// withdrawal). The same invariant applies: one critical section.
+    pub(crate) fn revoke_locked(
+        &self,
+        st: &mut State,
+        grant: VoiceGrantId,
+    ) -> Result<GrantRevocation, CeError> {
         let mut g = st
             .grants
             .get(grant)
@@ -556,14 +637,14 @@ impl VoiceLifecycle {
             st.grants.put(g).map_err(|e| store_failed(&e))?;
         }
         let erasure = self.run_erasure(
-            &mut st,
+            st,
             VoiceErasureTarget::Grant { grant },
             ErasureCause::GrantRevoked,
             None,
         );
         if !already_revoked {
             self.audit(
-                &mut st,
+                st,
                 None,
                 AuditSubsystem::Grants,
                 VoiceEvent::GrantRevoked {

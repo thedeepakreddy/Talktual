@@ -949,6 +949,26 @@ impl VoiceLifecycle {
         let mut st = self.lock()?;
         let now = self.now();
         let mut report = SweepReport::default();
+        // Plan §11 (audit A-1, owner decision B): poll the consent of every
+        // session holding a live grant; a withdrawal revokes the session's
+        // grants and erases what they anchor. A consent-source error erases
+        // nothing (access is already denied, fail closed).
+        let mut sessions = std::collections::BTreeSet::new();
+        for g in st.grants.ids().map_err(|e| store_failed(&e))? {
+            if let Ok(Some(grant)) = st.grants.get(g) {
+                if grant.revoked_at.is_none() {
+                    sessions.insert(grant.session);
+                }
+            }
+        }
+        for session in sessions {
+            if let Ok(ce_core::privacy::ConsentState::Revoked { .. }) =
+                self.consent.voice_profile_consent(session)
+            {
+                st.withdrawn.insert(session);
+            }
+        }
+        report.erasures_incomplete += self.apply_withdrawals(&mut st);
         for id in st.profiles.ids().map_err(|e| store_failed(&e))? {
             if st.blocked.contains(&id) {
                 // Blocked records wait for a repeated erasure request.

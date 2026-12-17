@@ -118,7 +118,7 @@ call (`revoke_grant`).
 | `revoke_grant` | host | erases the profiles it anchors |
 | `erase` | `delete` | erasure by profile |
 | `erase_subject_data`, `end_session` | host | erasure by subject or session |
-| `sweep` | host | retention expiry, anchor-grant suspension, enrollment expiry, grant clean-up |
+| `sweep` | host | consent-withdrawal poll (VR-08), retention expiry, anchor-grant suspension, enrollment expiry, grant clean-up |
 
 **Profile states.**
 * `Active` ⇄ `Suspended`: suspension happens when the anchor grant has
@@ -167,7 +167,7 @@ are validated but **not enforced**: no job service exists (D5).
 | Unauthorized cloning | no creator exists (D6; the scripted creator was never built after the 8.6 re-scope); `create` is not a served scope | `SERVED_SCOPES`; `declared_capabilities_are_honest` | creation contracts exist without an implementation |
 | Profile theft / representation leakage | in-memory only; values returned only with `extract_representation`; audit and diagnostics carry no values | `lifecycle_privacy_resources`, `lifecycle_compare` audit tests | memory of the host process; anything the host does with returned values |
 | Unauthorized comparison / surveillance | lifecycle comparison is same-subject, named profile only, and needs both scopes; no 1:N, search or identification API | `lifecycle_compare` | **crafted probes reconstruct the stored vector (32 queries)**, so comparison is extraction-equivalent; a host can use the score as a **1:1 verification primitive** (owner-acknowledged, VR-01, VR-02) |
-| Profile reuse after revocation | revocation erases the profiles the grant anchors, under the commit lock; linearized with comparison | `lifecycle_policy`, `lifecycle_erasure` (erasure on revocation); `f2_revocation_…` (linearization with comparison) | revocation's **single critical section** is verified by code review only: no test detects a lock release between the grant write and erasure (8.7 R-1, mutation M4; H-05). No job service, so "cancel queued jobs" does not apply yet. **Session-consent withdrawal denies but does not erase (VR-08, A-1).** |
+| Profile reuse after revocation | revocation erases the profiles the grant anchors, under the commit lock; linearized with comparison | `lifecycle_policy`, `lifecycle_erasure` (erasure on revocation); `f2_revocation_…` (linearization with comparison) | revocation's **single critical section** is verified by code review only: no test detects a lock release between the grant write and erasure (8.7 R-1, mutation M4; H-05). No job service, so "cancel queued jobs" does not apply yet. Session-consent withdrawal revokes the session's grants and erases what they anchor (VR-08; `lifecycle_consent_withdrawal`). |
 | Consent misuse (analyze → clone) | operation-scoped grants in the lifecycle | `lifecycle_policy` (scope independence) | **direct library calls are not policy-checked** (VR-03) |
 | Revocation bypass | ids are not capabilities; every lifecycle operation re-authorizes | `lifecycle_policy` | — |
 | Provider data leakage | no remote adapter; capabilities declare in-process and offline | `declared_capabilities_are_honest` | future providers need approval |
@@ -201,6 +201,6 @@ Cross targets (iOS, Android, Windows MSVC, macOS, wasm32) are
 | VR-04 | FNV fingerprints detect corruption, not tampering | accepted (D7) |
 | VR-05 | no job service: no queue bounds, deadlines, supervision or abandonment for voice work; the host's thread does the work | deferred (D5) |
 | VR-06 | synthetic evidence only; no claim about real speech, speakers or biometric performance | standing limitation |
-| VR-08 | **consent withdrawal does not erase.** When the session's `voice_profile` consent is withdrawn, every grant-scoped operation is denied at once, but the subject's profiles and representation values **stay in memory**. They stay until the host calls `end_session` or `erase_subject_data`, revokes the anchor grant, or retention expires; `sweep` does not consult consent. Plan §11 says withdrawal erases. Audit finding A-1. | **open: owner decision pending** (accept as a limitation, or implement erase-on-withdrawal) |
+| VR-08 | consent withdrawal (plan §11; audit A-1). **Resolved by owner decision B.** A withdrawal (`ConsentState::Revoked`) revokes the session's live grants and erases what they anchor. It takes effect at the next lifecycle call after any operation sees it, and at every `sweep`, which polls the consent of each session holding a live grant. Until then, access is already denied. `Denied`, `Unknown` and consent-source errors deny without erasing. | closed (`lifecycle_consent_withdrawal.rs`) |
 | VR-09 | when a use-limited grant also anchors the profile, its last permitted use is counted, then denied (`ProfileNotActive`), and the profile is suspended (audit A-2) | recorded; undocumented before 8.9 |
 | VR-07 | input quality flags clipping only at full scale, and estimates SNR only when the clip has pauses | measured limitation (evaluation E-03, E-04) |

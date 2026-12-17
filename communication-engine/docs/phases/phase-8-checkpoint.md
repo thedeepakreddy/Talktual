@@ -11,12 +11,12 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 
 ## State
 
-* **Last update:** **stopped for an owner decision (A-1).**
-  * G0, G1 and G2 are done.
-  * G3: the handoff is written; the independent audit is recorded
-    (`phase-8-audit.md`) and is NOT ACCEPTED on A-1.
-  * G4 is blocked.
-  * All work is committed locally on the branch; nothing is pushed.
+* **Last update:** owner chose **B** for A-1, and it is implemented
+  and verified:
+  * `verify.sh` exit 0: 581/588 passed, 7 ignored; voice 130;
+  * MSRV: 581 passed;
+  * mutations W1–W4 killed.
+  * Next: an independent re-check, then G4. Nothing is pushed.
 * **Baseline verified:** `c273872932de01f664e4325f0978562ab0d4fe59`.
   * `main`, `origin/main` and `origin/claude/youthful-cannon-l2se16` are
     all at this commit.
@@ -35,8 +35,8 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
 | G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
 | G2 8.8 | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-8-review.md`, at `7f8f627`); follow-up for V-1–V-10 committed and re-verified (report §9) |
-| G3 8.9 | handoff done; **audit NOT ACCEPTED** (`fec9429`) on A-1 (Medium: consent withdrawal does not erase, contrary to plan §11). A-2 to A-9 recorded or corrected. |
-| G4 Phase 8 closure | **blocked** on the A-1 owner decision |
+| G3 8.9 | handoff done; audit NOT ACCEPTED on A-1 (`fec9429`). **A-1 fixed (owner decision B)**; independent re-check pending |
+| G4 Phase 8 closure | after the re-check |
 
 ## Decisions in force
 
@@ -65,33 +65,14 @@ worktree had its fixture path baked in.
 * **Rule for the next reviews:** give each reviewer its own
   `CARGO_TARGET_DIR` (inside its worktree) to avoid sharing.
 
-## Owner decision pending: A-1
+## Owner decision on A-1: **B** (implement erase on withdrawal)
 
-* **Evidence:**
-  * plan §11: "Revocation of a grant or of session consent: … profiles
-    under it move to Revoked and their biometric data is erased";
-  * the code (`lifecycle/mod.rs` `authorize`) denies on withdrawn
-    consent, and `sweep` ignores consent;
-  * audit probe P1: a profile was still held after withdrawal and a
-    sweep.
-* **Option A:** accept as a limitation. Hosts call `end_session` or
-  `erase_subject_data` on withdrawal; the D5 candidate's acceptance
-  covers it. Documentation is already written that way. No code change.
-* **Option B:** approve implementing erase-on-observed-withdrawal (in
-  `sweep`, and/or at authorization when consent reads `Revoked`), with
-  tests. This is a consent and data-flow behaviour change.
+See `phase-8-progress.md` §8.9 and `voice.md` VR-08.
 
 ## Next action
 
-1. On **Option A**:
-   * record the decision in `voice.md` VR-08, the handoff, the ledger and
-     the traceability;
-   * run a focused independent re-check of the changes since `f8a1a48`
-     (no production code change);
-   * then G4: `phase-8-closure.md`.
-2. On **Option B**:
-   * implement and test it;
-   * run `verify.sh` and MSRV;
-   * run the independent re-check;
-   * then G4.
-3. Pushing needs separate owner approval.
+1. Run a fresh-context re-check of `3a99614..HEAD` (the A-1 fix plus
+   the audit's documentation corrections), in its own worktree and
+   target directory. Record it in `phase-8-9-recheck.md`.
+2. If accepted: G4, `phase-8-closure.md`, the final ledger and the
+   final report. Pushing needs owner approval.

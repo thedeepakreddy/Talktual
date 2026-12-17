@@ -30,7 +30,7 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
 | 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
 | 8.8 Hardening, evaluation and documentation | **accepted with limitations** by independent review at `7f8f627` (`phase-8-8-review.md`); review findings V-1–V-10 addressed in `4062ac8` | `08296d0`, `7f8f627`, `398283e`, `4062ac8` |
-| 8.9 Audit and handoff | handoff written; independent audit at `f8a1a48`: **NOT ACCEPTED**, on one Medium finding (A-1: consent withdrawal does not erase, contrary to plan §11), **pending an owner decision**; Low/Info findings A-2–A-9 recorded or corrected | `918a947`, `cf02bf6`, `f8a1a48`, `fec9429`, and the follow-up |
+| 8.9 Audit and handoff | handoff written; independent audit at `f8a1a48`: NOT ACCEPTED on A-1 (consent withdrawal did not erase). **Owner decision B: implemented** (erase on withdrawal) with tests; independent re-check pending | `918a947`, `cf02bf6`, `f8a1a48`, `fec9429`, `3a99614`, and the A-1 fix |
 
 ## Phase 8.1 — what exists
 
@@ -674,5 +674,21 @@ may ratify it.
   * A-2 (use-limited anchor grant) and A-8 (`list_profiles` skips
     integrity failures silently) are recorded as VR-09 and in the risk
     register.
-* **Phase 8 is not closed.** Closure (G4) needs the A-1 decision and an
-  independent re-check.
+* **Owner decision on A-1: B (implement erase on withdrawal).**
+  * When any operation sees a session's consent as `Revoked`, the session
+    is recorded (only via a live grant of that same session).
+  * At the next critical section, under the commit lock, every live
+    grant of the session is revoked through the `revoke_grant` path.
+    Enrollments end, updates are cancelled, and anchored profiles are
+    erased with status `Revoked`, all audited.
+  * `sweep` also polls the consent of every session that holds a live
+    grant.
+  * `Denied`, `Unknown` and consent-source errors deny without erasing.
+  * A failed grant write leaves the session recorded for a retry.
+  * There is no public API change (`revoke_grant` now delegates to a
+    crate-private `revoke_locked`).
+  * Tests: `lifecycle_consent_withdrawal.rs` (5). The consent part of
+    `lifecycle_policy.rs`'s outage test now uses a separate session.
+  * Mutation checks W1 to W4 were all killed
+    (`evidence/phase-8-9/a1-mutations.txt`).
+* **Phase 8 closure (G4)** needs the independent re-check of this change.

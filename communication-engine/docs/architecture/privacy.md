@@ -140,10 +140,10 @@ prerequisites:
 * authorization and access control: default deny, ids are not permission;
 * revocation that triggers erasure: revoking a profile's anchor grant
   runs the erasure workflow, and `DataErasure` is implemented.
-  **Withdrawing session consent does not erase:** access is denied at
-  once, but the data stays until the host calls `end_session` or
-  `erase_subject_data`. This deviates from plan §11, and the owner's
-  decision is pending (audit A-1, `voice.md` VR-08);
+  **Withdrawing session consent erases** (plan §11; audit A-1, owner
+  decision B). Access is denied at once. The session's grants are then
+  revoked and the profiles they anchor erased, at the next lifecycle
+  call or `sweep` (`voice.md` VR-08);
 * a bounded, operational-only audit trail.
 
 Phase 8.7 added same-subject comparison against a stored profile. It

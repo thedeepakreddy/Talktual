@@ -100,6 +100,9 @@ The host attests; CE enforces.
   erased.
 * **Revoking a grant** erases every profile it anchors, inside one
   critical section.
+* **Withdrawing session consent** (`ConsentState::Revoked`) is denied at
+  once. It then revokes all the session's grants, with the same effect,
+  at the next lifecycle call or `sweep` (A-1, decision B).
 * **Refresh** (suspension by a comparison) writes back only a record
   that passed full verification (F-1).
 
@@ -162,7 +165,7 @@ checkout's paths baked in.
 | VR-04 | FNV is not tamper-proof | undetected deliberate tampering | detects corruption only; in-memory | adversarial memory access | D7: no crypto | accepted |
 | VR-05 | no job service: no queue, deadlines or supervision; work runs on the host's thread | a host thread can be held for one analysis | per-call deadline and cancellation in the pipeline | no abandonment or pool | D5 slot | deferred |
 | VR-06 | synthetic evidence only | real-world accuracy unknown | labelled everywhere | full | none | standing |
-| A-1 / VR-08 | consent withdrawal denies but does not erase; plan §11 says it erases | biometric data outlives withdrawal until the host erases | immediate denial; host calls `end_session` or `erase_subject_data` | retention, no use | **pending**: accept as a limitation, or approve erase-on-withdrawal | **open** |
+| A-1 / VR-08 | consent withdrawal did not erase (plan §11) | biometric data outlived withdrawal | **fixed:** a withdrawal revokes the session's grants and erases what they anchor, at the next lifecycle call or `sweep`; access is denied at once | until that next call or sweep, data is held but unreadable | **owner decision B** (implement) | **closed** |
 | A-2 / VR-09 | last permitted use of a use-limited anchor grant is counted, then denied, and the profile suspended | a host loses one use and the profile is suspended | documented | — | optional fix (behaviour change) | recorded |
 | A-8 | `list_profiles` skips records that fail integrity, without blocking or auditing them | an integrity failure is noticed later (at the next read or sweep) | no data leaks | — | optional fix | recorded |
 | VR-07 | clipping flagged only at full scale; SNR needs pauses | poor input rated `Usable` | measured and documented (E-03, E-04) | full | analyzer version change | open |
@@ -189,7 +192,7 @@ checkout's paths baked in.
 | Scope | the plan §4 design: `VoiceState` in the runtime core; `VoiceJobPool` (bounded queue, bounded supervised workers, deadlines, cancellation tokens, generation, abandonment shared with Phase 7); policy checked before queueing and again in the worker; the `voice_*` facade grouped API; `EventPayload::Voice` (operational events; representations never in events); enforcement of `VoiceResourceLimits` job and queue fields; library calls kept internal or documented as unauthorized |
 | Dependencies | Phase 7 runtime (supervision, abandoned-worker cap), the facade, event bus; Phase 8 contracts unchanged; no new crates |
 | Risks | touching closed Phase 7 code; public API growth; threading model; event privacy |
-| Acceptance | the D5-dependent §14 rows (T-03 and the job parts of T-04…T-07 and T-09); VR-03 and VR-05 closed; consent withdrawal reaches the voice state (`update_consent`, plan §11), which closes A-1 if it is accepted as a limitation now; Phase 7 regression gates unchanged; independent review |
+| Acceptance | the D5-dependent §14 rows (T-03 and the job parts of T-04…T-07 and T-09); VR-03 and VR-05 closed; consent withdrawal is pushed to the voice state (`update_consent`, plan §11) instead of being polled; Phase 7 regression gates unchanged; independent review |
 | Prerequisite | owner approval of the slot and a stage plan, as for 8.7 |
 
 **Other deferred work:**
@@ -200,18 +203,15 @@ checkout's paths baked in.
 
 ## 8. Next-phase prerequisites
 
-1. **Owner (blocks Phase 8 closure):** decide A-1. Either accept, as a
-   limitation, that consent withdrawal denies without erasing (hosts
-   must call `end_session` or `erase_subject_data`), or approve
-   implementing erase-on-withdrawal.
-2. **Owner:** approve a push of the local commits to the branch and
+1. **Owner:** approve a push of the local commits to the branch and
    `main`, then confirm CI.
-3. **Owner:** decide D5 placement (above).
-4. **Owner:** decide F88-1, VR-07, R-2, R-4, R-6, A-2 and A-8, or accept
+2. **Owner:** decide D5 placement (above).
+3. **Owner:** decide F88-1, VR-07, R-2, R-4, R-6, A-2 and A-8, or accept
    them.
-5. **Any integrator** linking `ce-voice` directly must:
+4. **Any integrator** linking `ce-voice` directly must:
    * supply a truthful `ConsentSource`;
    * use `VoiceLifecycle` for every subject-bound operation;
    * treat direct library calls as unauthorized (VR-03);
-   * call `end_session` or `erase_subject_data` when a subject withdraws
-     voice consent (A-1), unless the owner approves erase-on-withdrawal.
+   * report withdrawal as `ConsentState::Revoked` from its
+     `ConsentSource`, and call `sweep` periodically: that is what erases
+     the data after a withdrawal no operation has observed (A-1).
