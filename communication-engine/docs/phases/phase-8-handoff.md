@@ -3,8 +3,8 @@
 * **Audience:** whoever integrates, extends or audits Phase 8 next.
 * **Scope (owner):** Phase 8 deliverables plus their integration
   boundaries and dependencies.
-* **Code state:** `08296d0` (the 8.8 implementation; later commits
-  change documentation and evidence only), branch `claude/youthful-cannon-l2se16`.
+* **Code state:** `4062ac8`: the 8.8 implementation `08296d0` plus the
+  review follow-up (tests and documentation only). Branch `claude/youthful-cannon-l2se16`.
   `main` is at `c273872`; later commits are local until the owner
   approves a push.
 * **Companion documents:**
@@ -136,7 +136,7 @@ checkout's paths baked in.
 | F-1: no unverified write-back | `lifecycle/profiles.rs` `Verified`, `refresh`; `tests/lifecycle_compare.rs` `f1_*` (4) | `phase-8-7-review.md` §3 at `c273872`; re-run at `08296d0` |
 | F-2: revocation and update are linearized with comparison | `tests/lifecycle_compare.rs` `f2_*`; `tests/common/mod.rs` `Gate` | same; limitation R-1 |
 | 8.7 Stage E: accepted with limitations | `phase-8-7-review.md`; `evidence/phase-8-7/*.txt` | reviewer run at `c273872` |
-| The evaluation is deterministic and pinned | `tests/evaluation.rs`, `tests/data/evaluation.snapshot.md` | `verify.sh` at `08296d0` (`phase-8-8-report.md` §7) |
+| The evaluation is deterministic and pinned | `tests/evaluation.rs`, `tests/data/evaluation.snapshot.md` | `verify.sh` at `08296d0` (§7) and `4062ac8` (§9 of `phase-8-8-report.md`); reviewer re-run and mutations (`phase-8-8-review.md`) |
 | Evaluation numbers | `phase-8-evaluation.md` | example run at `08296d0` |
 | Every voice type round-trips through JSON (exactly, or to a fixed point) | `tests/serde_roundtrip.rs` | `08296d0` |
 | Sensitive inference is prohibited | `ce-core/tests/voice_contracts.rs::characteristic_ids_are_namespaced_and_sensitive_inferences_are_prohibited` | every `verify.sh` |
@@ -144,7 +144,7 @@ checkout's paths baked in.
 | Erasure is verified and idempotent | `tests/lifecycle_erasure.rs` (11) | every `verify.sh` |
 | No new third-party dependency in Phase 8 | `git diff c5320eb^ 08296d0 -- Cargo.toml Cargo.lock 'crates/*/Cargo.toml'`: adds only the workspace crate `ce-voice`, which uses existing workspace dependencies. The lockfile patch bumps in `e4d3a5b` were owner-approved. `cargo deny` passes. | this session; `phase-8-audit.md` |
 | CI green on the pushed baseline | Actions runs 49854587748 and 49854583917 (`gates`, `msrv`) at `c273872` | GitHub (not used as acceptance) |
-| 8.8 independent review | `phase-8-8-review.md` | reviewer run at `08296d0` |
+| 8.8 independent review: ACCEPTED WITH LIMITATIONS | `phase-8-8-review.md`; `evidence/phase-8-8/review/` | reviewer run at `7f8f627` |
 | 8.9 independent audit | `phase-8-audit.md` | auditor run |
 
 ## 6. Risk register
