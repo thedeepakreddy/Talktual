@@ -1,0 +1,25 @@
+rustc / cargo                                                                      passed=0 failed=0 ignored=0 result-lines=0 []
+format                                                                             passed=0 failed=0 ignored=0 result-lines=0 []
+clippy (all targets, all features, warnings denied)                                passed=0 failed=0 ignored=0 result-lines=0 []
+tests (all targets, default features)                                              passed=576 failed=0 ignored=7 result-lines=71 ['test results_and_diagnostics_carry_no_audio_and_stay_bounded ... ok']
+tests (all features, including doctests and the cpal adapter on ALSA's null devi   passed=583 failed=0 ignored=7 result-lines=68 ['test results_and_diagnostics_carry_no_audio_and_stay_bounded ... ok']
+documentation (warnings denied)                                                    passed=0 failed=0 ignored=0 result-lines=0 []
+smoke examples                                                                     passed=0 failed=0 ignored=0 result-lines=0 []
+audio intelligence: optimized replay, regression gate and stress                   passed=11 failed=0 ignored=0 result-lines=1 []
+speech: optimized replay, held-out regression gate and evaluation tables           passed=2 failed=0 ignored=0 result-lines=1 []
+semantics: replay regression gate (pinned scores) and evaluation report            passed=1 failed=0 ignored=0 result-lines=1 []
+translation: pinned evaluation gate and pair-level report                          passed=2 failed=0 ignored=0 result-lines=1 []
+orchestration: replay (observer rules) and runtime pipelines, optimized; observe   passed=35 failed=0 ignored=0 result-lines=4 []
+voice (Phase 8.2-8.8): DSP analysis, representation integrity and compatibility,   passed=125 failed=0 ignored=0 result-lines=14 ['test results_and_diagnostics_carry_no_audio_and_stay_bounded ... ok']
+cross-target check (compile only; targets installed via rustup only)               passed=0 failed=0 ignored=0 result-lines=0 []
+dependency licenses, bans, sources and advisories                                  passed=0 failed=0 ignored=0 result-lines=0 []
+all gates passed                                                                   passed=0 failed=0 ignored=0 result-lines=0 []
+exit=0 duration=790s
+advisories ok, bans ok, licenses ok, sources ok
+test r1_hung_workers_accumulate_threads_and_forwarders ... ignored
+test r2_optional_stage_stopped_directly_is_not_reported_as_degraded ... ignored
+test r3_attempt_stale_output_race_by_rapid_restart ... ignored
+test r4_command_latency_under_load ... ignored
+test r5_restart_with_an_invalid_graph_stops_the_running_pipeline_first ... ignored
+test r6_engine_metrics_vs_pipeline_counters_beyond_the_findings_limit ... ignored
+test r7_abandoned_analysis_workers_versus_the_cap ... ignored

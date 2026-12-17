@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.23s
+     Running tests/zz_audit_probe.rs (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/target-audit/debug/deps/zz_audit_probe-c366f08827716ced)
+
+running 2 tests
+test p1_consent_withdrawal_retains_profile_data ... P1 read after withdrawal: voice.not_authorized
+P1 sweep after withdrawal: SweepReport { profiles_expired: 0, profiles_suspended: 0, enrollments_expired: 0, grants_removed: 0, erasures_incomplete: 0 }
+P1 profiles held after withdrawal + sweep: 1 (grants 1)
+ok
+test p2_last_use_of_an_anchor_grant_suspends_and_denies ... P2 third (last permitted) use: Err("voice.not_authorized")
+P2 grant status after: Some(Exhausted)
+P2 profile status after: Suspended
+P2 last audited denial: Some(ProfileNotActive)
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
