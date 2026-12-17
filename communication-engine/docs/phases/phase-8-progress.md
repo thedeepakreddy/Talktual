@@ -29,8 +29,8 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
 | 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
-| 8.8 Hardening, evaluation and documentation | **accepted with limitations** by independent review at `7f8f627` (`phase-8-8-review.md`); Low findings V-1–V-10 addressed afterwards | `08296d0`, `7f8f627` |
-| 8.9 Audit and handoff | not started | — |
+| 8.8 Hardening, evaluation and documentation | **accepted with limitations** by independent review at `7f8f627` (`phase-8-8-review.md`); review findings V-1–V-10 addressed in `4062ac8` | `08296d0`, `7f8f627`, `398283e`, `4062ac8` |
+| 8.9 Audit and handoff | handoff written; independent audit at `f8a1a48`: **NOT ACCEPTED**, on one Medium finding (A-1: consent withdrawal does not erase, contrary to plan §11), **pending an owner decision**; Low/Info findings A-2–A-9 recorded or corrected | `918a947`, `cf02bf6`, `f8a1a48`, `fec9429`, and the follow-up |
 
 ## Phase 8.1 — what exists
 
@@ -650,3 +650,29 @@ may ratify it.
 * D5: a slot.
 
 **Not evaluated:** creation (E-15). No creator exists.
+
+## Phase 8.9 — audit and handoff
+
+* **Handoff:** `phase-8-handoff.md`.
+* **Audit:** `phase-8-audit.md`. A fresh-context auditor examined
+  `f8a1a48`:
+  * every gate reproduced: `verify.sh` exit 0; 576/583 passed, 7 ignored;
+    voice 125; MSRV 576;
+  * all 9 authorization and integrity mutations were killed;
+  * no facade, runtime, event or Phase 7 change; no new third-party
+    crate.
+* **Disposition: NOT ACCEPTED**, because of finding A-1 (Medium):
+  * plan §11 says withdrawing session consent erases the subject's
+    profiles;
+  * the lifecycle denies every operation at once but keeps the data
+    until the host calls `end_session` or `erase_subject_data`;
+  * no earlier report or decision recorded the deviation.
+* **A-1 is now recorded** in `voice.md` (VR-08), `privacy.md` and the
+  handoff risk register, and it awaits an owner decision.
+* **Lower findings:**
+  * A-3 to A-7 and A-9 are corrected in the documentation;
+  * A-2 (use-limited anchor grant) and A-8 (`list_profiles` skips
+    integrity failures silently) are recorded as VR-09 and in the risk
+    register.
+* **Phase 8 is not closed.** Closure (G4) needs the A-1 decision and an
+  independent re-check.

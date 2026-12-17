@@ -4,7 +4,9 @@
 * **Scope (owner):** Phase 8 deliverables plus their integration
   boundaries and dependencies.
 * **Code state:** `4062ac8`: the 8.8 implementation `08296d0` plus the
-  review follow-up (tests and documentation only). Branch `claude/youthful-cannon-l2se16`.
+  review follow-up. The follow-up changed tests and documentation, and
+  `src/eval.rs` (the `tampered` field was renamed `malformed`; reporting
+  text only). Later commits change documentation and evidence only. Branch `claude/youthful-cannon-l2se16`.
   `main` is at `c273872`; later commits are local until the owner
   approves a push.
 * **Companion documents:**
@@ -21,9 +23,9 @@
 | Delivered | Not delivered (and why) |
 |---|---|
 | Voice contracts in `ce-core::voice` (8.1) | runtime and facade integration, voice events, job service (**D5**, deferred, no slot) |
-| Model-free DSP analysis `ce.voice.dsp` (8.2) | real-speech accuracy evidence (synthetic only) |
-| Acoustic statistics representation `ce.voice.stats`, integrity and compatibility (8.3, 8.5) | identity embeddings, models, datasets (gated) |
-| Uncalibrated cosine comparator `ce.voice.cosine` (8.6) | calibration, thresholds, verification and identification |
+| Model-free DSP analysis `ce.voice.dsp`, the `ce.voice.stats` representation and the `ce.voice.cosine` comparator (8.2) | real-speech accuracy evidence (synthetic only) |
+| Representation integrity (8.3) and compatibility (8.5) | identity embeddings, models, datasets (gated) |
+| Comparison semantics (`UncalibratedMeasure`) (8.6) | calibration, thresholds, verification and identification |
 | `VoiceLifecycle`: grants, consent, enrollment, in-memory profiles, erasure, audit, same-subject comparison (8.4, 8.7) | persistence (D3), profile-to-profile and cross-subject comparison, budgets, rate limits and rounding (owner exclusions) |
 | Evaluation module, pinned gate and reports (8.8) | creation (**D6** scripted creator not built after the 8.6 re-scope) |
 
@@ -49,8 +51,8 @@ host ──▶ ce_voice::VoiceLifecycle ── commit lock (Mutex<State>) ──
 | `ce-core/src/voice/creation.rs` | creation and adaptation contracts only (no implementation) | 8.1 |
 | `ce-voice/src/{analyzer,features,clip,quality}.rs` | DSP analysis, clip checks, input quality | 8.2 |
 | `ce-voice/src/characterization.rs` | per-characteristic comparison and update (no score) | 8.3 |
-| `ce-voice/src/representation.rs` | `ce.voice.stats`: 32 dims, ≥ 16 kHz, FNV fingerprints | 8.3, 8.5 |
-| `ce-voice/src/similarity.rs` | `ce.voice.cosine`, `UncalibratedMeasure` | 8.6 |
+| `ce-voice/src/representation.rs` | `ce.voice.stats`: 32 dims, ≥ 16 kHz, FNV fingerprints | 8.2; integrity 8.3; compatibility 8.5 |
+| `ce-voice/src/similarity.rs` | `ce.voice.cosine`, `UncalibratedMeasure` | 8.2; semantics 8.6 |
 | `ce-voice/src/pipeline.rs` | analysis pipeline: deadline, cancellation, output validation | 8.2 |
 | `ce-voice/src/lifecycle/` | `mod.rs` (lifecycle, grants), `policy.rs`, `enroll.rs`, `profiles.rs` (profiles, comparison, refresh), `erasure.rs`, `audit.rs`, `store.rs` | 8.4, 8.7 |
 | `ce-voice/src/{scripted,synth,eval}.rs` | labelled test adapters, synthetic signals, the evaluation | 8.2, 8.6, 8.8 |
@@ -68,7 +70,10 @@ host ──▶ ce_voice::VoiceLifecycle ── commit lock (Mutex<State>) ──
 | Erasure and housekeeping | `erase`, `erase_subject_data`, `end_session`, `sweep` |
 | Observation | `status`, `audit_records` |
 
-**Every operation needs two consents:**
+**Every grant-scoped operation needs two consents.** Host-level calls
+differ: `issue_grant` needs session consent only, while `revoke_grant`,
+`erase_subject_data`, `end_session`, `sweep`, `status` and
+`audit_records` need neither. The two consents are:
 1. the session's `voice_profile` consent from the host's
    `ConsentSource`;
 2. a `VoiceGrant` bound to subject, session, purpose, scopes, expiry and
@@ -157,7 +162,10 @@ checkout's paths baked in.
 | VR-04 | FNV is not tamper-proof | undetected deliberate tampering | detects corruption only; in-memory | adversarial memory access | D7: no crypto | accepted |
 | VR-05 | no job service: no queue, deadlines or supervision; work runs on the host's thread | a host thread can be held for one analysis | per-call deadline and cancellation in the pipeline | no abandonment or pool | D5 slot | deferred |
 | VR-06 | synthetic evidence only | real-world accuracy unknown | labelled everywhere | full | none | standing |
-| VR-07 | clipping flagged only at full scale; SNR needs pauses | poor input accepted as `Good` | measured and documented (E-03, E-04) | full | analyzer version change | open |
+| A-1 / VR-08 | consent withdrawal denies but does not erase; plan §11 says it erases | biometric data outlives withdrawal until the host erases | immediate denial; host calls `end_session` or `erase_subject_data` | retention, no use | **pending**: accept as a limitation, or approve erase-on-withdrawal | **open** |
+| A-2 / VR-09 | last permitted use of a use-limited anchor grant is counted, then denied, and the profile suspended | a host loses one use and the profile is suspended | documented | — | optional fix (behaviour change) | recorded |
+| A-8 | `list_profiles` skips records that fail integrity, without blocking or auditing them | an integrity failure is noticed later (at the next read or sweep) | no data leaks | — | optional fix | recorded |
+| VR-07 | clipping flagged only at full scale; SNR needs pauses | poor input rated `Usable` | measured and documented (E-03, E-04) | full | analyzer version change | open |
 | F88-1 | JSON `f64` drift (≤ 1 ulp and a fixed point for produced values; up to 2 ulps and not always a fixed point for arbitrary `f64`) | serialized values not bit-exact | pinned test on produced values | a few ulps | `float_roundtrip` feature | open |
 | R-1 | revocation-lock invariant (M4) not testable without a hook | a regression would go unnoticed by tests | invariant doc and code review | until a hook is approved | test hook | accepted limitation |
 | R-2 | `Verified` is local to `refresh` | other write paths rely on per-path checks | per-path verification | convention | optional refactor | accepted |
@@ -181,7 +189,7 @@ checkout's paths baked in.
 | Scope | the plan §4 design: `VoiceState` in the runtime core; `VoiceJobPool` (bounded queue, bounded supervised workers, deadlines, cancellation tokens, generation, abandonment shared with Phase 7); policy checked before queueing and again in the worker; the `voice_*` facade grouped API; `EventPayload::Voice` (operational events; representations never in events); enforcement of `VoiceResourceLimits` job and queue fields; library calls kept internal or documented as unauthorized |
 | Dependencies | Phase 7 runtime (supervision, abandoned-worker cap), the facade, event bus; Phase 8 contracts unchanged; no new crates |
 | Risks | touching closed Phase 7 code; public API growth; threading model; event privacy |
-| Acceptance | the D5-dependent §14 rows (T-03 and the job parts of T-04…T-07 and T-09); VR-03 and VR-05 closed; Phase 7 regression gates unchanged; independent review |
+| Acceptance | the D5-dependent §14 rows (T-03 and the job parts of T-04…T-07 and T-09); VR-03 and VR-05 closed; consent withdrawal reaches the voice state (`update_consent`, plan §11), which closes A-1 if it is accepted as a limitation now; Phase 7 regression gates unchanged; independent review |
 | Prerequisite | owner approval of the slot and a stage plan, as for 8.7 |
 
 **Other deferred work:**
@@ -192,11 +200,18 @@ checkout's paths baked in.
 
 ## 8. Next-phase prerequisites
 
-1. **Owner:** approve a push of the local commits (G0–G4) to the branch
-   and `main`, then confirm CI.
-2. **Owner:** decide D5 placement (above).
-3. **Owner:** decide F88-1, VR-07, R-4 and R-6, or accept them.
-4. **Any integrator** linking `ce-voice` directly must:
+1. **Owner (blocks Phase 8 closure):** decide A-1. Either accept, as a
+   limitation, that consent withdrawal denies without erasing (hosts
+   must call `end_session` or `erase_subject_data`), or approve
+   implementing erase-on-withdrawal.
+2. **Owner:** approve a push of the local commits to the branch and
+   `main`, then confirm CI.
+3. **Owner:** decide D5 placement (above).
+4. **Owner:** decide F88-1, VR-07, R-2, R-4, R-6, A-2 and A-8, or accept
+   them.
+5. **Any integrator** linking `ce-voice` directly must:
    * supply a truthful `ConsentSource`;
    * use `VoiceLifecycle` for every subject-bound operation;
-   * treat direct library calls as unauthorized (VR-03).
+   * treat direct library calls as unauthorized (VR-03);
+   * call `end_session` or `erase_subject_data` when a subject withdraws
+     voice consent (A-1), unless the owner approves erase-on-withdrawal.

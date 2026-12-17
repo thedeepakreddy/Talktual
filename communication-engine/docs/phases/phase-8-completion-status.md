@@ -1,5 +1,9 @@
 # Phase 8 completion: status, traceability and owner decisions
 
+> **Superseded status (8.9 note).** The status below is a snapshot taken
+> before 8.8. For the current state, see `phase-8-progress.md`,
+> `phase-8-checkpoint.md` and `phase-8-audit.md`.
+
 This document follows the Phase 8 completion plan. It records:
 * the verified baseline;
 * the remediation of the 8.7 Stage D findings F-1, F-2 and F-3;

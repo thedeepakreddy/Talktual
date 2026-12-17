@@ -25,8 +25,8 @@
 //! So a revocation, erasure or competing update that lands while the
 //! analysis runs is always seen at commit. There is no window in which an
 //! unauthorized commit, a lost update or a resurrection can slip through.
-//! Analyses are serialized by a separate lock; the Phase 8.7 job service
-//! will add bounded parallelism.
+//! Analyses are serialized by a separate lock. Bounded parallelism was
+//! planned for the runtime job service (D5, deferred, no slot yet).
 //!
 //! **Caller paths.** Operations on voice data take a [`RequestContext`]
 //! and are authorized by [`policy::evaluate`]. Host-only calls never return

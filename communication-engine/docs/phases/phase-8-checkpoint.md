@@ -11,8 +11,12 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 
 ## State
 
-* **Last update:** G0 and G1 complete. G2 (8.8) is implemented and
-  being verified, with commits `370e2d2` (G0) and `53e3972` (G1) local.
+* **Last update:** **stopped for an owner decision (A-1).**
+  * G0, G1 and G2 are done.
+  * G3: the handoff is written; the independent audit is recorded
+    (`phase-8-audit.md`) and is NOT ACCEPTED on A-1.
+  * G4 is blocked.
+  * All work is committed locally on the branch; nothing is pushed.
 * **Baseline verified:** `c273872932de01f664e4325f0978562ab0d4fe59`.
   * `main`, `origin/main` and `origin/claude/youthful-cannon-l2se16` are
     all at this commit.
@@ -31,8 +35,8 @@ This is the resume point for the three-gate assignment (8.7 acceptance,
 | G0 Baseline and specs | done: `phase-8-traceability.md` |
 | G1 8.7 independent review and Stage E | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-7-review.md`, evidence in `evidence/phase-8-7/`) |
 | G2 8.8 | **done: ACCEPTED WITH LIMITATIONS** (`phase-8-8-review.md`, at `7f8f627`); follow-up for V-1–V-10 committed and re-verified (report §9) |
-| G3 8.9 | in progress: handoff committed (`f8a1a48`); **independent audit running** at `f8a1a48` (worktree `scratchpad/audit-89`, own target dir, output `scratchpad/audit-89-out/`) |
-| G4 Phase 8 closure | not started |
+| G3 8.9 | handoff done; **audit NOT ACCEPTED** (`fec9429`) on A-1 (Medium: consent withdrawal does not erase, contrary to plan §11). A-2 to A-9 recorded or corrected. |
+| G4 Phase 8 closure | **blocked** on the A-1 owner decision |
 
 ## Decisions in force
 
@@ -61,11 +65,33 @@ worktree had its fixture path baked in.
 * **Rule for the next reviews:** give each reviewer its own
   `CARGO_TARGET_DIR` (inside its worktree) to avoid sharing.
 
+## Owner decision pending: A-1
+
+* **Evidence:**
+  * plan §11: "Revocation of a grant or of session consent: … profiles
+    under it move to Revoked and their biometric data is erased";
+  * the code (`lifecycle/mod.rs` `authorize`) denies on withdrawn
+    consent, and `sweep` ignores consent;
+  * audit probe P1: a profile was still held after withdrawal and a
+    sweep.
+* **Option A:** accept as a limitation. Hosts call `end_session` or
+  `erase_subject_data` on withdrawal; the D5 candidate's acceptance
+  covers it. Documentation is already written that way. No code change.
+* **Option B:** approve implementing erase-on-observed-withdrawal (in
+  `sweep`, and/or at authorization when consent reads `Revoked`), with
+  tests. This is a consent and data-flow behaviour change.
+
 ## Next action
 
-1. Wait for the 8.9 audit, which is running at `f8a1a48`. If the session
-   resets, check `scratchpad/audit-89-out/phase-8-audit.md`; relaunch the
-   audit if it is missing.
-2. Record `phase-8-audit.md`, then finalize the handoff and the ledger.
-3. G4: `phase-8-closure.md` and the final report. Pushing needs owner
-   approval.
+1. On **Option A**:
+   * record the decision in `voice.md` VR-08, the handoff, the ledger and
+     the traceability;
+   * run a focused independent re-check of the changes since `f8a1a48`
+     (no production code change);
+   * then G4: `phase-8-closure.md`.
+2. On **Option B**:
+   * implement and test it;
+   * run `verify.sh` and MSRV;
+   * run the independent re-check;
+   * then G4.
+3. Pushing needs separate owner approval.

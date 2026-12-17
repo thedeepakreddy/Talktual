@@ -84,7 +84,7 @@ three-phase execution blueprint). Status is updated as gates close.
 
 | ID | Source | Requirement | Planned evidence | Status |
 |---|---|---|---|---|
-| H-01 | §12 | each threat's mitigation checked against code and tests; residuals stated; D5-dependent mitigations flagged | threat-model section of `docs/architecture/voice.md` | done (`docs/architecture/voice.md` §4) |
+| H-01 | §12 | each threat's mitigation checked against code and tests; residuals stated; D5-dependent mitigations flagged | threat-model section of `docs/architecture/voice.md` | done (`voice.md` §4). The 8.9 audit found the consent-withdrawal residual (A-1, VR-08), which is now recorded. |
 | H-02 | §19 | risk register brought up to date | `phase-8-8-report.md` | done (`phase-8-8-report.md` §6) |
 | H-05 | 8.7 review R-1 | the revocation commit-lock property (mutation M4) pinned by a deterministic test | new `lifecycle_compare` test | limitation: not testable without a production hook (excluded by the F-2 guidance); invariant documented on `revoke_grant` (`phase-8-8-report.md` §5) |
 | H-06 | 8.7 review R-3 | doc inaccuracies (8.7 report test counts and §8 table, completion-status severities, `privacy.md`, ledger and plan wording of 8.7) | docs | done |
@@ -107,17 +107,17 @@ closure document.
 
 | ID | Requirement | Planned evidence | Status |
 |---|---|---|---|
-| X-01 | independent audit of the whole Phase 8 change set against this matrix (reviewer in a fresh context) | `phase-8-audit.md` | open |
-| X-02 | verification matrix: build, test, lint, `cargo deny`, MSRV and targets; executed vs compile-only vs ignored | `phase-8-audit.md` | open |
-| X-03 | handoff: architecture map, contracts, lifecycle, grants, scopes and consent, commands, operational constraints | `phase-8-handoff.md` | open |
-| X-04 | evidence index: claims mapped to files, tests, logs, CI and the exact SHA | `phase-8-handoff.md` | open |
-| X-05 | risk register, accepted limitations, deferred work, D5 status, next-phase prerequisites | `phase-8-handoff.md` | open |
-| X-06 | accurate ledger and explicit final disposition | `phase-8-progress.md`, `phase-8-closure.md` | open |
+| X-01 | independent audit of the whole Phase 8 change set against this matrix (reviewer in a fresh context) | `phase-8-audit.md` | done: `phase-8-audit.md`, **NOT ACCEPTED** (A-1 pending an owner decision) |
+| X-02 | verification matrix: build, test, lint, `cargo deny`, MSRV and targets; executed vs compile-only vs ignored | `phase-8-audit.md` | done (`phase-8-audit.md` §4) |
+| X-03 | handoff: architecture map, contracts, lifecycle, grants, scopes and consent, commands, operational constraints | `phase-8-handoff.md` | done (`phase-8-handoff.md` §2, §3; audit corrections A-3 to A-5 applied) |
+| X-04 | evidence index: claims mapped to files, tests, logs, CI and the exact SHA | `phase-8-handoff.md` | done (`phase-8-handoff.md` §5) |
+| X-05 | risk register, accepted limitations, deferred work, D5 status, next-phase prerequisites | `phase-8-handoff.md` | done (`phase-8-handoff.md` §6 to §8, including A-1, A-2 and A-8) |
+| X-06 | accurate ledger and explicit final disposition | `phase-8-progress.md`, `phase-8-closure.md` | ledger updated; **final disposition blocked on A-1** |
 
 ## 4. D5
 
 | ID | Requirement | Status |
 |---|---|---|
 | D5-01 | Find the D5 record and its approved slot. Record: `phase-8-plan.md` §21 D5 (approved), §4 design, §18 (in 8.7); the owner deferred it out of 8.7 "to a later phase" without naming one. **No slot exists** (repository-wide search; `phase-8-completion-status.md` §6). | done: no slot |
-| D5-02 | Propose a candidate phase (name, scope, dependencies, risks, acceptance) and leave it deferred pending approval | in `phase-8-handoff.md` | open |
+| D5-02 | Propose a candidate phase (name, scope, dependencies, risks, acceptance) and leave it deferred pending approval | in `phase-8-handoff.md` | done (proposal in `phase-8-handoff.md` §7; not approved) |
 | D5-03 | Do not implement D5 in this assignment | in force |

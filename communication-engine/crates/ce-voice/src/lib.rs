@@ -1,6 +1,8 @@
 //! Communication Engine voice intelligence (Phase 8.2 analysis foundation,
 //! Phase 8.3 representation integrity and characterization comparison,
-//! Phase 8.4 policy, grants, enrollment, profiles and erasure).
+//! Phase 8.4 policy, grants, enrollment, profiles and erasure, Phase 8.5
+//! compatibility, Phase 8.6 comparison semantics, Phase 8.7 lifecycle
+//! comparison, Phase 8.8 evaluation).
 //!
 //! **Model-free and deterministic.** Everything here is signal processing on
 //! a bounded clip:
