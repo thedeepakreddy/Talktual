@@ -119,7 +119,7 @@ model (E-16).
 |---|---|---|
 | Format | `cargo fmt --all -- --check` | exit 0 |
 | Lint | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | exit 0 |
-| All gates | `scripts/verify.sh` (`verify.log`) | **exit 0**, "all gates passed" |
+| All gates | `scripts/verify.sh` (`verify.txt`) | **exit 0**, "all gates passed" |
 | Tests, default features | (inside `verify.sh`) | **576 passed, 0 failed, 7 ignored**: 562 before 8.8, plus 10 evaluation and 4 serde tests |
 | Tests, all features and doctests | (inside `verify.sh`) | **583 passed, 0 failed, 7 ignored** |
 | Voice release gates | `cargo test --release -p ce-voice` (inside `verify.sh`) | **125 passed**: 111 before, plus 14 |
@@ -128,8 +128,8 @@ model (E-16).
 | Docs | `cargo doc`, warnings denied | exit 0 |
 | Cross targets | `aarch64-apple-ios`, `aarch64-linux-android`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `wasm32-unknown-unknown` | **compile-only**: pass |
 | Supply chain | `cargo deny check` | advisories, bans, licenses and sources ok |
-| MSRV | `cargo +1.85.0 test --workspace --all-targets` (`msrv-test-summary.log`) | **exit 0; 576 passed, 0 failed, 7 ignored** |
-| Repeated (T-12) | `cargo test --release -p ce-voice`, 5 times (`repeat-voice-release.log`) | 5 of 5 exit 0, 125 passed each |
+| MSRV | `cargo +1.85.0 test --workspace --all-targets` (`msrv-test-summary.txt`) | **exit 0; 576 passed, 0 failed, 7 ignored** |
+| Repeated (T-12) | `cargo test --release -p ce-voice`, 5 times (`repeat-voice-release.txt`) | 5 of 5 exit 0, 125 passed each |
 | Manifests | `git diff 53e3972 -- Cargo.toml Cargo.lock crates/*/Cargo.toml` | empty (no dependency change) |
 
 * **Ignored (7):** the pre-existing Phase 7 audit reproductions `r1`…`r7`

@@ -1,0 +1,145 @@
+     Running unittests src/lib.rs (target/debug/deps/ce_audio-ba5c3e19a0368269)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/deps/ce_audio_intel-54e01e333dfc8651)
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+     Running tests/pipeline.rs (target/debug/deps/pipeline-fbf91f8134933cc6)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.07s
+     Running unittests examples/evaluate.rs (target/debug/examples/evaluate-751c436b05b6e7b5)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_core-731579d129e52e69)
+test result: ok. 91 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/voice_compat_contracts.rs (target/debug/deps/voice_compat_contracts-124999a67a6ec120)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/voice_contracts.rs (target/debug/deps/voice_contracts-f69770362cfadcc4)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/voice_integrity_contracts.rs (target/debug/deps/voice_integrity_contracts-8e52412a88f73833)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/voice_lifecycle_contracts.rs (target/debug/deps/voice_lifecycle_contracts-9e5ff59e21c6c06c)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_orchestrate-61242fe053c3cb90)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/replay.rs (target/debug/deps/replay-1e094a093b0a7bd7)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.77s
+     Running unittests examples/observer_overhead.rs (target/debug/examples/observer_overhead-faf6ebaf1519642e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_semantic-851f88e5da0d7681)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/evaluation.rs (target/debug/deps/evaluation-095fcddf89594afc)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests/processor.rs (target/debug/deps/processor-205c4910e61964f1)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/worker.rs (target/debug/deps/worker-0126470532cf7c19)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+     Running unittests examples/evaluate_semantic.rs (target/debug/examples/evaluate_semantic-67a1ef4c0385f162)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_speech-76ba97eba258a94e)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/evaluation.rs (target/debug/deps/evaluation-6205446a2a21892a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.52s
+     Running tests/recognizer.rs (target/debug/deps/recognizer-0fc56da045bd5d24)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+     Running unittests examples/evaluate_speech.rs (target/debug/examples/evaluate_speech-8262ee78f2ab634e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_testkit-4358dd4fcb58669d)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_translate-4f005accef6d5e3b)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/evaluation.rs (target/debug/deps/evaluation-09eb48a6f22b6c8e)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/processor.rs (target/debug/deps/processor-11a3bbefc4a30e0c)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/worker.rs (target/debug/deps/worker-110b9077b8ae9441)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.72s
+     Running unittests examples/evaluate_translation.rs (target/debug/examples/evaluate_translation-a52c2be5ebc8ac94)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/ce_voice-c9bff991478102c5)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/analysis.rs (target/debug/deps/analysis-d727e90e2e6ab58f)
+test results_and_diagnostics_carry_no_audio_and_stay_bounded ... ok
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.20s
+     Running tests/comparison_contract.rs (target/debug/deps/comparison_contract-d34001cef7c860bf)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+     Running tests/compatibility.rs (target/debug/deps/compatibility-098d60dccfd9617e)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.48s
+     Running tests/evaluation.rs (target/debug/deps/evaluation-fea3026d4c1a421b)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 69.97s
+     Running tests/integrity.rs (target/debug/deps/integrity-6763fc32bbca82d4)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.63s
+     Running tests/lifecycle_compare.rs (target/debug/deps/lifecycle_compare-841fab98a84f1517)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
+     Running tests/lifecycle_enrollment.rs (target/debug/deps/lifecycle_enrollment-d6e58c55afcc8f9c)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+     Running tests/lifecycle_erasure.rs (target/debug/deps/lifecycle_erasure-ab5bf23104c37b3d)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+     Running tests/lifecycle_policy.rs (target/debug/deps/lifecycle_policy-f547c068e4ea5169)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+     Running tests/lifecycle_privacy_resources.rs (target/debug/deps/lifecycle_privacy_resources-d4d0854c74eae9b5)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+     Running tests/lifecycle_profiles.rs (target/debug/deps/lifecycle_profiles-492144397c9a1de4)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.28s
+     Running tests/serde_roundtrip.rs (target/debug/deps/serde_roundtrip-67b620445610d026)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+     Running unittests examples/evaluate_voice.rs (target/debug/examples/evaluate_voice-f59de92853dded65)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/lifecycle_bench.rs (target/debug/examples/lifecycle_bench-59e7b6f87374fc29)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/voice_bench.rs (target/debug/examples/voice_bench-0f8d6223d7169209)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/communication_engine-844beb5d296dfbd9)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/audio_analysis.rs (target/debug/deps/audio_analysis-512e26459f4c258a)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s
+     Running tests/audio_authorization.rs (target/debug/deps/audio_authorization-d816e7bdd9b23c1c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+     Running tests/audio_concurrency.rs (target/debug/deps/audio_concurrency-ce70cda83d3ac757)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/audio_cpal_alsa.rs (target/debug/deps/audio_cpal_alsa-f3a4f51bc8f75496)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/audio_devices.rs (target/debug/deps/audio_devices-f6a7b31dae33afa5)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+     Running tests/audio_faults.rs (target/debug/deps/audio_faults-4dc4de33a3129fe5)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+     Running tests/audio_lifecycle.rs (target/debug/deps/audio_lifecycle-16756d87fff2ee91)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/audio_queues.rs (target/debug/deps/audio_queues-6cc752807c5f41cb)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests/backpressure.rs (target/debug/deps/backpressure-9aa5cb0964b903a7)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/cancellation.rs (target/debug/deps/cancellation-ef1cd38d669f81de)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/capabilities.rs (target/debug/deps/capabilities-80bc6aacdfb22253)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/failures.rs (target/debug/deps/failures-97ac5cd114c1425e)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/lifecycle.rs (target/debug/deps/lifecycle-82cb89c917d96c8b)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/observability.rs (target/debug/deps/observability-680db39017ea3baf)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/orchestration_audit.rs (target/debug/deps/orchestration_audit-34c60f40d1d1f50d)
+test result: ok. 0 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/orchestration_corrections.rs (target/debug/deps/orchestration_corrections-a7f5469ce5a9dad0)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.50s
+     Running tests/orchestration_runtime.rs (target/debug/deps/orchestration_runtime-84a2204655608244)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+     Running tests/semantic_runtime.rs (target/debug/deps/semantic_runtime-82293647372b2749)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+     Running tests/sessions_events.rs (target/debug/deps/sessions_events-9dfebc405b30add1)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/speech_recognition.rs (target/debug/deps/speech_recognition-96388098a2c6790d)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.96s
+     Running tests/stale_output_runtime.rs (target/debug/deps/stale_output_runtime-908d467b3e4baaa2)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/translation_runtime.rs (target/debug/deps/translation_runtime-3d9c6f5e5fdfdbd0)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.61s
+     Running unittests examples/analysis_smoke.rs (target/debug/examples/analysis_smoke-bed3db11261543df)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/audio_probe.rs (target/debug/examples/audio_probe-a9f44273c60efb2c)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/audio_smoke.rs (target/debug/examples/audio_smoke-f5045eafaa27f1da)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/runtime_smoke.rs (target/debug/examples/runtime_smoke-d6e8943b3608a8dd)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/speech_smoke.rs (target/debug/examples/speech_smoke-df612b405d4fe304)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT 0
+   Compiling ce-core v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-core)

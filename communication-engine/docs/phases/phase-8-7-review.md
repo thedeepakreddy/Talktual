@@ -9,6 +9,10 @@
 > * summaries of the clean `verify.sh` run 2 and the MSRV test run.
 >
 > Full logs were not committed.
+>
+> These artifacts were saved as `.log` files, which `.gitignore` excludes,
+> so the 8.7 Stage E commit did not include them. In 8.8 they were renamed
+> to `.txt` and committed. The content is unchanged.
 
 Reviewer: independent reviewer context (Claude, separate context from the implementer; see §7).
 Date: 2026-12-16. Scope: Phase 8.7 "lifecycle comparison integration" plus the F-1/F-2/F-3 remediation, at exactly `c273872932de01f664e4325f0978562ab0d4fe59`.
