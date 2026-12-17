@@ -15,6 +15,7 @@
 //! drops it.
 
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ce_core::audio::{
@@ -320,6 +321,20 @@ impl PlaybackQueue {
     }
 }
 
+/// Device-side progress of a playback stream, read from the callback's
+/// counters (wait-free, read-only). Added in Phase 9 for pacing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaybackProgress {
+    /// Data frames the device callback consumed (played) since the stream
+    /// was created.
+    pub played_frames: u64,
+    /// Silent frames the callback output because no data was ready.
+    pub silence_frames: u64,
+    /// The part of `silence_frames` counted as underruns (data was pending
+    /// upstream).
+    pub underrun_frames: u64,
+}
+
 /// Writes interleaved `f32` audio to a playback stream.
 #[derive(Debug)]
 pub struct PlaybackWriter {
@@ -350,6 +365,23 @@ impl PlaybackWriter {
 
     pub(crate) fn set_info(&mut self, info: StreamInfo) {
         self.info = info;
+    }
+
+    /// Device-side progress (Phase 9). Frames written but not yet played
+    /// are `written − played_frames`, where `written` is what the caller
+    /// counted.
+    pub fn progress(&self) -> PlaybackProgress {
+        PlaybackProgress {
+            played_frames: self.shared.played_frames.load(Relaxed),
+            silence_frames: self.shared.silence_frames.load(Relaxed),
+            underrun_frames: self.shared.underrun_frames.load(Relaxed),
+        }
+    }
+
+    /// Whether the stream still accepts data (not closed, revoked,
+    /// invalidated or failed).
+    pub fn is_open(&self) -> bool {
+        self.shared.terminal() == Terminal::None
     }
 
     fn validate(&self, samples: &[f32]) -> Result<(), CeError> {

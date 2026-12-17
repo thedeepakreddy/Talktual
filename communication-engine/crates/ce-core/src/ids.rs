@@ -130,6 +130,11 @@ uuid_id!(
     VoiceErasureId,
     "ves"
 );
+uuid_id!(
+    /// Identifies one speech delivery (Phase 9).
+    DeliveryId,
+    "dlv"
+);
 
 /// Maximum length of a namespaced identifier.
 pub const MAX_NAME_LEN: usize = 128;

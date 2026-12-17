@@ -1045,3 +1045,73 @@ impl VoiceLifecycle {
         Ok(report)
     }
 }
+
+// ---------------------------------------------------------------- Phase 9
+
+/// Phase 9 bridge: speaking with a profile voice is the `create` scope on
+/// that profile. **`create` is not served** (`SERVED_SCOPES`), so today
+/// every decision is `Deny { restricted }`, audited like any other
+/// authorization. The rest of the decision (grant, consent, an active
+/// profile of the same subject) is already written so that serving
+/// `create` later is a policy change, not new code; it is not reachable
+/// now and is not claimed as tested.
+impl VoiceLifecycle {
+    fn decide_voice_use(
+        &self,
+        use_: &ce_core::delivery::VoiceUse<'_>,
+        admit: bool,
+    ) -> ce_core::voice::PolicyDecision {
+        use ce_core::voice::PolicyDecision;
+        let deny = |reason| PolicyDecision::Deny { reason };
+        let Ok(mut st) = self.lock() else {
+            return deny(DenyReason::PolicyUnavailable);
+        };
+        let ctx = use_.context;
+        if let Err(reason) = self.authorize_reason(
+            &mut st,
+            ctx,
+            VoiceScope::Create,
+            ProfileRequirement::None,
+            use_.profile,
+            admit,
+        ) {
+            return deny(reason);
+        }
+        let Some(id) = use_.profile else {
+            return deny(DenyReason::ProfileNotActive);
+        };
+        let Ok(rec) = self.load(&mut st, ctx, VoiceScope::Create, id) else {
+            return deny(DenyReason::ProfileNotActive);
+        };
+        let s = rec.profile.status;
+        if self
+            .require(
+                &mut st,
+                ctx,
+                VoiceScope::Create,
+                &rec,
+                ProfileRequirement::Active(s),
+            )
+            .is_err()
+        {
+            return deny(DenyReason::ProfileNotActive);
+        }
+        PolicyDecision::Allow { grant: ctx.grant }
+    }
+}
+
+impl ce_core::delivery::VoiceUseAuthorizer for VoiceLifecycle {
+    fn authorize_voice_use(
+        &self,
+        use_: &ce_core::delivery::VoiceUse<'_>,
+    ) -> ce_core::voice::PolicyDecision {
+        self.decide_voice_use(use_, true)
+    }
+
+    fn recheck_voice_use(
+        &self,
+        use_: &ce_core::delivery::VoiceUse<'_>,
+    ) -> ce_core::voice::PolicyDecision {
+        self.decide_voice_use(use_, false)
+    }
+}

@@ -483,6 +483,21 @@ impl VoiceLifecycle {
         profile_id: Option<VoiceProfileId>,
         admit: bool,
     ) -> Result<(), CeError> {
+        self.authorize_reason(st, ctx, scope, profile, profile_id, admit)
+            .map_err(not_authorized)
+    }
+
+    /// [`Self::authorize`] returning the denial reason (Phase 9 voice-use
+    /// authorization reports it as a `PolicyDecision`).
+    pub(crate) fn authorize_reason(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        scope: VoiceScope,
+        profile: ProfileRequirement,
+        profile_id: Option<VoiceProfileId>,
+        admit: bool,
+    ) -> Result<(), DenyReason> {
         let now = self.now();
         let grant = st.grants.get(ctx.grant);
         let consent = self.consent.voice_profile_consent(ctx.session);
@@ -520,7 +535,7 @@ impl VoiceLifecycle {
             },
         );
         if let Some(reason) = denied {
-            return Err(not_authorized(reason));
+            return Err(reason);
         }
         if admit {
             if let Ok(Some(mut g)) = grant {
@@ -538,7 +553,7 @@ impl VoiceLifecycle {
                             denied: Some(DenyReason::PolicyUnavailable),
                         },
                     );
-                    return Err(not_authorized(DenyReason::PolicyUnavailable));
+                    return Err(DenyReason::PolicyUnavailable);
                 }
             }
         }

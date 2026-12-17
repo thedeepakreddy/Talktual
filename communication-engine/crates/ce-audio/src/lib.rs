@@ -37,7 +37,7 @@ pub use backend::{
     AudioBackend, AudioSignal, BackendDevice, BackendEnumeration, BackendNotice, BackendNotifier,
     BackendStream, OpenSpec, PermissionOverride,
 };
-pub use io::{CaptureReader, PlaybackWriter, ReadError};
+pub use io::{CaptureReader, PlaybackProgress, PlaybackWriter, ReadError};
 pub use rt::{CaptureEndpoint, FaultReporter, PlaybackEndpoint, StreamFault};
 pub use tap::{MAX_TAPS, TapEnd, TapId, TapReceiver, TapRecvError, TapSender, analysis_tap};
 pub use worker::{

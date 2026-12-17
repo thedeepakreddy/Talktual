@@ -34,8 +34,13 @@ for lifecycle, withdrawal, unavailable and rejection events),
 `Orchestration(OrchestrationEvent)` (Phase 7, topic `Orchestration`, see
 [orchestration.md](orchestration.md); always `Operational`: pipeline
 lifecycle, stage start/degrade/end, stale-output rejection, causal,
-timeline and deadline findings, ids and counts only) and
-`Module(ModuleEvent)`.
+timeline and deadline findings, ids and counts only),
+`Delivery(DeliveryEvent)` (Phase 9, topic `Delivery`, see
+[delivery.md](delivery.md); always `Operational`: output start and end,
+acceptance and rejection, synthesis start, chunk rejections and gaps,
+playback start, progress, pause, resume, starvation, route changes,
+policy revocation, and exactly one `ended` per accepted delivery; never
+text or audio) and `Module(ModuleEvent)`.
 
 **Phase 7 ordering notes**:
 * Stage events of a stream's current worker are published in that

@@ -331,6 +331,7 @@ impl Core {
             + self.speech_abandoned_live()
             + self.semantic_abandoned_live()
             + self.translation_abandoned_live()
+            + self.delivery_abandoned_live()
     }
 
     /// Publish the abandoned-worker gauge.
@@ -345,6 +346,12 @@ impl Core {
     /// control task before the worker is spawned, so concurrent requests
     /// are serialized and cannot overshoot the check.
     pub(super) fn admit_worker_start(&mut self, stage: StageKind) -> CeResult<()> {
+        self.admit_worker_start_named(stage.as_str())
+    }
+
+    /// [`Self::admit_worker_start`] for a worker named `stage` (also used
+    /// by speech outputs, which are not pipeline stages).
+    pub(super) fn admit_worker_start_named(&mut self, stage: &'static str) -> CeResult<()> {
         let live = self.abandoned_live();
         self.refresh_abandoned_gauge();
         let max = self.config.orchestration.max_abandoned_workers as usize;
@@ -352,7 +359,7 @@ impl Core {
             Metrics::inc(&self.metrics.starts_refused_abandoned, 1);
             self.log(
                 Observation::log(Level::Warn, "orchestration.abandoned_workers_exhausted")
-                    .field("stage", stage.as_str())
+                    .field("stage", stage)
                     .field("abandoned", live),
             );
             return Err(CeError::new(
@@ -360,7 +367,7 @@ impl Core {
                 "orchestration.abandoned_workers_exhausted",
                 "too many abandoned stage workers are still running; new workers are refused until they exit",
             )
-            .with_context("stage", stage.as_str())
+            .with_context("stage", stage)
             .with_context("abandoned", live.to_string())
             .with_context("max", max.to_string()));
         }

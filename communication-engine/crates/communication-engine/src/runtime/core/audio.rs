@@ -247,6 +247,7 @@ impl Core {
                     .get_or_insert(TerminalReason::Failed(report.clone()));
             }
             self.set_stream_state(id, AudioStreamState::Failed);
+            self.end_speech_output(id, ce_core::delivery::OutputEndReason::StreamEnded);
         }
         self.emit_audio(
             AudioEvent::StreamFailed {
@@ -406,6 +407,10 @@ impl Core {
                     .and_then(|a| a.streams.get(&stream))
                     .map(|s| s.info.session_id);
                 self.emit_audio(AudioEvent::StreamRerouted { stream }, session);
+                self.speech_output_route_changed(
+                    stream,
+                    ce_core::delivery::OutputRouteChange::Rerouted,
+                );
             }
             WorkerReport::Pressure {
                 stream,
@@ -483,6 +488,7 @@ impl Core {
         slot.handle.invalidate();
         slot.terminal
             .get_or_insert(TerminalReason::Invalidated(reason));
+        self.end_speech_output(id, ce_core::delivery::OutputEndReason::StreamEnded);
         Metrics::inc(&self.metrics.audio_streams_invalidated, 1);
         self.set_stream_state(id, AudioStreamState::Invalidated);
         self.emit_audio(
@@ -696,6 +702,10 @@ impl Core {
                     },
                     Some(session),
                 );
+                self.speech_output_route_changed(
+                    id,
+                    ce_core::delivery::OutputRouteChange::DefaultDiverged,
+                );
             }
         }
     }
@@ -735,6 +745,14 @@ impl Core {
         if self.audio.is_some() && purpose == ConsentPurpose::Capture {
             self.enforce_capture_authorization();
             self.process_deferred_audio().await;
+        }
+        // Phase 9: withdrawn voice-profile or remote-processing consent
+        // revokes queued and current speech deliveries it covered.
+        if matches!(
+            purpose,
+            ConsentPurpose::VoiceProfile | ConsentPurpose::RemoteProcessing
+        ) {
+            self.enforce_delivery_consent(session_id);
         }
         Ok(CommandOutcome::ConsentUpdated { session: info })
     }
@@ -1131,6 +1149,9 @@ impl Core {
         id: AudioStreamId,
         reason: TerminalReason,
     ) -> Option<AudioStreamStatus> {
+        // A speech output on the stream stops first (its deliveries are
+        // cancelled); it also ends by itself when the writer closes.
+        self.end_speech_output(id, ce_core::delivery::OutputEndReason::Stopped);
         let (tx, rx) = oneshot::channel();
         let sent = {
             let slot = self.audio.as_mut()?.streams.get_mut(&id)?;

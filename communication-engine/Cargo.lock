@@ -89,6 +89,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-delivery"
+version = "0.1.0"
+dependencies = [
+ "ce-audio",
+ "ce-core",
+ "ce-orchestrate",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ce-orchestrate"
 version = "0.1.0"
 dependencies = [
@@ -178,6 +189,7 @@ dependencies = [
  "ce-audio",
  "ce-audio-intel",
  "ce-core",
+ "ce-delivery",
  "ce-orchestrate",
  "ce-semantic",
  "ce-speech",

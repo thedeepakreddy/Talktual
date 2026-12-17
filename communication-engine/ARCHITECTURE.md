@@ -5,14 +5,19 @@ intelligence, Phase 4 speech recognition & language intelligence pipeline
 Phase 5 semantic & contextual intelligence, Phase 6 translation
 intelligence and Phase 7 streaming orchestration & timing intelligence
 (independent audit pending), implemented and verified on
-Linux x86_64 (see the
+Linux x86_64. Phase 9 speech delivery & playback is implemented and
+verified with a scripted synthesizer and the fake audio backend only (no
+real synthesizer, no audio hardware; see
+[delivery.md](docs/architecture/delivery.md) and
+[the Phase 9 verification report](docs/phases/PHASE9_VERIFICATION_REPORT.md)).
+See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),
 [Phase 3](docs/phases/phase-3-report.md),
 [Phase 4](docs/phases/phase-4-report.md),
 [Phase 5](docs/phases/phase-5-report.md),
 [Phase 6](docs/phases/phase-6-report.md) and
-[Phase 7](docs/phases/phase-7-report.md) reports). APIs are
+[Phase 7](docs/phases/phase-7-report.md) reports. APIs are
 **provisional**.
 
 The Communication Engine (CE) is a product-agnostic Rust foundation for a
@@ -82,6 +87,22 @@ representations, similarity and a grant-scoped profile lifecycle. See
 * There are no latency or device claims: no audio hardware has been
   tested.
 
+Phase 9 adds `ce-delivery` and a runtime speech-output stage (see
+[delivery.md](docs/architecture/delivery.md), ADR-0034 and ADR-0035):
+* a host moves the `PlaybackWriter` of an open playback stream into
+  `Engine::start_speech_output`;
+* requests (`deliver_speech`) carry text and a Phase 8 `CreationResult`;
+  synthesized chunks are sequenced (in order only; duplicates rejected;
+  gaps fail), bounded, paced by device-played frames, and controllable
+  (pause, resume, skip, interrupt, cancel; replay unsupported);
+* corrections supersede by utterance revision, at most once;
+* policy fails closed: profile voices need `voice_profile` consent, an
+  authorization context and a `VoiceUseAuthorizer`. The real Phase 8
+  lifecycle denies them (`create` is not served). Withdrawn consent
+  revokes queued and playing deliveries;
+* the only shipped synthesizer is scripted (test tones, not speech);
+  a real TTS engine is blocked pending approval.
+
 ## 1. Crates and dependency direction
 
 ```
@@ -91,7 +112,13 @@ representations, similarity and a grant-scoped profile lifecycle. See
   SDKs,     │  EventSubscription         │  feature `tracing`: TracingSink
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
-                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`
+                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`
+            ┌─────────────▼──────────────┐
+            │ ce-delivery (Phase 9)      │  synthesizer boundary, scripted synthesizer,
+            │                            │  chunk assembler, delivery controller, output
+            │                            │  driver threads (deps: ce-core, ce-audio,
+            │                            │  ce-orchestrate, tokio sync)
+            └────────────────────────────┘
             ┌─────────────▼──────────────┐
             │ ce-orchestrate (Phase 7)   │  pipeline graph, generations, reconciliation,
             │                            │  timeline, latency, observer (deps: ce-core only)
@@ -204,6 +231,8 @@ engine.start_recognition(stream, None).await?;          // Phase 4 (adapters via
 engine.start_semantics(stream, None).await?;            // Phase 5 (rule adapter by default; builder.semantic_adapter)
 engine.start_translation(stream, Some(cfg)).await?;     // Phase 6 (needs builder.translation_adapter and a target)
 engine.start_pipeline(stream, spec).await?;             // Phase 7: validated graph of the stages above
+engine.start_speech_output(writer, None).await?;        // Phase 9 (needs builder.synthesis_adapter; writer from open_playback)
+engine.deliver_speech(stream, request).await?;          // Phase 9: queued, paced, controllable speech
 engine.execute(Command::…).await?;                      // typed, serializable commands
 engine.shutdown().await?;                               // bounded, reports per module
 ```
@@ -239,4 +268,5 @@ layer and contracts · 0028 translation adapters and selection · 0029
 translation revisions, context precedence and privacy · 0030 orchestration
 pipelines and graph validation · 0031 lifecycle epochs and stale-output
 rejection · 0032 timeline, causality and latency · 0033 control-plane
-scheduling fairness.
+scheduling fairness · 0034 speech delivery architecture · 0035 delivery
+policy and revocation.

@@ -54,6 +54,10 @@ use ce_core::audio::{AudioDirection, AudioStreamStatus, DeviceCatalog, StreamReq
 use ce_core::capability::CapabilityInfo;
 use ce_core::command::{Command, CommandEnvelope, CommandOutcome, ShutdownReport};
 use ce_core::config::EngineConfig;
+use ce_core::delivery::{
+    DeliveryControl, DeliveryReceipt, SpeechDeliveryRequest, SpeechOutputConfig,
+    SpeechOutputStatus, SynthesisCapabilities, VoiceUseAuthorizer,
+};
 use ce_core::error::{CeError, ErrorCategory};
 use ce_core::event::EventEnvelope;
 use ce_core::health::{MetricsSnapshot, RuntimeHealth};
@@ -73,6 +77,8 @@ use ce_core::translation::{
     TerminologyProfile, TranslationCapabilities, TranslationConfig, TranslationStatus,
 };
 use ce_core::version::VersionReq;
+pub use ce_delivery as delivery;
+use ce_delivery::SynthesisFactory;
 pub use ce_semantic as semantic;
 use ce_semantic::{RulesFactory, SemanticFactory};
 pub use ce_speech as speech;
@@ -85,7 +91,8 @@ use tokio_util::sync::CancellationToken;
 
 use runtime::actor::Ingress;
 use runtime::core::{
-    Core, CoreDeps, CoreMsg, SemanticProviders, SpeechProviders, TranslationProviders,
+    Core, CoreDeps, CoreMsg, DeliveryProviders, SemanticProviders, SpeechProviders,
+    TranslationProviders,
 };
 use runtime::metrics::Metrics;
 #[cfg(feature = "tracing")]
@@ -96,7 +103,9 @@ pub const FACADE_API_VERSION: &str = "0.1";
 
 /// Commonly used contract types.
 pub mod prelude {
-    pub use crate::{Engine, EngineBuilder, EventSubscription, SubscriptionError};
+    pub use crate::{
+        Engine, EngineBuilder, EventSubscription, StartSpeechOutputError, SubscriptionError,
+    };
     pub use ce_audio::{AudioBackend, CaptureReader, PlaybackWriter, ReadError};
     pub use ce_core::audio::{
         AudioBlock, AudioDeviceId, AudioDirection, AudioEvent, AudioStreamState, AudioStreamStatus,
@@ -105,10 +114,16 @@ pub mod prelude {
     pub use ce_core::capability::{CapabilityDescriptor, CapabilityInfo, CapabilityRequirement};
     pub use ce_core::command::{Command, CommandOutcome, ShutdownReport};
     pub use ce_core::config::{EngineConfig, ModuleConfig, RuntimeConfig};
+    pub use ce_core::delivery::{
+        DeliveryControl, DeliveryEvent, DeliveryMode, DeliveryReceipt, DeliveryState,
+        SpeechDeliveryRequest, SpeechOutputConfig, SpeechOutputStatus, UtteranceRef,
+        VoiceUseAuthorizer,
+    };
     pub use ce_core::error::{CeError, ErrorCategory, Recoverability};
     pub use ce_core::event::{EventEnvelope, EventPayload, EventTopic, ModuleEventDraft};
     pub use ce_core::health::{HealthStatus, RuntimeHealth};
     pub use ce_core::ids::AudioStreamId;
+    pub use ce_core::ids::DeliveryId;
     pub use ce_core::ids::{CapabilityId, EventName, ModuleId, SessionId};
     pub use ce_core::intel::{AnalysisConfig, AnalysisEvent, AnalysisStatus};
     pub use ce_core::lifecycle::{ModuleState, RuntimeState};
@@ -158,6 +173,7 @@ pub struct EngineBuilder {
     semantic: SemanticProviders,
     no_default_semantic: bool,
     translation: TranslationProviders,
+    delivery: DeliveryProviders,
 }
 
 impl EngineBuilder {
@@ -257,6 +273,27 @@ impl EngineBuilder {
         self
     }
 
+    /// Register a speech synthesizer (Phase 9). There is no built-in one:
+    /// `ce_delivery::ScriptedSynthesizer` produces deterministic test
+    /// tones, not speech, and says so (`implementation: scripted`). The
+    /// first registered synthesizer is the default;
+    /// `SpeechOutputConfig::synthesizer` selects one by id. Remote
+    /// synthesizers need `allow_remote` and `remote_processing` consent.
+    pub fn synthesis_adapter(mut self, factory: impl SynthesisFactory + 'static) -> Self {
+        self.delivery.synthesizers.push(Arc::new(factory));
+        self
+    }
+
+    /// Install the policy that authorizes speaking with a profile voice
+    /// (Phase 8), for example `ce_voice::VoiceLifecycle`. Without one,
+    /// every delivery whose voice references a profile is denied. It is
+    /// called on the runtime's control task and by output drivers, so it
+    /// must not block.
+    pub fn voice_use_authorizer(mut self, authorizer: Arc<dyn VoiceUseAuthorizer>) -> Self {
+        self.delivery.authorizer = Some(authorizer);
+        self
+    }
+
     /// Validate the configuration and spawn the runtime core.
     ///
     /// Must be called from within a Tokio runtime.
@@ -305,6 +342,7 @@ impl EngineBuilder {
             speech,
             semantic,
             translation: self.translation,
+            delivery: self.delivery,
         });
         let core = handle.spawn(core.run());
         Ok(Engine {
@@ -933,6 +971,113 @@ impl Engine {
         rx.await.map_err(|_| stopped())?
     }
 
+    async fn speech_output_command(&self, command: Command) -> CeResult<SpeechOutputStatus> {
+        match self.execute(command).await? {
+            CommandOutcome::SpeechOutput { status } => Ok(*status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Start a speech output (Phase 9) on an open playback stream: the
+    /// writer moves into the output, which feeds it synthesized speech in
+    /// order, paced by what the device has played. Events arrive as
+    /// `EventPayload::Delivery` (operational: never text or audio) on the
+    /// stream's session. On failure the writer is handed back when it was
+    /// not consumed.
+    pub async fn start_speech_output(
+        &self,
+        writer: PlaybackWriter,
+        config: Option<SpeechOutputConfig>,
+    ) -> Result<SpeechOutputStatus, StartSpeechOutputError> {
+        let (reply, rx) = oneshot::channel();
+        let msg = CoreMsg::StartSpeechOutput {
+            writer: Box::new(writer),
+            config,
+            reply,
+        };
+        if let Err(error) = self.submit(msg).await {
+            // The message (and the writer in it) was not queued.
+            return Err(StartSpeechOutputError {
+                error,
+                writer: None,
+            });
+        }
+        match rx.await {
+            Ok(Ok(CommandOutcome::SpeechOutput { status })) => Ok(*status),
+            Ok(Ok(other)) => Err(StartSpeechOutputError {
+                error: unexpected(&other),
+                writer: None,
+            }),
+            Ok(Err(rejected)) => Err(StartSpeechOutputError {
+                error: rejected.error,
+                writer: rejected.writer,
+            }),
+            Err(_) => Err(StartSpeechOutputError {
+                error: stopped(),
+                writer: None,
+            }),
+        }
+    }
+
+    /// Ask a speech output to speak `request`. Policy is decided first
+    /// (session, consent, remote rules, profile authorization); the
+    /// receipt says where the delivery was queued and which deliveries it
+    /// corrected.
+    pub async fn deliver_speech(
+        &self,
+        stream_id: AudioStreamId,
+        request: SpeechDeliveryRequest,
+    ) -> CeResult<DeliveryReceipt> {
+        match self
+            .execute(Command::DeliverSpeech {
+                stream_id,
+                request: Box::new(request),
+            })
+            .await?
+        {
+            CommandOutcome::DeliveryAccepted { receipt } => Ok(receipt),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Apply a playback control; returns the status after it. Unsupported
+    /// controls fail with `delivery.control_unsupported`.
+    pub async fn control_delivery(
+        &self,
+        stream_id: AudioStreamId,
+        control: DeliveryControl,
+    ) -> CeResult<SpeechOutputStatus> {
+        self.speech_output_command(Command::ControlDelivery { stream_id, control })
+            .await
+    }
+
+    /// Current (or final) status of a speech output.
+    pub async fn speech_output_status(
+        &self,
+        stream_id: AudioStreamId,
+    ) -> CeResult<SpeechOutputStatus> {
+        self.speech_output_command(Command::QuerySpeechOutput { stream_id })
+            .await
+    }
+
+    /// Stop a speech output: live deliveries are cancelled; returns the
+    /// final status. The playback stream stays open.
+    pub async fn stop_speech_output(
+        &self,
+        stream_id: AudioStreamId,
+    ) -> CeResult<SpeechOutputStatus> {
+        self.speech_output_command(Command::StopSpeechOutput { stream_id })
+            .await
+    }
+
+    /// Capabilities of the registered synthesizers (no model is loaded).
+    pub async fn synthesizers(&self) -> CeResult<Vec<SynthesisCapabilities>> {
+        match self.execute(Command::ListSynthesizers).await? {
+            CommandOutcome::Synthesizers { adapters } => Ok(adapters),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// Current counters (no round trip to the core).
     pub fn metrics(&self) -> MetricsSnapshot {
         self.metrics.snapshot()
@@ -971,6 +1116,34 @@ fn unexpected(outcome: &CommandOutcome) -> CeError {
         "runtime returned an unexpected outcome",
     )
     .with_context("outcome", format!("{outcome:?}"))
+}
+
+/// Why [`Engine::start_speech_output`] failed. The playback writer is
+/// handed back when the output did not consume it.
+#[derive(Debug)]
+pub struct StartSpeechOutputError {
+    /// The error.
+    pub error: CeError,
+    /// The writer, when it was not consumed.
+    pub writer: Option<PlaybackWriter>,
+}
+
+impl std::fmt::Display for StartSpeechOutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for StartSpeechOutputError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
+impl From<StartSpeechOutputError> for CeError {
+    fn from(e: StartSpeechOutputError) -> Self {
+        e.error
+    }
 }
 
 /// Why [`EventSubscription::recv`] returned no event.

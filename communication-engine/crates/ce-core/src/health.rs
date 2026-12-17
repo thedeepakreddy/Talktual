@@ -164,6 +164,20 @@ pub struct MetricsSnapshot {
     /// reached (Phase 7).
     #[serde(default)]
     pub starts_refused_abandoned: u64,
+    /// Speech outputs started (Phase 9).
+    #[serde(default)]
+    pub speech_outputs_started: u64,
+    /// Speech delivery requests accepted (Phase 9).
+    #[serde(default)]
+    pub deliveries_accepted: u64,
+    /// Speech delivery requests the runtime rejected (policy, capacity,
+    /// stale corrections). Requests that fail validation in the facade
+    /// never reach the runtime and are not counted.
+    #[serde(default)]
+    pub deliveries_rejected: u64,
+    /// Speech outputs that ended failed or were abandoned (Phase 9).
+    #[serde(default)]
+    pub speech_output_failures: u64,
 }
 
 /// Health and status of the runtime and every module.
@@ -197,6 +211,9 @@ pub struct RuntimeHealth {
     /// Running or recently ended pipelines (Phase 7).
     #[serde(default)]
     pub pipelines: Vec<crate::orchestration::PipelineStatus>,
+    /// Running or recently ended speech outputs (Phase 9).
+    #[serde(default)]
+    pub speech_outputs: Vec<crate::delivery::SpeechOutputStatus>,
 }
 
 /// Aggregate runtime health from the runtime state and module statuses.
