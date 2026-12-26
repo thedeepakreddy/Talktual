@@ -248,6 +248,13 @@ pub enum LatencyMetric {
     TranslationAdapter,
     /// Observer time per event (orchestration overhead), in ms.
     Overhead,
+    /// Delivery acceptance → first frame handed to the output (Phase 9).
+    DeliveryQueueWait,
+    /// Synthesis start → first accepted chunk (Phase 9).
+    SynthesisFirstChunk,
+    /// Audio already handed to the device when a delivery was cut
+    /// (interrupt, skip, cancel, revocation), ms (Phase 9).
+    DeliveryResidual,
 }
 
 /// Summary of one metric over the retained window.

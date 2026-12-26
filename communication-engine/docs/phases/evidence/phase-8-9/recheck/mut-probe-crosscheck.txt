@@ -1,0 +1,8 @@
+applied R11_apply_active_only to mod.rs
+R11_apply_active_only: test p6_withdrawal_erases_profiles_of_expired_grants ... FAILED
+R11_apply_active_only: test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+applied R12_sweep_poll_active_only to profiles.rs
+R12_sweep_poll_active_only: test p6_withdrawal_erases_profiles_of_expired_grants ... FAILED
+R12_sweep_poll_active_only: test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+applied R6_drop_same_session_guard to mod.rs
+R6_drop_same_session_guard: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s

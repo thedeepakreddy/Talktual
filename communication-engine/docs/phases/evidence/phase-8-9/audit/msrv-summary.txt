@@ -1,0 +1,3 @@
+cargo +1.85.0 test --workspace --all-targets exit=0 duration=252s
+passed 576 failed 0 ignored 7 result-lines 72
+cargo 1.85.0 (d73d2caf9 2024-12-31)

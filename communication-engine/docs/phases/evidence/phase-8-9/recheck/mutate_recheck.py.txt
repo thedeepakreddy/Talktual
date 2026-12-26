@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Apply one named mutation to the mut89 copy (or restore). Usage: mutate_recheck.py ROOT NAME|restore"""
+import pathlib, shutil, sys
+
+root = pathlib.Path(sys.argv[1]) / "communication-engine/crates/ce-voice/src/lifecycle"
+name = sys.argv[2]
+MOD, PROF = root / "mod.rs", root / "profiles.rs"
+
+M = {
+    # lock() no longer applies withdrawals
+    "R1_no_apply_in_lock": (MOD, "        self.apply_withdrawals(&mut st);\n        Ok(st)", "        Ok(st)"),
+    # authorize no longer records
+    "R2_no_record_in_authorize": (MOD, "                st.withdrawn.insert(ctx.session);\n", ""),
+    # sweep does not poll consent
+    "R3_no_sweep_poll": (PROF, "                st.withdrawn.insert(session);\n            }\n        }\n        report.erasures_incomplete",
+                          "                let _ = session;\n            }\n        }\n        report.erasures_incomplete"),
+    # authorize erases on any non-granted consent (Denied/Unknown)
+    "R4_authorize_erase_on_denied": (MOD, "if let (Ok(ConsentState::Revoked { .. }), Ok(Some(g))) = (&consent, &grant) {",
+                                     "if let (Ok(c), Ok(Some(g))) = (&consent, &grant) && !c.is_granted() {"),
+    # sweep erases on any non-granted consent or on consent errors
+    "R5_sweep_erase_on_not_granted_or_error": (PROF, "            if let Ok(ce_core::privacy::ConsentState::Revoked { .. }) =\n                self.consent.voice_profile_consent(session)\n            {",
+                                              "            if !matches!(self.consent.voice_profile_consent(session), Ok(c) if c.is_granted())\n            {"),
+    # drop same-session guard (still inserts ctx.session)
+    "R6_drop_same_session_guard": (MOD, "if g.session == ctx.session && g.revoked_at.is_none() {", "if g.revoked_at.is_none() {"),
+    # drop guard and record the GRANT's session (cross-session vector)
+    "R7_record_grant_session": (MOD, "if g.session == ctx.session && g.revoked_at.is_none() {\n                st.withdrawn.insert(ctx.session);",
+                                "if g.revoked_at.is_none() {\n                st.withdrawn.insert(g.session);"),
+    # drop live-grant guard in authorize (boundedness only)
+    "R8_drop_live_guard": (MOD, "if g.session == ctx.session && g.revoked_at.is_none() {", "if g.session == ctx.session {"),
+    # apply_withdrawals revokes every session's grants
+    "R9_apply_all_sessions": (MOD, "if x.session == session && x.revoked_at.is_none())", "if x.revoked_at.is_none())"),
+    # no re-insert on revoke failure (W4)
+    "R10_no_retry_on_revoke_error": (MOD, "                    Err(_) => {\n                        st.withdrawn.insert(session);\n                    }",
+                                     "                    Err(_) => {}"),
+    # apply only to active (non-expired) grants
+    "R11_apply_active_only": (MOD, "if x.session == session && x.revoked_at.is_none())",
+                              "if x.session == session && x.status_at(self.now()) == ce_core::voice::GrantStatus::Active)"),
+    # sweep polls only active grants' sessions
+    "R12_sweep_poll_active_only": (PROF, "                if grant.revoked_at.is_none() {\n                    sessions.insert(grant.session);",
+                                   "                if grant.status_at(now) == GrantStatus::Active {\n                    sessions.insert(grant.session);"),
+    # withdrawal revocation skips erasure (only marks grants revoked): use run_erasure? simulate by
+    # erasure target that never matches
+    "R13_withdrawal_marks_only": (MOD, "            for g in live {\n                match self.revoke_locked(st, g) {\n                    Ok(r) if r.erasure.verified => {}",
+                                  "            for g in live {\n                if let Ok(Some(mut x)) = st.grants.get(g) { x.revoked_at = Some(self.now()); let _ = st.grants.put(x); }\n                match Ok::<bool, CeError>(true) {\n                    Ok(true) => {}"),
+}
+
+if name == "restore":
+    for f in (MOD, PROF):
+        bak = f.with_suffix(".rs.orig")
+        if bak.exists():
+            shutil.copy(bak, f)
+            bak.unlink()
+    sys.exit(0)
+
+f, old, new = M[name]
+src = f.read_text()
+n = src.count(old)
+if n != 1:
+    sys.exit(f"{name}: anchor found {n} times")
+bak = f.with_suffix(".rs.orig")
+if not bak.exists():
+    shutil.copy(f, bak)
+f.write_text(src.replace(old, new))
+print(f"applied {name} to {f.name}")

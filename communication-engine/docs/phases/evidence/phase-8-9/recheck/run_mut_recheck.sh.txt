@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Usage: run_mut_recheck.sh OUTFILE NAME...
+set -u
+S=/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad
+export CARGO_TARGET_DIR=$S/mut89/target-mut CARGO_INCREMENTAL=0
+out=$1; shift
+for m in "$@"; do
+  python3 $S/mutate_recheck.py $S/mut89 "$m" || { echo "$m APPLY-FAILED" >> $out; continue; }
+  log=$S/recheck-89-out/mut-$m.log
+  (cd $S/mut89/communication-engine && cargo test --release -p ce-voice --tests --no-fail-fast > $log 2>&1)
+  rc=$?
+  fails=$(grep -E "^test .* FAILED$" $log | sed 's/^test //; s/ \.\.\. FAILED//' | tr '\n' ' ')
+  compile=$(grep -c "^error" $log)
+  if grep -q "^error\[" $log; then verdict="COMPILE-ERROR"; elif [ $rc -ne 0 ]; then verdict="KILLED"; else verdict="SURVIVED"; fi
+  echo "$m | $verdict | rc=$rc | failing: $fails" >> $out
+  python3 $S/mutate_recheck.py $S/mut89 restore
+done

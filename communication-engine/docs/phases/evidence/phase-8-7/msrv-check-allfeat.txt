@@ -1,0 +1,20 @@
+    Checking serde_core v1.0.230
+    Checking pin-project-lite v0.2.19
+    Checking tokio v1.54.1
+    Checking tracing v0.1.44
+    Checking serde v1.0.230
+    Checking uuid v1.26.1
+    Checking semver v1.0.28
+    Checking serde_json v1.0.157
+    Checking tokio-util v0.7.20
+    Checking ce-core v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-core)
+    Checking ce-audio v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-audio)
+    Checking ce-translate v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-translate)
+    Checking ce-semantic v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-semantic)
+    Checking ce-orchestrate v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-orchestrate)
+    Checking ce-audio-intel v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-audio-intel)
+    Checking ce-speech v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-speech)
+    Checking ce-voice v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-voice)
+    Checking communication-engine v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/communication-engine)
+    Checking ce-testkit v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/crates/ce-testkit)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.80s

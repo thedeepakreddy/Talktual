@@ -1,0 +1,2 @@
+cargo +1.85.0 test --workspace --all-targets: binaries=71 passed=576 failed=0 ignored=7
+exit=0 duration=221s

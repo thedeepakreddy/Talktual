@@ -212,11 +212,8 @@ VoiceLifecycle::compare_with_profile(ctx: &RequestContext, profile: VoiceProfile
 ### Authorization
 
 The grant must carry **both `compare` and `extract_representation`**, for
-the profile's subject. One call uses the grant once, and the use is
-counted when authorization succeeds: a call that then fails (invalid
-probe, unknown or unavailable profile, inactive profile, refusal) has
-still used it, as for every other 8.4 read. Session consent, purpose,
-expiry and revocation apply as for every lifecycle operation.
+the profile's subject. One call uses the grant once. Session consent,
+purpose, expiry and revocation apply as for every lifecycle operation.
 
 **`compare` alone is never sufficient**, and `compare` is **not a
 least-privilege capability**. Why:
@@ -243,18 +240,15 @@ Comparison is therefore **extraction-equivalent** in information exposure.
 
    A mismatch blocks the profile (`voice.integrity_mismatch`). No stored
    value is read in this step.
-3. Retention and anchor-grant refresh. Erasure (retention ended, anchor
-   revoked) is as in 8.4. A suspension (anchor expired or exhausted) is
-   **applied in memory only and never written** on this path: the stored
-   values have not been verified, so the record is not re-versioned,
-   re-sealed or stored, and no `Profile` event is audited. The next full
-   load verifies the values, then persists the suspension.
-
-   *Correction (Phase 8.7 remediation F-1).* The Stage C text said this
-   step was "unchanged from 8.4". That was inaccurate: in Stage C the
-   refresh wrote the suspended record back without verifying its values,
-   so a transient corruption could be persisted. Stage D found it; the
-   remediation removed the write.
+3. Retention and anchor-grant refresh. A profile past its retention, or
+   whose anchor grant is revoked, is erased. An `Active` profile whose
+   anchor grant has expired or is exhausted is suspended, and that
+   suspension writes the record back. Because step 2 read no values,
+   refresh **fully verifies the record (metadata and values) before any
+   write-back**. If that fails, the profile is blocked, an
+   `integrity_mismatch` refusal is audited, nothing is written and the
+   comparison returns `voice.integrity_mismatch`. Erasure writes no record,
+   so it needs no value check.
 4. The profile must be `Active`.
 5. Select the stored representation of the probe's kind. If there is none,
    the result is `Refused { kind_mismatch }`.
@@ -272,12 +266,6 @@ fingerprint of all representation metadata. The profile's content
 fingerprint covers the summaries, so the stored descriptor is verified
 before it is trusted.
 
-The metadata fingerprint, like the existing fingerprints, hashes Rust's
-`Debug` form of the metadata. That encoding is not guaranteed stable
-across compiler versions. It is harmless while profiles live only in
-memory; any future persistence must define a stable canonical encoding
-first.
-
 Like every fingerprint here, it **detects accidental corruption; it is not
 tamper protection** and makes no cryptographic claim (decision D7).
 
@@ -286,28 +274,6 @@ tamper protection** and makes no cryptographic claim (decision D7).
 The comparator is injected through `LifecycleDeps.comparator`: no metric
 lives in the lifecycle. `decide` is exactly the metadata decision `compare`
 makes first (cosine and scripted both call `decide_comparison`).
-
-The comparator runs **while the commit lock is held**. It must not call
-back into the lifecycle (that would deadlock) and must not panic (a panic
-poisons the lock, after which every lifecycle call fails closed). Both
-in-tree comparators are pure functions of their inputs.
-
-### Concurrency
-
-The whole operation, steps 1–9, runs under the one commit lock, so a
-comparison is linearizable with every lifecycle mutation: it sees the
-state entirely before or entirely after an update, suspension, erasure,
-grant revocation or session end, never a mix and never a stale
-authorization. An update's analysis runs outside the lock; comparisons
-during it see the previous version. `lifecycle_compare_races.rs` forces
-each of these interleavings deterministically (remediation F-2).
-
-### Write behaviour
-
-A comparison never writes to the profile store. It can only erase (retention
-ended, anchor revoked) or block (failed integrity), both as in 8.4. No read,
-comparison or sweep writes back a record whose stored values have not
-passed the full integrity check (`lifecycle_compare_integrity.rs`).
 
 ### Result and audit
 

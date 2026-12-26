@@ -40,6 +40,10 @@ pub(crate) struct Metrics {
     /// Live abandoned stage workers (gauge).
     pub(crate) abandoned_workers: AtomicU64,
     pub(crate) starts_refused_abandoned: AtomicU64,
+    pub(crate) speech_outputs_started: AtomicU64,
+    pub(crate) deliveries_accepted: AtomicU64,
+    pub(crate) deliveries_rejected: AtomicU64,
+    pub(crate) speech_output_failures: AtomicU64,
     /// Set by producers when a queue rejects; cleared by the core when it
     /// publishes the coalesced `QueueSaturated` event.
     pub(crate) ingress_saturated: AtomicBool,
@@ -85,6 +89,10 @@ impl Metrics {
             worker_forwarders: self.worker_forwarders.load(Relaxed),
             abandoned_workers: self.abandoned_workers.load(Relaxed),
             starts_refused_abandoned: self.starts_refused_abandoned.load(Relaxed),
+            speech_outputs_started: self.speech_outputs_started.load(Relaxed),
+            deliveries_accepted: self.deliveries_accepted.load(Relaxed),
+            deliveries_rejected: self.deliveries_rejected.load(Relaxed),
+            speech_output_failures: self.speech_output_failures.load(Relaxed),
         }
     }
 }

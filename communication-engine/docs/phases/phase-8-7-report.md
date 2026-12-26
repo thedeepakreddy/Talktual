@@ -3,13 +3,10 @@
 * **Branch:** `claude/youthful-cannon-l2se16` (local only).
 * **Baseline:** `6647091` (Phase 8.6), clean tree, `origin/main` at
   `12456ab`.
-* **Status:** Stage C implemented and verified locally; awaiting
-  independent review.
-* **Status update (added after Stage D):** the Stage D review required
-  remediation (F-1 to F-3). The remediation and its evidence are in
-  `phase-8-7-remediation.md`. This report is otherwise left as written at
-  Stage C; where it differs from the remediated code, the remediation
-  report is authoritative.
+* **Status:** Stage C implemented (`9cb78e5`). Stage D found F-1–F-3;
+  all three are remediated (§11). **Not accepted:** acceptance needs a
+  fresh independent re-review. The `cargo deny` advisories gate is fixed
+  (§11).
 
 ## 1. How this phase ran
 
@@ -43,12 +40,13 @@
 | `ce-voice/src/lifecycle/profiles.rs` | `check_record` split into `check_metadata` (no values; includes the metadata fingerprints) and `check_values`; `load` now calls `load_checked(.., verify_values: true)`; `integrity_failed` helper; **`compare_with_profile`** |
 | `ce-voice/tests/common/mod.rs` | `harness_full` (injected comparator); `Faults.corrupt_meta` |
 | `ce-voice/examples/lifecycle_bench.rs` | passes `CosineComparator` |
-| `ce-voice/tests/lifecycle_compare.rs` | 13 new tests |
+| `ce-voice/tests/lifecycle_compare.rs` | 13 new tests at `9cb78e5`; 17 after the remediation (2 race tests replaced, 6 added; §11) |
 | `docs/architecture/voice-comparison.md` | `decide` in the interface; new §11 (lifecycle comparison: authorization, order, integrity, comparator, audit, residual exposure) |
 | `scripts/verify.sh` | voice step label only (8.2–8.7) |
 
-**Unchanged behaviour of existing operations.** `load` still checks
-metadata and values before refresh, as in 8.4. `check_record` =
+**Unchanged behaviour of existing operations.** The full `load` still
+checks metadata and values before refresh, as in 8.4. (`compare_with_profile`
+uses the metadata-only load instead; see §4 and the F-1 correction in §11.) `check_record` =
 `check_metadata` + `check_values`, and the new metadata checks are a subset
 of the old full summary equality. All 8.1–8.6 suites pass unmodified.
 
@@ -76,7 +74,7 @@ of the old full summary equality. All 8.1–8.6 suites pass unmodified.
 runs under the commit lock:
 1. authorize `compare`, then `extract_representation` (one use);
 2. metadata-only load (blocked check, subject check, `VoiceProfile::validate`, metadata fingerprints; a failure blocks);
-3. refresh (retention, anchor);
+3. refresh (retention, anchor); a suspension write-back first fully verifies the record, and a failure blocks it and writes nothing (F-1, §11);
 4. `Active` required;
 5. select the stored representation by the probe's kind (none: `Refused { kind_mismatch }`);
 6. `Comparator::decide` on metadata (incompatible: `Refused`, no stored value read);
@@ -117,7 +115,7 @@ No adjustment to the approved order was needed.
 
 ## 7. Tests
 
-`lifecycle_compare.rs`, 13 tests:
+`lifecycle_compare.rs`, 13 tests at `9cb78e5` (the remediation in §11 replaced 2 and added 6, giving 17):
 
 | Test | Proves |
 |---|---|
@@ -126,16 +124,16 @@ No adjustment to the approved order was needed.
 | `the_injected_comparator_does_the_comparison_and_the_result_is_unchanged` | the outcome equals `CosineComparator.compare` bit for bit; `UncalibratedMeasure`; `decide` agrees with `compare`; an injected scripted comparator is the one consulted |
 | `refusals_and_errors_are_typed_and_refused_pairs_are_never_compared` | rate, layout, version and kind refusals with `compare` never called; missing source and oversized dims give typed faults; NaN, ±∞, zero, `f32::MAX`, non-unit and count mismatches are `representation_invalid`; no blocking or version change |
 | `incompatible_probes_never_reach_corrupted_stored_values` | value-corrupted store plus incompatible probe: `Refused` and **not blocked** (values unread); compatible probe: `integrity_mismatch`, blocked, comparator never run |
-| `stored_metadata_tampering_is_caught_before_any_decision` | metadata corruption gives `integrity_mismatch` + blocked, with `decide` never called; the full load catches it too |
+| `stored_metadata_corruption_is_caught_before_any_decision` (named `…_tampering_…` until 8.9; FNV detects corruption, not tampering) | metadata corruption gives `integrity_mismatch` + blocked, with `decide` never called; the full load catches it too |
 | `the_metadata_fingerprint_covers_every_descriptor_field` | coverage (10 fields), independence from values |
 | `only_active_profiles_can_be_compared` | explicit suspension, anchor-expiry suspension, reactivation, session-end erasure |
 | `retention_expiry_erases_before_any_comparison` | a temporary profile past its TTL is erased and unavailable |
-| `concurrent_revocation_is_linearizable` | 4 threads × 200 calls racing a revocation: no success after a failure; the profile is gone |
-| `comparisons_racing_an_update_see_one_whole_version` | every concurrent outcome equals the comparison against the old or the new version, never a mix |
+| `concurrent_revocation_is_linearizable` | *(removed in remediation, F-2)* free-running threads; it could pass without any interleaving being exercised |
+| `comparisons_racing_an_update_see_one_whole_version` | *(removed in remediation, F-2)* same weakness |
 | `comparison_audit_records_carry_only_the_profile_id` | event shape `{voice_event, profile}`; denials audited; no score, values, rates, reasons or subject in audit records |
 | `the_documented_contract_states_the_exposure_honestly` | the contract doc and policy text contain each required statement |
 
-**Mutation check.** I removed each property in turn; all were caught:
+**Mutation check.** I removed each property in turn; all were caught. (Stage D: this check did not cover the refresh write-back or the lock scope; see §11.)
 * metadata-fingerprint check;
 * `extract_representation` requirement;
 * value check moved before the decision;
@@ -145,6 +143,9 @@ No adjustment to the approved order was needed.
   by an assertion).
 
 ## 8. Verification
+
+Results recorded at `9cb78e5`, before the remediation and the lockfile
+update. Current results are in §11 and `phase-8-7-review.md`.
 
 | Gate | Command | Result |
 |---|---|---|
@@ -191,3 +192,44 @@ Deferred to later phases:
 * cryptographic integrity.
 
 Phase 8.8 has not started.
+
+## 11. Stage D remediation (F-1, F-2, F-3)
+
+Stage D (an independent review) found three issues. Root causes, fixes,
+tests and evidence are in `phase-8-completion-status.md` §2–§3.
+
+* **F-1 (integrity).** The metadata-only load in `compare_with_profile`,
+  followed by an anchor-grant suspension in `refresh`, wrote back stored
+  values that had never been verified; `sweep` did the same (before 8.7).
+  Fix: `refresh` fully verifies the record before any suspension write.
+  A failure blocks the profile, audits `integrity_mismatch` and writes
+  nothing. 4 regression tests.
+* **F-2 (evidence).** The two race tests in §7 used free-running threads
+  and could pass without any interleaving. They are replaced by 2 tests
+  with 4 deterministic, gate-held schedules. Mutation: removing the F-1
+  check and releasing the lock before the comparator are both caught.
+  No mutation was demonstrated for the update-race schedule 2.
+* **F-3 (docs).** Corrected the status claims, the description of refresh
+  and the overstated evidence (§2, §4, §7 above; `voice-comparison.md`
+  §11; `phase-8-progress.md`).
+
+**Verification after remediation:**
+
+| Check | Result |
+|---|---|
+| Tests, default features | 562 passed, 0 failed, 7 ignored |
+| Tests, all features | 569 passed, 0 failed, 7 ignored |
+| MSRV 1.85.0 | 562 passed, 0 failed |
+| Release ×10 | clean |
+| `scripts/verify.sh` | fails only at `cargo deny` advisories (below) |
+
+**Advisory gate.** New RustSec advisories (`serde_json`) and yanked
+crates (`serde`, `serde_core`, `serde_derive`, `pin-project-lite`) were
+published after `9cb78e5`. Patch bumps fix them. They were proven only
+in a scratch copy and need owner approval.
+
+The owner approved the update; it is applied, and `scripts/verify.sh` now
+exits 0 with every gate passing.
+
+**Status:** not accepted. Acceptance needs a fresh-context independent
+re-review.

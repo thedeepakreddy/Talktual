@@ -1,0 +1,4 @@
+cargo 1.85.0 (d73d2caf9 2024-12-31)
+rustc 1.85.0 (4d91de4e4 2025-02-17)
+MSRV_EXIT=0
+MSRV cargo +1.85.0 test --workspace --all-targets: binaries 73  passed 581  failed 0  ignored 7

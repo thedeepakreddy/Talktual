@@ -1,0 +1,17 @@
+API / dependency check, f8a1a48..b4f0d7a (reviewer)
+## files changed under crates/
+ communication-engine/crates/ce-voice/src/lib.rs    |   4 +-
+ .../crates/ce-voice/src/lifecycle/mod.rs           |  93 ++++++++++-
+ .../crates/ce-voice/src/lifecycle/profiles.rs      |  20 +++
+ .../ce-voice/tests/lifecycle_consent_withdrawal.rs | 179 +++++++++++++++++++++
+ .../crates/ce-voice/tests/lifecycle_policy.rs      |  15 +-
+ 5 files changed, 296 insertions(+), 15 deletions(-)
+## added/removed lines containing 'pub' in crates/*/src
++    pub(crate) withdrawn: BTreeSet<SessionId>,
++    pub(crate) fn apply_withdrawals(&self, st: &mut State) -> u32 {
++    pub(crate) fn revoke_locked(
+## Cargo.toml / Cargo.lock / crate manifests / deny.toml / rust-toolchain.toml diff (empty = no change):
+(end)
+## ce-core, communication-engine facade, adapters, scripts diff (empty = no change):
+(end)
+Conclusion: only pub(crate) items added (State.withdrawn, apply_withdrawals, revoke_locked); no public API change in ce-voice or ce-core; no dependency change.

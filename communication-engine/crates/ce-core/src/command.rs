@@ -211,6 +211,35 @@ pub enum Command {
         /// The stream.
         stream_id: AudioStreamId,
     },
+    /// Speak text on a speech output (Phase 9). The request text is
+    /// content and never appears in events.
+    DeliverSpeech {
+        /// The output's playback stream.
+        stream_id: AudioStreamId,
+        /// The request.
+        request: Box<crate::delivery::SpeechDeliveryRequest>,
+    },
+    /// Apply a playback control to a speech output (Phase 9).
+    ControlDelivery {
+        /// The output's playback stream.
+        stream_id: AudioStreamId,
+        /// The control.
+        control: crate::delivery::DeliveryControl,
+    },
+    /// Report a speech output's status (Phase 9).
+    QuerySpeechOutput {
+        /// The output's playback stream.
+        stream_id: AudioStreamId,
+    },
+    /// Stop a speech output: its deliveries are cancelled; the stream stays
+    /// open (Phase 9).
+    StopSpeechOutput {
+        /// The output's playback stream.
+        stream_id: AudioStreamId,
+    },
+    /// List registered synthesizer adapters without loading any model
+    /// (Phase 9).
+    ListSynthesizers,
 }
 
 impl Command {
@@ -253,6 +282,11 @@ impl Command {
             Command::ResetPipeline { .. } => "reset_pipeline",
             Command::RestartPipeline { .. } => "restart_pipeline",
             Command::QueryPipeline { .. } => "query_pipeline",
+            Command::DeliverSpeech { .. } => "deliver_speech",
+            Command::ControlDelivery { .. } => "control_delivery",
+            Command::QuerySpeechOutput { .. } => "query_speech_output",
+            Command::StopSpeechOutput { .. } => "stop_speech_output",
+            Command::ListSynthesizers => "list_synthesizers",
         }
     }
 
@@ -280,6 +314,7 @@ impl Command {
             | Command::RestartPipeline {
                 spec: Some(spec), ..
             } => spec.validate(),
+            Command::DeliverSpeech { request, .. } => request.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -405,6 +440,21 @@ pub enum CommandOutcome {
     Pipeline {
         /// Status.
         status: Box<crate::orchestration::PipelineStatus>,
+    },
+    /// A speech delivery was accepted (Phase 9).
+    DeliveryAccepted {
+        /// Receipt.
+        receipt: crate::delivery::DeliveryReceipt,
+    },
+    /// Speech output status (Phase 9).
+    SpeechOutput {
+        /// Status.
+        status: Box<crate::delivery::SpeechOutputStatus>,
+    },
+    /// Registered synthesizers (Phase 9).
+    Synthesizers {
+        /// Capabilities.
+        adapters: Vec<crate::delivery::SynthesisCapabilities>,
     },
 }
 

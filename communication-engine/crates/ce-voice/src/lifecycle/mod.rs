@@ -18,6 +18,13 @@
 //!  └──────────────────────────────────────────────────────────────────┘
 //! ```
 //!
+//! **Consent withdrawal erases** (plan §11; 8.9 audit A-1, owner decision
+//! B). When the session's `voice_profile` consent reads `Revoked`:
+//! * access is denied at once;
+//! * the session's live grants are revoked, and what they anchor erased,
+//!   at the next critical section ([`VoiceLifecycle::sweep`] polls for
+//!   withdrawals no operation has seen).
+//!
 //! **Concurrency model.** Every state change happens under one commit
 //! lock, and each operation re-validates authorization, profile state and
 //! version inside it before writing. Slow work (DSP analysis) runs outside
@@ -25,8 +32,8 @@
 //! So a revocation, erasure or competing update that lands while the
 //! analysis runs is always seen at commit. There is no window in which an
 //! unauthorized commit, a lost update or a resurrection can slip through.
-//! Analyses are serialized by a separate lock; the Phase 8.7 job service
-//! will add bounded parallelism.
+//! Analyses are serialized by a separate lock. Bounded parallelism was
+//! planned for the runtime job service (D5, deferred, no slot yet).
 //!
 //! **Caller paths.** Operations on voice data take a [`RequestContext`]
 //! and are authorized by [`policy::evaluate`]. Host-only calls never return
@@ -78,6 +85,7 @@ use ce_core::CeError;
 use ce_core::ids::{
     CorrelationId, EnrollmentId, IdGenerator, SessionId, VoiceGrantId, VoiceProfileId,
 };
+use ce_core::privacy::ConsentState;
 use ce_core::time::{Clock, WallTime};
 use ce_core::voice::common::codes;
 use ce_core::voice::{
@@ -222,6 +230,10 @@ pub(crate) struct State {
     pub(crate) blocked: BTreeSet<VoiceProfileId>,
     pub(crate) tombstones: VecDeque<Tombstone>,
     pub(crate) audit: AuditLog,
+    /// Sessions whose `voice_profile` consent was seen withdrawn and whose
+    /// grants are not yet revoked (plan §11, audit A-1). Bounded by the
+    /// grant store: a session is recorded only while it holds a live grant.
+    pub(crate) withdrawn: BTreeSet<SessionId>,
 }
 
 /// The voice lifecycle service.
@@ -365,6 +377,7 @@ impl VoiceLifecycle {
                 blocked: BTreeSet::new(),
                 tombstones: VecDeque::new(),
                 audit,
+                withdrawn: BTreeSet::new(),
             }),
         })
     }
@@ -379,11 +392,69 @@ impl VoiceLifecycle {
         &self.limits
     }
 
+    /// Take the commit lock. Consent withdrawals observed since the last
+    /// critical section are applied first, under the same lock, so no
+    /// operation runs against data whose consent was seen withdrawn.
     pub(crate) fn lock(&self) -> Result<MutexGuard<'_, State>, CeError> {
         // A poisoned lock means a panic mid-change: fail closed.
-        self.state.lock().map_err(|_| {
+        let mut st = self.state.lock().map_err(|_| {
             CeError::internal(codes::STORE_FAILED, "the voice lifecycle state is unusable")
-        })
+        })?;
+        self.apply_withdrawals(&mut st);
+        Ok(st)
+    }
+
+    /// **Consent withdrawal erases** (plan §11; 8.9 audit A-1, owner
+    /// decision B). For every recorded session, each live grant of the
+    /// session is revoked exactly as [`Self::revoke_grant`] does: its
+    /// enrollments end `Revoked`, its pending updates are cancelled, and
+    /// the profiles it anchors are erased (status `Revoked`), all audited.
+    ///
+    /// * A session whose grant list or any grant could not be read, or a
+    ///   grant that could not be marked revoked, stays recorded and is
+    ///   retried at the next critical section.
+    /// * Revocation covers every unrevoked grant of the session, expired
+    ///   ones included.
+    /// * An erasure that does not complete leaves its profiles blocked
+    ///   (unreadable). As for any erasure, a repeated request
+    ///   (`revoke_grant`, `erase`) retries it.
+    ///
+    /// Returns the number of revocations whose erasure did not complete.
+    pub(crate) fn apply_withdrawals(&self, st: &mut State) -> u32 {
+        if st.withdrawn.is_empty() {
+            return 0;
+        }
+        let sessions = std::mem::take(&mut st.withdrawn);
+        let mut incomplete = 0;
+        for session in sessions {
+            let Ok(ids) = st.grants.ids() else {
+                st.withdrawn.insert(session);
+                continue;
+            };
+            let mut live: Vec<VoiceGrantId> = Vec::new();
+            for g in ids {
+                match st.grants.get(g) {
+                    Ok(Some(x)) if x.session == session && x.revoked_at.is_none() => live.push(g),
+                    Ok(_) => {}
+                    // Unknown whether it belongs to the session: retry the
+                    // whole session later (8.9 re-check C-2).
+                    Err(_) => {
+                        st.withdrawn.insert(session);
+                    }
+                }
+            }
+            for g in live {
+                match self.revoke_locked(st, g) {
+                    Ok(r) if r.erasure.verified => {}
+                    Ok(_) => incomplete += 1,
+                    // The grant could not be marked revoked: retry later.
+                    Err(_) => {
+                        st.withdrawn.insert(session);
+                    }
+                }
+            }
+        }
+        incomplete
     }
 
     pub(crate) fn now(&self) -> WallTime {
@@ -412,9 +483,33 @@ impl VoiceLifecycle {
         profile_id: Option<VoiceProfileId>,
         admit: bool,
     ) -> Result<(), CeError> {
+        self.authorize_reason(st, ctx, scope, profile, profile_id, admit)
+            .map_err(not_authorized)
+    }
+
+    /// [`Self::authorize`] returning the denial reason (Phase 9 voice-use
+    /// authorization reports it as a `PolicyDecision`).
+    pub(crate) fn authorize_reason(
+        &self,
+        st: &mut State,
+        ctx: &RequestContext,
+        scope: VoiceScope,
+        profile: ProfileRequirement,
+        profile_id: Option<VoiceProfileId>,
+        admit: bool,
+    ) -> Result<(), DenyReason> {
         let now = self.now();
         let grant = st.grants.get(ctx.grant);
         let consent = self.consent.voice_profile_consent(ctx.session);
+        // Plan §11: a withdrawal seen here is recorded and applied at the
+        // next critical section (see `apply_withdrawals`). Only a live
+        // grant of the caller's own session records it, so the set stays
+        // bounded and one session cannot trigger another's erasure.
+        if let (Ok(ConsentState::Revoked { .. }), Ok(Some(g))) = (&consent, &grant) {
+            if g.session == ctx.session && g.revoked_at.is_none() {
+                st.withdrawn.insert(ctx.session);
+            }
+        }
         let decision = evaluate(&PolicyInput {
             ctx,
             scope,
@@ -440,7 +535,7 @@ impl VoiceLifecycle {
             },
         );
         if let Some(reason) = denied {
-            return Err(not_authorized(reason));
+            return Err(reason);
         }
         if admit {
             if let Ok(Some(mut g)) = grant {
@@ -458,7 +553,7 @@ impl VoiceLifecycle {
                             denied: Some(DenyReason::PolicyUnavailable),
                         },
                     );
-                    return Err(not_authorized(DenyReason::PolicyUnavailable));
+                    return Err(DenyReason::PolicyUnavailable);
                 }
             }
         }
@@ -534,8 +629,27 @@ impl VoiceLifecycle {
     /// under it are cancelled, and every profile anchored to it is erased
     /// (Phase 8.1: `Revoked` means data erased). A repeat call retries an
     /// erasure that was incomplete.
+    ///
+    /// **Invariant: one critical section.** Marking the grant revoked and
+    /// erasing what it anchors happen under one hold of the commit lock;
+    /// `st` must not be released between them. Otherwise a concurrent
+    /// operation could observe a revoked anchor with its profile still
+    /// present (and the revocation report would undercount). No
+    /// deterministic test can detect a violation without a production hook
+    /// inside that window (8.7 review R-1, mutation M4); this comment and
+    /// review are the guard.
     pub fn revoke_grant(&self, grant: VoiceGrantId) -> Result<GrantRevocation, CeError> {
         let mut st = self.lock()?;
+        self.revoke_locked(&mut st, grant)
+    }
+
+    /// `revoke_grant` under a lock the caller holds (also used for consent
+    /// withdrawal). The same invariant applies: one critical section.
+    pub(crate) fn revoke_locked(
+        &self,
+        st: &mut State,
+        grant: VoiceGrantId,
+    ) -> Result<GrantRevocation, CeError> {
         let mut g = st
             .grants
             .get(grant)
@@ -547,14 +661,14 @@ impl VoiceLifecycle {
             st.grants.put(g).map_err(|e| store_failed(&e))?;
         }
         let erasure = self.run_erasure(
-            &mut st,
+            st,
             VoiceErasureTarget::Grant { grant },
             ErasureCause::GrantRevoked,
             None,
         );
         if !already_revoked {
             self.audit(
-                &mut st,
+                st,
                 None,
                 AuditSubsystem::Grants,
                 VoiceEvent::GrantRevoked {

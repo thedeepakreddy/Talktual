@@ -105,11 +105,17 @@ pub struct Faults {
     pub corrupt_meta: AtomicBool,
     pub grant_get: AtomicU32,
     pub grant_put: AtomicU32,
+    /// Successful `replace` writes into the profile store (F-1 evidence).
+    pub writes: AtomicU32,
+    /// The last record written by `replace` (F-1 evidence).
+    pub last_written: Mutex<Option<ProfileRecord>>,
+    /// Holds a `replace` (under the lifecycle's commit lock) when armed
+    /// (F-2 race schedules).
+    pub replace_gate: Gate,
+    /// Holds a grant-store `put` (under the commit lock) when armed (F-2).
+    pub grant_put_gate: Gate,
     /// Insert stores the record but still reports failure.
     pub insert_then_fail: AtomicBool,
-    /// Successful profile-store mutations (insert, replace, remove). A test
-    /// that sees this unchanged knows nothing was written (Phase 8.7 F-1).
-    pub profile_writes: AtomicU32,
 }
 
 fn take(c: &AtomicU32) -> bool {
@@ -132,12 +138,9 @@ impl ProfileStore for FaultyProfiles {
         }
         if self.faults.insert_then_fail.load(Ordering::SeqCst) {
             self.inner.insert(r)?;
-            self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
             return Err(boom());
         }
-        self.inner.insert(r)?;
-        self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        self.inner.insert(r)
     }
     fn get(&self, id: VoiceProfileId) -> Result<Option<ProfileRecord>, CeError> {
         if take(&self.faults.get) {
@@ -164,22 +167,21 @@ impl ProfileStore for FaultyProfiles {
         Ok(r)
     }
     fn replace(&mut self, r: ProfileRecord, v: u32) -> Result<(), CeError> {
+        self.faults.replace_gate.pass();
         if take(&self.faults.replace) {
             return Err(boom());
         }
+        let written = r.clone();
         self.inner.replace(r, v)?;
-        self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
+        self.faults.writes.fetch_add(1, Ordering::SeqCst);
+        *self.faults.last_written.lock().unwrap() = Some(written);
         Ok(())
     }
     fn remove(&mut self, id: VoiceProfileId) -> Result<bool, CeError> {
         if take(&self.faults.remove) {
             return Err(boom());
         }
-        let removed = self.inner.remove(id)?;
-        if removed {
-            self.faults.profile_writes.fetch_add(1, Ordering::SeqCst);
-        }
-        Ok(removed)
+        self.inner.remove(id)
     }
     fn ids(&self) -> Result<Vec<VoiceProfileId>, CeError> {
         if take(&self.faults.ids) {
@@ -207,6 +209,7 @@ impl GrantStore for FaultyGrants {
         self.inner.get(id)
     }
     fn put(&mut self, g: VoiceGrant) -> Result<(), CeError> {
+        self.faults.grant_put_gate.pass();
         if take(&self.faults.grant_put) {
             return Err(boom());
         }

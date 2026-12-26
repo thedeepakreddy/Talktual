@@ -1,0 +1,62 @@
+# Boundary evidence at f8a1a480089362c8b250b4e3ac8e7aedf3233bf2
+## git diff --stat c5320eb^ f8a1a48 -- non-voice crates, adapters, root manifests, deny/toolchain
+ communication-engine/Cargo.toml | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+## ce-core non-voice files changed
+ communication-engine/crates/ce-core/src/ids.rs     |   40 +
+ communication-engine/crates/ce-core/src/lib.rs     |    1 +
+ 21 files changed, 6670 insertions(+)
+## changes to ce-core event.rs/privacy.rs/session.rs (expect none)
+## Cargo.toml files referencing ce-voice
+./Cargo.toml
+./crates/ce-voice/Cargo.toml
+## .rs files outside ce-voice referencing ce_voice
+crates/ce-core/src/voice/representation.rs
+## Lockfile package name/version changes
++name = "ce-voice"
++version = "0.1.0"
+-version = "0.2.18"
++version = "0.2.19"
+-version = "1.0.229"
++version = "1.0.230"
+-version = "1.0.229"
++version = "1.0.230"
+-version = "1.0.229"
++version = "1.0.230"
+-version = "1.0.154"
++version = "1.0.157"
+## lockfile changed in commits:
+e4d3a5b Update lockfile: patch bumps for RustSec advisories and yanked crates
+7399ab4 Phase 8.2: model-free DSP voice analysis foundation
+## cargo tree -p ce-voice -e normal
+ce-voice v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-voice)
+├── ce-audio-intel v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-audio-intel)
+│   ├── ce-audio v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-audio)
+│   │   ├── ce-core v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-core)
+│   │   │   ├── semver v1.0.28
+│   │   │   │   └── serde_core v1.0.230
+│   │   │   ├── serde v1.0.230
+│   │   │   │   ├── serde_core v1.0.230
+│   │   │   │   └── serde_derive v1.0.230 (proc-macro)
+│   │   │   │       ├── proc-macro2 v1.0.107
+│   │   │   │       │   └── unicode-ident v1.0.27
+│   │   │   │       ├── quote v1.0.47
+│   │   │   │       │   └── proc-macro2 v1.0.107 (*)
+│   │   │   │       └── syn v3.0.10
+│   │   │   │           ├── proc-macro2 v1.0.107 (*)
+│   │   │   │           ├── quote v1.0.47 (*)
+│   │   │   │           └── unicode-ident v1.0.27
+│   │   │   └── uuid v1.26.1
+│   │   │       └── serde_core v1.0.230
+│   │   ├── rtrb v0.4.1
+│   │   └── tokio v1.54.1
+│   │       └── pin-project-lite v0.2.19
+│   ├── ce-core v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-core) (*)
+│   ├── tokio v1.54.1 (*)
+│   └── uuid v1.26.1 (*)
+└── ce-core v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-core) (*)
+## cargo tree -i ce-voice --workspace (reverse deps)
+ce-voice v0.1.0 (/tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/audit-89/communication-engine/crates/ce-voice)
+└── ce-voice feature "default" (command-line)
+## cargo tree -p communication-engine contains ce-voice?
+0

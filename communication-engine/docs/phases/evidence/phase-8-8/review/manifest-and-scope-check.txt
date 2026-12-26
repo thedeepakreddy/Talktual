@@ -1,0 +1,8 @@
+$ git diff 53e3972 7f8f627 -- communication-engine/Cargo.toml communication-engine/Cargo.lock "communication-engine/crates/*/Cargo.toml" | wc -c
+0
+exit=0
+$ git diff --name-only 53e3972 7f8f627 -- communication-engine/crates/communication-engine communication-engine/crates/ce-core
+0
+$ git rev-parse HEAD
+7f8f627766fb5b917924c42c8a9e18b65c0a07f9
+$ git status --short (excluding target-review)

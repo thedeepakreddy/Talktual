@@ -184,6 +184,8 @@ pub enum EventPayload {
     Translation(crate::translation::TranslationEvent),
     /// An orchestration event (Phase 7).
     Orchestration(crate::orchestration::OrchestrationEvent),
+    /// A speech delivery or playback event (Phase 9). Operational only.
+    Delivery(crate::delivery::DeliveryEvent),
 }
 
 impl EventPayload {
@@ -211,6 +213,7 @@ impl EventPayload {
             EventPayload::Semantic(_) => "semantic",
             EventPayload::Translation(_) => "translation",
             EventPayload::Orchestration(_) => "orchestration",
+            EventPayload::Delivery(_) => "delivery",
         }
     }
 
@@ -240,6 +243,7 @@ impl EventPayload {
             EventPayload::Semantic(_) => EventTopic::Semantic,
             EventPayload::Translation(_) => EventTopic::Translation,
             EventPayload::Orchestration(_) => EventTopic::Orchestration,
+            EventPayload::Delivery(_) => EventTopic::Delivery,
         }
     }
 }
@@ -272,6 +276,8 @@ pub enum EventTopic {
     Translation,
     /// Pipeline lifecycle and orchestration findings (Phase 7).
     Orchestration,
+    /// Speech delivery and playback (Phase 9).
+    Delivery,
 }
 
 /// The envelope every event travels in.

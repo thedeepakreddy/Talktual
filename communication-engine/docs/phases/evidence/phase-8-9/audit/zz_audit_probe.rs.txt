@@ -1,0 +1,84 @@
+//! TEMPORARY independent-audit probe (Phase 8.9). Not part of the change set.
+//! Copied into crates/ce-voice/tests/ for one run, then removed.
+
+mod common;
+
+use ce_core::privacy::ConsentState;
+use ce_core::time::WallTime;
+use ce_core::voice::*;
+use ce_voice::Budget;
+use common::*;
+
+/// P1: withdrawing the session's voice_profile consent denies access, but
+/// does it erase the subject's biometric profile data (plan §11)?
+#[test]
+fn p1_consent_withdrawal_retains_profile_data() {
+    let h = harness();
+    let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
+    let id = enroll(&h, &g);
+    assert_eq!(h.status().profiles, 1);
+    h.consent.set(
+        session(1),
+        ConsentState::Revoked {
+            at: WallTime::from_unix_nanos(T0 + 1),
+        },
+    );
+    let e = h.lc.profile(&ctx(&g), id).unwrap_err();
+    println!("P1 read after withdrawal: {}", e.code());
+    let sweep = h.lc.sweep().unwrap();
+    println!("P1 sweep after withdrawal: {sweep:?}");
+    let st = h.status();
+    println!(
+        "P1 profiles held after withdrawal + sweep: {} (grants {})",
+        st.profiles, st.grants
+    );
+    // Record the observed behaviour (no assertion on policy intent).
+    assert_eq!(st.profiles, 1, "profile retained after consent withdrawal");
+}
+
+/// P2: an anchor grant with a use limit. Does the last admitted use of a
+/// grant that anchors the profile get consumed and then denied because the
+/// admission itself exhausted the anchor (suspending the profile)?
+#[test]
+fn p2_last_use_of_an_anchor_grant_suspends_and_denies() {
+    let h = harness();
+    let g = h.grant_with(
+        "subj-a",
+        session(1),
+        &[
+            VoiceScope::Enroll,
+            VoiceScope::ReadProfile,
+            VoiceScope::ExtractRepresentation,
+        ],
+        3_600_000,
+        Some(3),
+    );
+    let c = ctx(&g);
+    // use 1
+    let e = h.lc.begin_enrollment(&c, &request(&g)).unwrap();
+    h.lc.add_sample(&c, e.id, &sample(&g), &Budget::unbounded())
+        .unwrap();
+    let id = h.lc.finish_enrollment(&c, e.id).unwrap().profile.unwrap();
+    // use 2
+    h.lc.profile_representations(&c, id).unwrap();
+    // use 3: admitted (uses 2 < 3), but the admission exhausts the anchor.
+    let r = h.lc.profile_representations(&c, id);
+    println!("P2 third (last permitted) use: {:?}", r.as_ref().map(|v| v.len()).map_err(|e| e.code().to_string()));
+    let status = h.lc.grant_status(g.id).unwrap();
+    println!("P2 grant status after: {status:?}");
+    // Inspect the profile with a fresh, unlimited read grant.
+    let g2 = h.grant("subj-a", session(1), &[VoiceScope::ReadProfile]);
+    let p = h.lc.profile(&ctx(&g2), id).unwrap();
+    println!("P2 profile status after: {:?}", p.status);
+    let denial = h
+        .lc
+        .audit_records()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|r| match r.event {
+            VoiceEvent::Authorization { denied: Some(d), .. } => Some(d),
+            _ => None,
+        });
+    println!("P2 last audited denial: {denial:?}");
+}

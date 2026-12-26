@@ -28,8 +28,11 @@
 //! **Interruption.** Cancellation → `Rejected { cancelled }`; deadline →
 //! `Rejected { deadline_exceeded }`. No result is computed from a
 //! truncated clip. **Authorization** (grants, session consent) is not
-//! decided here: the runtime enforces it before and after a job
-//! (Phase 8.4/8.7). This module never logs, stores or emits audio or values.
+//! decided here. The planned runtime job service that would enforce it
+//! around a job does not exist (D5 deferred). A host calling the pipeline
+//! directly must enforce consent itself. Only [`crate::VoiceLifecycle`]
+//! operations enforce grants. This module never logs, stores or emits
+//! audio or values.
 
 use std::time::Instant;
 

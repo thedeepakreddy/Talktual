@@ -46,11 +46,6 @@ pub const COSINE_VERSION: &str = "1.0.0";
 pub const SHORT_INPUT_MS: u32 = 3_000;
 
 /// A replaceable comparator.
-///
-/// The lifecycle calls `decide` and `compare` while holding its commit lock
-/// (Phase 8.7). An implementation must therefore not call back into the
-/// lifecycle (it would deadlock) and must not panic (the lock would be
-/// poisoned, and every later lifecycle call fails closed).
 pub trait Comparator: Send + Sync {
     /// Declared capabilities.
     fn capabilities(&self) -> VoiceCapabilities;

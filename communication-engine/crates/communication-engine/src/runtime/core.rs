@@ -35,6 +35,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 mod audio;
+mod delivery;
 mod intel;
 mod pipeline;
 mod semantic;
@@ -47,10 +48,13 @@ use ce_audio::{AudioBackend, AudioSignal, BackendNotifier};
 use ce_audio_intel::VoiceActivityDetector;
 use ce_audio_intel::worker::IntelSignal;
 use ce_core::audio::StreamRequest;
+use ce_core::delivery::DeliveryEvent;
 use ce_core::translation::TranslationEndReason;
 use ce_semantic::SemanticSignal;
 use ce_speech::worker::SpeechSignal;
 use ce_translate::TranslationSignal;
+use delivery::{DELIVERY_SIGNAL_CAPACITY, DeliveryState};
+pub(crate) use delivery::{DeliveryProviders, StartRejected};
 use intel::{INTEL_SIGNAL_CAPACITY, IntelState};
 #[cfg(feature = "test-hooks")]
 pub(crate) use pipeline::TestHook;
@@ -98,6 +102,13 @@ pub(crate) enum CoreMsg {
         detector: Box<dyn VoiceActivityDetector>,
         reply: oneshot::Sender<CeResult<CommandOutcome>>,
     },
+    /// Start a speech output on a playback writer (Phase 9; not
+    /// serializable: the writer moves into the output).
+    StartSpeechOutput {
+        writer: Box<ce_audio::PlaybackWriter>,
+        config: Option<ce_core::delivery::SpeechOutputConfig>,
+        reply: oneshot::Sender<Result<CommandOutcome, StartRejected>>,
+    },
 }
 
 impl std::fmt::Debug for CoreMsg {
@@ -107,6 +118,7 @@ impl std::fmt::Debug for CoreMsg {
             CoreMsg::Register { .. } => f.write_str("Register"),
             CoreMsg::OpenAudio { .. } => f.write_str("OpenAudio"),
             CoreMsg::StartAnalysisWith { .. } => f.write_str("StartAnalysisWith"),
+            CoreMsg::StartSpeechOutput { .. } => f.write_str("StartSpeechOutput"),
             #[cfg(feature = "test-hooks")]
             CoreMsg::Test(_) => f.write_str("Test"),
         }
@@ -129,6 +141,7 @@ pub(crate) struct CoreDeps {
     pub(crate) speech: SpeechProviders,
     pub(crate) semantic: SemanticProviders,
     pub(crate) translation: TranslationProviders,
+    pub(crate) delivery: DeliveryProviders,
 }
 
 #[derive(Debug)]
@@ -186,6 +199,9 @@ pub(crate) struct Core {
     translation_rx: Option<mpsc::Receiver<Tagged<TranslationSignal>>>,
     translation_providers: TranslationProviders,
     pipelines: Pipelines,
+    delivery: Option<DeliveryState>,
+    delivery_rx: Option<mpsc::Receiver<Tagged<DeliveryEvent>>>,
+    delivery_providers: DeliveryProviders,
 }
 
 pub(super) async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -213,6 +229,7 @@ enum DataMsg {
     Speech(Tagged<SpeechSignal>),
     Semantic(Tagged<SemanticSignal>),
     Translation(Tagged<TranslationSignal>),
+    Delivery(Tagged<DeliveryEvent>),
     Tick,
 }
 
@@ -227,6 +244,7 @@ async fn next_data(
     speech_rx: &mut Option<mpsc::Receiver<Tagged<SpeechSignal>>>,
     semantic_rx: &mut Option<mpsc::Receiver<Tagged<SemanticSignal>>>,
     translation_rx: &mut Option<mpsc::Receiver<Tagged<TranslationSignal>>>,
+    delivery_rx: &mut Option<mpsc::Receiver<Tagged<DeliveryEvent>>>,
     tick: &mut Option<tokio::time::Interval>,
 ) -> DataMsg {
     tokio::select! {
@@ -237,6 +255,7 @@ async fn next_data(
         Some(signal) = recv_opt(speech_rx) => DataMsg::Speech(signal),
         Some(signal) = recv_opt(semantic_rx) => DataMsg::Semantic(signal),
         Some(signal) = recv_opt(translation_rx) => DataMsg::Translation(signal),
+        Some(signal) = recv_opt(delivery_rx) => DataMsg::Delivery(signal),
         () = tick_opt(tick) => DataMsg::Tick,
         else => std::future::pending::<DataMsg>().await,
     }
@@ -279,7 +298,16 @@ impl Core {
         } else {
             (None, None)
         };
+        let (delivery, delivery_rx) = if audio.is_some() {
+            let (tx, rx) = mpsc::channel(DELIVERY_SIGNAL_CAPACITY);
+            (Some(DeliveryState::new(tx)), Some(rx))
+        } else {
+            (None, None)
+        };
         Self {
+            delivery,
+            delivery_rx,
+            delivery_providers: deps.delivery,
             pipelines: Pipelines::default(),
             translation,
             translation_rx,
@@ -350,6 +378,7 @@ impl Core {
                     &mut self.speech_rx,
                     &mut self.semantic_rx,
                     &mut self.translation_rx,
+                    &mut self.delivery_rx,
                     &mut self.audio_tick,
                 ) => self.handle_data(data).await,
             }
@@ -383,7 +412,9 @@ impl Core {
             DataMsg::Speech(signal) => self.handle_speech_signal(signal),
             DataMsg::Semantic(signal) => self.handle_semantic_signal(signal),
             DataMsg::Translation(signal) => self.handle_translation_signal(signal),
+            DataMsg::Delivery(signal) => self.handle_delivery_signal(signal),
             DataMsg::Tick => {
+                self.delivery_housekeeping();
                 self.speech_housekeeping();
                 self.semantic_housekeeping();
                 self.translation_housekeeping();
@@ -876,6 +907,15 @@ impl Core {
                 let _ = reply.send(result);
                 false
             }
+            CoreMsg::StartSpeechOutput {
+                writer,
+                config,
+                reply,
+            } => {
+                let result = self.start_speech_output(*writer, config).await;
+                let _ = reply.send(result);
+                false
+            }
             CoreMsg::Command { envelope, reply } => {
                 self.current_correlation = Some(envelope.correlation_id);
                 self.log(
@@ -977,6 +1017,19 @@ impl Core {
                             self.restart_pipeline(stream_id, spec).await
                         }
                         Command::QueryPipeline { stream_id } => self.query_pipeline(stream_id),
+                        Command::DeliverSpeech { stream_id, request } => {
+                            self.deliver_speech(stream_id, *request).await
+                        }
+                        Command::ControlDelivery { stream_id, control } => {
+                            self.control_delivery(stream_id, control).await
+                        }
+                        Command::QuerySpeechOutput { stream_id } => {
+                            self.query_speech_output(stream_id).await
+                        }
+                        Command::StopSpeechOutput { stream_id } => {
+                            self.stop_speech_output(stream_id).await
+                        }
+                        Command::ListSynthesizers => Ok(self.list_synthesizers()),
                         _ => Err(CeError::invalid_input(
                             "command.unsupported",
                             "command not supported by this runtime",
@@ -1205,6 +1258,16 @@ impl Core {
     }
 
     async fn query_health(&mut self) -> RuntimeHealth {
+        // Refresh the speech outputs' last known status (bounded per output).
+        let outputs: Vec<ce_core::ids::AudioStreamId> = self
+            .speech_output_statuses()
+            .iter()
+            .filter(|s| s.ended.is_none())
+            .map(|s| s.stream)
+            .collect();
+        for id in outputs {
+            let _ = self.query_speech_output(id).await;
+        }
         for i in 0..self.slots.len() {
             if matches!(
                 self.slots[i].state,
@@ -1227,6 +1290,7 @@ impl Core {
             semantics: self.semantic_statuses(),
             translations: self.translation_statuses(),
             pipelines: self.pipeline_statuses(),
+            speech_outputs: self.speech_output_statuses(),
         }
     }
 
@@ -1305,6 +1369,14 @@ impl Core {
         // observations used as hints) are translated.
         self.stop_all_translations(Some(id), TranslationEndReason::SourceEnded, deadline)
             .await;
+        // Speech outputs stop before their playback streams close: live
+        // deliveries are cancelled, never left playing.
+        self.stop_all_speech_outputs(
+            Some(id),
+            ce_core::delivery::OutputEndReason::SessionClosed,
+            deadline,
+        )
+        .await;
         self.stop_analyses(
             Some(id),
             ce_core::intel::AnalysisEndReason::StreamClosed,
@@ -1437,6 +1509,8 @@ impl Core {
         .await;
         self.stop_all_translations(None, TranslationEndReason::Shutdown, deadline)
             .await;
+        self.stop_all_speech_outputs(None, ce_core::delivery::OutputEndReason::Shutdown, deadline)
+            .await;
         self.stop_analyses(None, ce_core::intel::AnalysisEndReason::Shutdown, deadline)
             .await;
         self.pipelines_teardown_end(None);
@@ -1457,7 +1531,8 @@ impl Core {
             + self.drain_intel(deadline).await
             + self.drain_speech(deadline).await
             + self.drain_semantic(deadline).await
-            + self.drain_translation(deadline).await;
+            + self.drain_translation(deadline).await
+            + self.drain_delivery(deadline).await;
         if stuck > 0 {
             self.log(
                 Observation::log(Level::Warn, "audio.workers_did_not_exit").field("count", stuck),
@@ -1572,6 +1647,7 @@ mod scheduling_tests {
                 &mut speech_rx,
                 &mut semantic_rx,
                 &mut tr_rx,
+                &mut None,
                 &mut tick,
             )
             .await;

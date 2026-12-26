@@ -1,0 +1,239 @@
+warning[duplicate]: found 2 duplicate entries for crate 'jni-sys'
+   ┌─ /tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/Cargo.lock:35:1
+   │  
+35 │ ╭ jni-sys 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+36 │ │ jni-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ jni-sys v0.3.1
+     ├── ndk v0.9.0
+     │   └── cpal v0.18.2
+     │       └── ce-audio v0.1.0
+     │           ├── ce-audio-intel v0.1.0
+     │           │   ├── (dev) ce-orchestrate v0.1.0
+     │           │   │   └── communication-engine v0.1.0
+     │           │   │       └── ce-testkit v0.1.0
+     │           │   │           └── (dev) communication-engine v0.1.0 (*)
+     │           │   ├── ce-speech v0.1.0
+     │           │   │   └── communication-engine v0.1.0 (*)
+     │           │   ├── ce-voice v0.1.0
+     │           │   └── communication-engine v0.1.0 (*)
+     │           ├── ce-speech v0.1.0 (*)
+     │           ├── ce-testkit v0.1.0 (*)
+     │           └── communication-engine v0.1.0 (*)
+     └── ndk-sys v0.6.0+11769913
+         └── ndk v0.9.0 (*)
+   ├ jni-sys v0.4.1
+     ├── jni v0.22.4
+     │   └── cpal v0.18.2
+     │       └── ce-audio v0.1.0
+     │           ├── ce-audio-intel v0.1.0
+     │           │   ├── (dev) ce-orchestrate v0.1.0
+     │           │   │   └── communication-engine v0.1.0
+     │           │   │       └── ce-testkit v0.1.0
+     │           │   │           └── (dev) communication-engine v0.1.0 (*)
+     │           │   ├── ce-speech v0.1.0
+     │           │   │   └── communication-engine v0.1.0 (*)
+     │           │   ├── ce-voice v0.1.0
+     │           │   └── communication-engine v0.1.0 (*)
+     │           ├── ce-speech v0.1.0 (*)
+     │           ├── ce-testkit v0.1.0 (*)
+     │           └── communication-engine v0.1.0 (*)
+     └── jni-sys v0.3.1
+         ├── ndk v0.9.0
+         │   └── cpal v0.18.2 (*)
+         └── ndk-sys v0.6.0+11769913
+             └── ndk v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'syn'
+   ┌─ /tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/Cargo.lock:77:1
+   │  
+77 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
+78 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ syn v2.0.119
+     ├── jni-macros v0.22.4
+     │   └── jni v0.22.4
+     │       └── cpal v0.18.2
+     │           └── ce-audio v0.1.0
+     │               ├── ce-audio-intel v0.1.0
+     │               │   ├── (dev) ce-orchestrate v0.1.0
+     │               │   │   └── communication-engine v0.1.0
+     │               │   │       └── ce-testkit v0.1.0
+     │               │   │           └── (dev) communication-engine v0.1.0 (*)
+     │               │   ├── ce-speech v0.1.0
+     │               │   │   └── communication-engine v0.1.0 (*)
+     │               │   ├── ce-voice v0.1.0
+     │               │   └── communication-engine v0.1.0 (*)
+     │               ├── ce-speech v0.1.0 (*)
+     │               ├── ce-testkit v0.1.0 (*)
+     │               └── communication-engine v0.1.0 (*)
+     ├── jni-sys-macros v0.4.1
+     │   └── jni-sys v0.4.1
+     │       ├── jni v0.22.4 (*)
+     │       └── jni-sys v0.3.1
+     │           ├── ndk v0.9.0
+     │           │   └── cpal v0.18.2 (*)
+     │           └── ndk-sys v0.6.0+11769913
+     │               └── ndk v0.9.0 (*)
+     ├── num-derive v0.4.2
+     │   └── cpal v0.18.2 (*)
+     ├── num_enum_derive v0.7.6
+     │   └── num_enum v0.7.6
+     │       └── ndk v0.9.0 (*)
+     ├── thiserror-impl v1.0.69
+     │   └── thiserror v1.0.69
+     │       └── ndk v0.9.0 (*)
+     ├── windows-implement v0.60.2
+     │   └── windows-core v0.62.2
+     │       ├── cpal v0.18.2 (*)
+     │       ├── windows v0.62.2
+     │       │   └── cpal v0.18.2 (*)
+     │       ├── windows-collections v0.3.2
+     │       │   └── windows v0.62.2 (*)
+     │       ├── windows-future v0.3.2
+     │       │   └── windows v0.62.2 (*)
+     │       └── windows-numerics v0.3.1
+     │           └── windows v0.62.2 (*)
+     └── windows-interface v0.59.3
+         └── windows-core v0.62.2 (*)
+   ├ syn v3.0.10
+     ├── serde_derive v1.0.230
+     │   └── serde v1.0.230
+     │       ├── ce-core v0.1.0
+     │       │   ├── ce-audio v0.1.0
+     │       │   │   ├── ce-audio-intel v0.1.0
+     │       │   │   │   ├── (dev) ce-orchestrate v0.1.0
+     │       │   │   │   │   └── communication-engine v0.1.0
+     │       │   │   │   │       └── ce-testkit v0.1.0
+     │       │   │   │   │           └── (dev) communication-engine v0.1.0 (*)
+     │       │   │   │   ├── ce-speech v0.1.0
+     │       │   │   │   │   └── communication-engine v0.1.0 (*)
+     │       │   │   │   ├── ce-voice v0.1.0
+     │       │   │   │   └── communication-engine v0.1.0 (*)
+     │       │   │   ├── ce-speech v0.1.0 (*)
+     │       │   │   ├── ce-testkit v0.1.0 (*)
+     │       │   │   └── communication-engine v0.1.0 (*)
+     │       │   ├── ce-audio-intel v0.1.0 (*)
+     │       │   ├── ce-orchestrate v0.1.0 (*)
+     │       │   ├── ce-semantic v0.1.0
+     │       │   │   └── communication-engine v0.1.0 (*)
+     │       │   ├── ce-speech v0.1.0 (*)
+     │       │   ├── ce-testkit v0.1.0 (*)
+     │       │   ├── ce-translate v0.1.0
+     │       │   │   ├── (dev) ce-orchestrate v0.1.0 (*)
+     │       │   │   └── communication-engine v0.1.0 (*)
+     │       │   ├── ce-voice v0.1.0 (*)
+     │       │   └── communication-engine v0.1.0 (*)
+     │       ├── ce-semantic v0.1.0 (*)
+     │       ├── ce-speech v0.1.0 (*)
+     │       └── ce-translate v0.1.0 (*)
+     ├── thiserror-impl v2.0.21
+     │   └── thiserror v2.0.21
+     │       └── jni v0.22.4
+     │           └── cpal v0.18.2
+     │               └── ce-audio v0.1.0 (*)
+     ├── tokio-macros v2.7.2
+     │   └── tokio v1.54.1
+     │       ├── (dev) ce-audio v0.1.0 (*)
+     │       ├── ce-audio-intel v0.1.0 (*)
+     │       ├── (dev) ce-semantic v0.1.0 (*)
+     │       ├── ce-speech v0.1.0 (*)
+     │       ├── ce-testkit v0.1.0 (*)
+     │       ├── ce-translate v0.1.0 (*)
+     │       ├── communication-engine v0.1.0 (*)
+     │       └── tokio-util v0.7.20
+     │           └── communication-engine v0.1.0 (*)
+     └── wasm-bindgen-macro-support v0.2.130
+         └── wasm-bindgen-macro v0.2.130
+             └── wasm-bindgen v0.2.130
+                 ├── js-sys v0.3.107
+                 │   ├── cpal v0.18.2 (*)
+                 │   └── web-sys v0.3.107
+                 │       └── cpal v0.18.2 (*)
+                 └── web-sys v0.3.107 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
+   ┌─ /tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/Cargo.lock:79:1
+   │  
+79 │ ╭ thiserror 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+80 │ │ thiserror 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ thiserror v1.0.69
+     └── ndk v0.9.0
+         └── cpal v0.18.2
+             └── ce-audio v0.1.0
+                 ├── ce-audio-intel v0.1.0
+                 │   ├── (dev) ce-orchestrate v0.1.0
+                 │   │   └── communication-engine v0.1.0
+                 │   │       └── ce-testkit v0.1.0
+                 │   │           └── (dev) communication-engine v0.1.0 (*)
+                 │   ├── ce-speech v0.1.0
+                 │   │   └── communication-engine v0.1.0 (*)
+                 │   ├── ce-voice v0.1.0
+                 │   └── communication-engine v0.1.0 (*)
+                 ├── ce-speech v0.1.0 (*)
+                 ├── ce-testkit v0.1.0 (*)
+                 └── communication-engine v0.1.0 (*)
+   ├ thiserror v2.0.21
+     └── jni v0.22.4
+         └── cpal v0.18.2
+             └── ce-audio v0.1.0
+                 ├── ce-audio-intel v0.1.0
+                 │   ├── (dev) ce-orchestrate v0.1.0
+                 │   │   └── communication-engine v0.1.0
+                 │   │       └── ce-testkit v0.1.0
+                 │   │           └── (dev) communication-engine v0.1.0 (*)
+                 │   ├── ce-speech v0.1.0
+                 │   │   └── communication-engine v0.1.0 (*)
+                 │   ├── ce-voice v0.1.0
+                 │   └── communication-engine v0.1.0 (*)
+                 ├── ce-speech v0.1.0 (*)
+                 ├── ce-testkit v0.1.0 (*)
+                 └── communication-engine v0.1.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
+   ┌─ /tmp/claude-0/-home-user-Talktual/365c4d1f-11c5-590f-8e6f-f7549c403af3/scratchpad/review-87/communication-engine/Cargo.lock:81:1
+   │  
+81 │ ╭ thiserror-impl 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+82 │ │ thiserror-impl 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ thiserror-impl v1.0.69
+     └── thiserror v1.0.69
+         └── ndk v0.9.0
+             └── cpal v0.18.2
+                 └── ce-audio v0.1.0
+                     ├── ce-audio-intel v0.1.0
+                     │   ├── (dev) ce-orchestrate v0.1.0
+                     │   │   └── communication-engine v0.1.0
+                     │   │       └── ce-testkit v0.1.0
+                     │   │           └── (dev) communication-engine v0.1.0 (*)
+                     │   ├── ce-speech v0.1.0
+                     │   │   └── communication-engine v0.1.0 (*)
+                     │   ├── ce-voice v0.1.0
+                     │   └── communication-engine v0.1.0 (*)
+                     ├── ce-speech v0.1.0 (*)
+                     ├── ce-testkit v0.1.0 (*)
+                     └── communication-engine v0.1.0 (*)
+   ├ thiserror-impl v2.0.21
+     └── thiserror v2.0.21
+         └── jni v0.22.4
+             └── cpal v0.18.2
+                 └── ce-audio v0.1.0
+                     ├── ce-audio-intel v0.1.0
+                     │   ├── (dev) ce-orchestrate v0.1.0
+                     │   │   └── communication-engine v0.1.0
+                     │   │       └── ce-testkit v0.1.0
+                     │   │           └── (dev) communication-engine v0.1.0 (*)
+                     │   ├── ce-speech v0.1.0
+                     │   │   └── communication-engine v0.1.0 (*)
+                     │   ├── ce-voice v0.1.0
+                     │   └── communication-engine v0.1.0 (*)
+                     ├── ce-speech v0.1.0 (*)
+                     ├── ce-testkit v0.1.0 (*)
+                     └── communication-engine v0.1.0 (*)
+
+advisories ok, bans ok, licenses ok, sources ok

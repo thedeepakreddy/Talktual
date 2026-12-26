@@ -33,18 +33,12 @@
 //!   * the non-cryptographic fingerprint;
 //!   * that values match their summaries.
 //!
-//!   A record that fails is blocked and reported (`voice.integrity_mismatch`),
-//!   never returned.
-//! * **No unverified write-back** (Phase 8.7 remediation F-1). Reads and
-//!   housekeeping may persist a suspension (anchor grant expired or
-//!   exhausted). That write happens only for a record whose metadata and
-//!   values passed the full check: full loads and listings check first,
-//!   `sweep` checks before writing (and blocks on failure), and the
-//!   metadata-only comparison load never writes (the suspension applies in
-//!   memory; the next full load persists it).
+//!   A record that fails is never returned. A direct read blocks it and
+//!   reports `voice.integrity_mismatch`. `list_profiles` only skips it,
+//!   and the next direct read or sweep blocks it (audit A-8).
 
 use ce_core::CeError;
-use ce_core::ids::{CorrelationId, VoiceProfileId};
+use ce_core::ids::VoiceProfileId;
 use ce_core::time::WallTime;
 use ce_core::voice::common::codes;
 use ce_core::voice::{
@@ -62,6 +56,18 @@ use super::{
     PendingUpdate, State, SweepReport, VoiceLifecycle, not_authorized, store_failed, unavailable,
 };
 
+/// A profile record whose metadata and values passed full verification
+/// (F-1). It can only be built by `VoiceLifecycle::verify`, and the
+/// suspension write-back in `refresh` takes its record from one, so an
+/// unverified record cannot be made durable there.
+struct Verified(ProfileRecord);
+
+impl Verified {
+    fn into_inner(self) -> ProfileRecord {
+        self.0
+    }
+}
+
 /// One entry of a subject's profile list (metadata only).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileListing {
@@ -77,19 +83,6 @@ pub struct ProfileListing {
     pub created_at: WallTime,
     /// Expires at.
     pub expires_at: Option<WallTime>,
-}
-
-/// Whether [`VoiceLifecycle::refresh`] may write a suspension back
-/// (Phase 8.7 remediation F-1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RefreshWrite {
-    /// The caller verified metadata and values: the write may happen.
-    Verified,
-    /// Run the full check first; on failure block and report, never write.
-    VerifyFirst,
-    /// Values were not verified (metadata-only load): apply the effective
-    /// status in memory and write nothing.
-    Never,
 }
 
 fn version_conflict() -> CeError {
@@ -164,12 +157,30 @@ impl VoiceLifecycle {
         self.check_values(rec)
     }
 
+    /// Fully verify a record (metadata and values) and wrap it as
+    /// [`Verified`]. That is the only way to obtain a `Verified` (F-1).
+    fn verify(&self, rec: ProfileRecord) -> Result<Verified, CeError> {
+        self.check_record(&rec)?;
+        Ok(Verified(rec))
+    }
+
     /// Block a profile whose integrity check failed and report it
     /// (`voice.integrity_mismatch`), as every load does.
     fn integrity_failed(
         &self,
         st: &mut State,
-        correlation: Option<CorrelationId>,
+        ctx: &RequestContext,
+        id: VoiceProfileId,
+        e: &CeError,
+    ) -> CeError {
+        self.block_integrity(st, Some(ctx.correlation), id, e)
+    }
+
+    /// [`Self::integrity_failed`] without a request context (sweep).
+    fn block_integrity(
+        &self,
+        st: &mut State,
+        correlation: Option<ce_core::ids::CorrelationId>,
         id: VoiceProfileId,
         e: &CeError,
     ) -> CeError {
@@ -223,8 +234,7 @@ impl VoiceLifecycle {
     /// Like [`Self::load`], but `verify_values: false` checks metadata
     /// integrity only and leaves the stored values unread (Phase 8.7
     /// comparison; the caller must run [`Self::check_values`] before any
-    /// value is used). Such a load never writes: its refresh applies a
-    /// suspension in memory only ([`RefreshWrite::Never`], remediation F-1).
+    /// value is used).
     fn load_checked(
         &self,
         st: &mut State,
@@ -250,31 +260,28 @@ impl VoiceLifecycle {
             self.check_metadata(&rec)
         };
         if let Err(e) = checked {
-            return Err(self.integrity_failed(st, Some(ctx.correlation), id, &e));
+            return Err(self.integrity_failed(st, ctx, id, &e));
         }
-        let write = if verify_values {
-            RefreshWrite::Verified
-        } else {
-            RefreshWrite::Never
-        };
-        self.refresh(st, rec, Some(ctx), write)?
-            .ok_or_else(unavailable)
+        self.refresh(st, rec, Some(ctx))?.ok_or_else(unavailable)
     }
 
     /// Apply retention and the anchor grant's status: an expired profile is
     /// erased, an anchor revoked is erased, an anchor expired or exhausted
     /// suspends an active profile. `None`: erased.
     ///
-    /// Erasure removes the record whatever its values hold. A suspension is
-    /// a write (a re-versioned, re-sealed record), and `write` says whether
-    /// it may happen (remediation F-1): a record whose values were not
-    /// verified is never written back.
+    /// **No unverified write-back (F-1).** Suspension changes only status
+    /// and version, but the store writes whole records. So the suspended
+    /// record is written only after it passes full verification
+    /// ([`Self::verify`]: metadata and values), whatever the caller checked
+    /// before. If verification fails, the profile is blocked, the failure is
+    /// audited (code only), `voice.integrity_mismatch` is returned and
+    /// **nothing is written**. This covers every caller: `load`, the
+    /// metadata-only load of `compare_with_profile`, and `sweep`.
     fn refresh(
         &self,
         st: &mut State,
         rec: ProfileRecord,
         ctx: Option<&RequestContext>,
-        write: RefreshWrite,
     ) -> Result<Option<ProfileRecord>, CeError> {
         let now = self.now();
         let corr = ctx.map(|c| c.correlation);
@@ -301,23 +308,12 @@ impl VoiceLifecycle {
         }
         if rec.profile.status == ProfileStatus::Active && anchor_status != Some(GrantStatus::Active)
         {
-            match write {
-                RefreshWrite::Verified => {}
-                RefreshWrite::VerifyFirst => {
-                    if let Err(e) = self.check_record(&rec) {
-                        return Err(self.integrity_failed(st, corr, id, &e));
-                    }
-                }
-                RefreshWrite::Never => {
-                    // The effective status, in memory only: same version,
-                    // nothing re-sealed, nothing stored, nothing audited.
-                    // The next full load verifies and persists it.
-                    let mut next = rec;
-                    next.profile.status =
-                        next.profile.status.transition(ProfileStatus::Suspended)?;
-                    return Ok(Some(next));
-                }
-            }
+            let id = rec.profile.id;
+            let verified = match self.verify(rec) {
+                Ok(v) => v,
+                Err(e) => return Err(self.block_integrity(st, corr, id, &e)),
+            };
+            let rec = verified.into_inner();
             let mut next = rec.clone();
             next.profile.status = rec.profile.status.transition(ProfileStatus::Suspended)?;
             next.profile.version = rec
@@ -457,13 +453,11 @@ impl VoiceLifecycle {
     /// probes reconstruct a stored `ce.voice.stats` vector.
     ///
     /// **Order** (under the commit lock):
-    /// 1. authorize both scopes (one use, counted even if the call then
-    ///    fails, as for every read);
+    /// 1. authorize both scopes (one use);
     /// 2. metadata-only load (blocked, subject, profile integrity, metadata
     ///    fingerprints; a failure blocks the profile);
-    /// 3. retention and anchor refresh; a suspension is applied in memory
-    ///    only, never written, because the values are not yet verified
-    ///    (remediation F-1);
+    /// 3. retention and anchor refresh; a suspension write-back first fully
+    ///    verifies the record, and a failure blocks it and writes nothing;
     /// 4. require `Active`;
     /// 5. select the stored representation of the probe's kind (none:
     ///    `Refused { kind_mismatch }`);
@@ -542,7 +536,7 @@ impl VoiceLifecycle {
         }
         // 7. Stored-value integrity before any value is used.
         if let Err(e) = self.check_values(&rec) {
-            return Err(self.integrity_failed(&mut st, Some(ctx.correlation), id, &e));
+            return Err(self.integrity_failed(&mut st, ctx, id, &e));
         }
         // 8. Delegate.
         let outcome = self.comparator.compare(stored, probe, max)?;
@@ -586,7 +580,7 @@ impl VoiceLifecycle {
             if rec.profile.subject != ctx.subject || self.check_record(&rec).is_err() {
                 continue;
             }
-            let Some(rec) = self.refresh(&mut st, rec, Some(ctx), RefreshWrite::Verified)? else {
+            let Some(rec) = self.refresh(&mut st, rec, Some(ctx))? else {
                 continue;
             };
             if out.len() == limit as usize {
@@ -956,6 +950,28 @@ impl VoiceLifecycle {
         let mut st = self.lock()?;
         let now = self.now();
         let mut report = SweepReport::default();
+        // Plan §11 (audit A-1, owner decision B): poll the consent of every
+        // session holding a live grant; a withdrawal revokes the session's
+        // grants and erases what they anchor. A consent-source error erases
+        // nothing (access is already denied, fail closed).
+        // A grant-store failure here skips the poll for this sweep only;
+        // retention and the rest of the sweep still run (re-check C-13).
+        let mut sessions = std::collections::BTreeSet::new();
+        for g in st.grants.ids().unwrap_or_default() {
+            if let Ok(Some(grant)) = st.grants.get(g) {
+                if grant.revoked_at.is_none() {
+                    sessions.insert(grant.session);
+                }
+            }
+        }
+        for session in sessions {
+            if let Ok(ce_core::privacy::ConsentState::Revoked { .. }) =
+                self.consent.voice_profile_consent(session)
+            {
+                st.withdrawn.insert(session);
+            }
+        }
+        report.erasures_incomplete += self.apply_withdrawals(&mut st);
         for id in st.profiles.ids().map_err(|e| store_failed(&e))? {
             if st.blocked.contains(&id) {
                 // Blocked records wait for a repeated erasure request.
@@ -968,12 +984,11 @@ impl VoiceLifecycle {
                 rec.profile.status == ProfileStatus::Active,
                 rec.profile.expires_at.is_some_and(|t| now >= t),
             );
-            // Sweep reads no value otherwise, so a suspension is written only
-            // after the full check; a record that fails it is blocked and
-            // reported, and the sweep goes on (remediation F-1).
-            let refreshed = match self.refresh(&mut st, rec, None, RefreshWrite::VerifyFirst) {
+            let refreshed = match self.refresh(&mut st, rec, None) {
+                Ok(r) => r,
+                // F-1: blocked, audited and not written; keep sweeping.
                 Err(e) if e.code() == codes::INTEGRITY_MISMATCH => continue,
-                r => r?,
+                Err(e) => return Err(e),
             };
             match refreshed {
                 None if expired && st.blocked.contains(&id) => report.erasures_incomplete += 1,
@@ -1028,5 +1043,75 @@ impl VoiceLifecycle {
             }
         }
         Ok(report)
+    }
+}
+
+// ---------------------------------------------------------------- Phase 9
+
+/// Phase 9 bridge: speaking with a profile voice is the `create` scope on
+/// that profile. **`create` is not served** (`SERVED_SCOPES`), so today
+/// every decision is `Deny { restricted }`, audited like any other
+/// authorization. The rest of the decision (grant, consent, an active
+/// profile of the same subject) is already written so that serving
+/// `create` later is a policy change, not new code; it is not reachable
+/// now and is not claimed as tested.
+impl VoiceLifecycle {
+    fn decide_voice_use(
+        &self,
+        use_: &ce_core::delivery::VoiceUse<'_>,
+        admit: bool,
+    ) -> ce_core::voice::PolicyDecision {
+        use ce_core::voice::PolicyDecision;
+        let deny = |reason| PolicyDecision::Deny { reason };
+        let Ok(mut st) = self.lock() else {
+            return deny(DenyReason::PolicyUnavailable);
+        };
+        let ctx = use_.context;
+        if let Err(reason) = self.authorize_reason(
+            &mut st,
+            ctx,
+            VoiceScope::Create,
+            ProfileRequirement::None,
+            use_.profile,
+            admit,
+        ) {
+            return deny(reason);
+        }
+        let Some(id) = use_.profile else {
+            return deny(DenyReason::ProfileNotActive);
+        };
+        let Ok(rec) = self.load(&mut st, ctx, VoiceScope::Create, id) else {
+            return deny(DenyReason::ProfileNotActive);
+        };
+        let s = rec.profile.status;
+        if self
+            .require(
+                &mut st,
+                ctx,
+                VoiceScope::Create,
+                &rec,
+                ProfileRequirement::Active(s),
+            )
+            .is_err()
+        {
+            return deny(DenyReason::ProfileNotActive);
+        }
+        PolicyDecision::Allow { grant: ctx.grant }
+    }
+}
+
+impl ce_core::delivery::VoiceUseAuthorizer for VoiceLifecycle {
+    fn authorize_voice_use(
+        &self,
+        use_: &ce_core::delivery::VoiceUse<'_>,
+    ) -> ce_core::voice::PolicyDecision {
+        self.decide_voice_use(use_, true)
+    }
+
+    fn recheck_voice_use(
+        &self,
+        use_: &ce_core::delivery::VoiceUse<'_>,
+    ) -> ce_core::voice::PolicyDecision {
+        self.decide_voice_use(use_, false)
     }
 }

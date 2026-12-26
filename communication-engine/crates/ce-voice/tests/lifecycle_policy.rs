@@ -461,20 +461,19 @@ fn consent_withdrawal_and_policy_outage_fail_closed_everywhere() {
     let g = h.grant("subj-a", session(1), &ALL_LIFECYCLE);
     let pid = enroll(&h, &g);
     let c = ctx(&g);
+    // Withdrawal (another session, so the outage checks below keep their
+    // data): denied at once. Since the 8.9 A-1 decision it also erases;
+    // see `lifecycle_consent_withdrawal.rs`.
+    let g2 = h.grant("subj-b", session(2), &ALL_LIFECYCLE);
+    let pid2 = enroll(&h, &g2);
     h.consent.set(
-        session(1),
+        session(2),
         ConsentState::Revoked {
             at: WallTime::from_unix_nanos(T0 + 1),
         },
     );
-    h.lc.profile(&c, pid).unwrap_err();
+    h.lc.profile(&ctx(&g2), pid2).unwrap_err();
     assert_eq!(last_denial(&h), Some(DenyReason::SessionConsentMissing));
-    h.consent.set(
-        session(1),
-        ConsentState::Granted {
-            at: WallTime::from_unix_nanos(T0),
-        },
-    );
     h.consent.fail.store(true, Ordering::SeqCst);
     h.lc.profile(&c, pid).unwrap_err();
     assert_eq!(last_denial(&h), Some(DenyReason::PolicyUnavailable));

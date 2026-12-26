@@ -28,13 +28,9 @@ defaults D2–D7; D1 resolved as this local branch).
 | 8.4 Policy, grants, enrollment, profiles and erasure | done, verified; accepted by the user | `5b7d89c` |
 | 8.5 Representation compatibility and comparison integrity | done, verified; accepted by the user | `b21a58c` |
 | 8.6 Comparison semantics and evaluation foundation (gap closure, Option A) | done, verified; accepted by the user | `6647091` |
-| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **not accepted.** Stage C implemented (`9cb78e5`); Stage D review required remediation (F-1–F-3); remediation implemented and verified locally (`phase-8-7-remediation.md`); awaiting independent re-review and Stage E | `9cb78e5`, then the remediation commit |
-| 8.8–8.9 | not started (scope not specified in the repository beyond `phase-8-plan.md` §18; see `phase-8-7-remediation.md` §9) | — |
-
-*Correction (Phase 8.7 remediation F-3).* Until the remediation commit,
-the 8.7 row read "**done, verified**". That was inaccurate: the 8.7 report
-itself said "awaiting independent review", and the Stage D review then
-required remediation. The row now states the actual status.
+| 8.7 Lifecycle comparison integration (re-scoped; runtime/job service deferred) | **accepted with limitations** by independent re-review at `c273872` (`phase-8-7-review.md`); F-1–F-3 closed | `9cb78e5`, `bb41109`, `58c27c5`, `e4d3a5b`, `c273872` |
+| 8.8 Hardening, evaluation and documentation | **accepted with limitations** by independent review at `7f8f627` (`phase-8-8-review.md`); review findings V-1–V-10 addressed in `4062ac8` | `08296d0`, `7f8f627`, `398283e`, `4062ac8` |
+| 8.9 Audit and handoff | audit NOT ACCEPTED on A-1 (`f8a1a48`). Owner decision B; A-1 fixed; independent re-check **accepted with limitations** (`phase-8-9-recheck.md`); follow-up verified | `918a947`, `cf02bf6`, `f8a1a48`, `fec9429`, `3a99614`, `b4f0d7a`, `18e1bb2`, `1d6bf84` |
 
 ## Phase 8.1 — what exists
 
@@ -65,7 +61,8 @@ integration, no storage.
 * `crates/ce-core/src/lib.rs`: `pub mod voice`.
 
 Not touched: `EventPayload`, `EngineConfig`, `Command`, `RuntimeHealth`,
-runtime and facade. Wiring them is Phase 8.7.
+runtime and facade. Wiring them is Phase 8.7. *(Note added in 8.8:
+the 8.7 re-scope deferred this wiring as D5, with no slot yet.)*
 
 **Tests**:
 * `crates/ce-core/tests/voice_contracts.rs`: 18 tests;
@@ -131,7 +128,8 @@ New crate **`crates/ce-voice`**. Its dependencies are the workspace crates
 
 * Grants and policy enforcement, profiles, enrollment, the job service,
   runtime and facade wiring, and `EventPayload` integration. These are
-  8.4 and 8.7.
+  8.4 and 8.7. *(8.8 note: the job service, runtime and facade wiring
+  and `EventPayload` were deferred out of 8.7 as D5.)*
 * Identity consistency: the 8.1 contract exists, with no implementation
   (8.5).
 * Voice creation and adaptation (8.6), neural embeddings, identity
@@ -209,7 +207,7 @@ New crate **`crates/ce-voice`**. Its dependencies are the workspace crates
 * **Deadlines are cooperative.** They are checked between frames, and
   partial results are never produced from a truncated clip. A
   pathological analyzer that never checks the budget is the job
-  service's concern (8.7: supervision and abandonment).
+  service's concern (planned for 8.7; deferred as D5).
 * **No runtime integration yet.** The pipeline is a library call. There is
   no worker, no queue and no authorization check in 8.2.
 * **Wasm** compiles but is not exercised at runtime.
@@ -352,8 +350,8 @@ search, identity verification or runtime code was added.
   provenance list yet.
 * Cancellation between representations reports the skipped kind and keeps
   an already completed analysis. Whether a late cancellation should
-  instead reject the whole analysis is a policy question for the 8.7 job
-  service.
+  instead reject the whole analysis is a policy question for the job
+  service (planned for 8.7; deferred as D5).
 * All evidence remains synthetic; accuracy on real speech is not
   validated.
 * The fingerprint is non-cryptographic (D7).
@@ -569,20 +567,138 @@ or multi-grant comparison, thresholds, and identity decisions.
 | Mutation check | 6/6 caught |
 | `Cargo.lock` | unchanged |
 
-Details are in `phase-8-7-report.md`.
+These results were recorded at `9cb78e5`. Two later corrections:
+* the race tests were weaker than this table implied, and the mutation
+  check did not cover the refresh write-back (Stage D findings F-1, F-2);
+* the `cargo deny` advisories step now fails on the lockfile (new RustSec
+  advisories and yanked crates published after `9cb78e5`; CI `gates` red).
 
-## Phase 8.7 remediation (after the Stage D review)
+**Stage D remediation:**
+* **F-1** (integrity): a comparison's metadata-only load followed by an
+  anchor-grant suspension could write back stored values that had never
+  been verified, and `sweep` wrote back without any check. `refresh` now
+  fully verifies a record before any suspension write-back; a failure
+  blocks the profile, audits `integrity_mismatch` and writes nothing.
+  `sweep` skips such a record and continues.
+* **F-2** (evidence): the race tests are replaced by deterministic,
+  gate-held schedules that prove linearization at the commit lock.
+* **F-3** (documentation): this status, the 8.7 report and
+  `voice-comparison.md` §11 step 3 are corrected.
 
-The Stage D review of `9cb78e5` (a self-review under an adversarial brief)
-returned **Require Stage C remediation, narrowly**. Its findings and their
-disposition, with evidence, are in `phase-8-7-remediation.md`:
+Details are in `phase-8-7-report.md` §11.
 
-| Finding | Disposition |
-|---|---|
-| F-1 (medium) comparison refresh wrote back an unverified record | **Fixed.** The metadata-only comparison load never writes; `sweep` (8.4) had the same gap and now verifies before writing; 8 regression tests |
-| F-2 (low) race tests did not exercise their races | **Fixed.** 13 deterministic interleaving tests; the old tests are kept and labelled stress-only |
-| F-3 (low) inaccurate status and "unchanged from 8.4" | **Fixed**, with correction notes (this file and `voice-comparison.md`) |
-| F-4, F-5, F-6 (informational) | **Documented** |
+**Stage E: ACCEPTED WITH LIMITATIONS.** A fresh-context independent
+review (`phase-8-7-review.md`) examined exactly `c273872`:
+* `verify.sh` exit 0;
+* tests: 562 / 569 passed, 0 failed, 7 ignored;
+* MSRV 1.85: 562 passed;
+* `cargo deny` ok;
+* 11 mutation experiments.
 
-Phase 8.7 is **not accepted**: independent re-review and Stage E remain.
+It found no critical, high or medium issue. F-1 and F-3 are closed; F-2
+is closed with limitations.
 
+Accepted limitations:
+* R-1: the revocation-lock mutation M4 survives; the "stays blocked"
+  observation is bounded at 300 ms; update-race schedule 2 has no
+  killing mutation;
+* R-2: the `Verified` guarantee is local to `refresh`;
+* R-3: minor documentation inaccuracies, fixed in 8.8;
+* R-4: `SweepReport` has no integrity-blocked count;
+* R-5: fingerprints hash the Debug form;
+* R-6: integrity failures are audited as `ProfileUpdateRefused`;
+* R-7: API changes are recorded as owner-approved;
+* the standing owner-decided risks.
+
+The repository has no written Stage E procedure; the owner's Completion
+Plan §4 makes the reviewer's recorded disposition the gate, and the owner
+may ratify it.
+
+## Phase 8.8 — hardening, evaluation and documentation
+
+* **Scope:** plan §18, §15, §5, §14, §12 and §19.
+* **Report and requirements:** `phase-8-8-report.md`; requirement ids are
+  in `phase-8-traceability.md`.
+* **No dependency or public API change.** The only addition is the
+  `ce_voice::eval` module (§5).
+
+**Added:**
+* `ce_voice::eval`: the §15 experiments, on synthetic signals only;
+* `examples/evaluate_voice.rs`: prints the report and the cost table;
+* `tests/evaluation.rs`: the pinned gate (a byte-for-byte snapshot plus
+  properties), run by `verify.sh`;
+* `tests/serde_roundtrip.rs`: the §14 contract row;
+* `docs/phases/phase-8-evaluation.md`;
+* `docs/architecture/voice.md`: architecture, the §12 threat model
+  checked against code, and residual risks VR-01…VR-07.
+
+**Corrected:**
+* the `pipeline.rs` authorization doc: library calls enforce no grant
+  (VR-03);
+* `privacy.md`, `README.md` and `ARCHITECTURE.md`;
+* the 8.7 report, the completion-status severities and plan §18
+  (8.7 review R-3);
+* the forward references above;
+* the `revoke_grant` invariant doc (R-1, M4).
+
+**Recorded for owner decision:**
+* F88-1: JSON `f64` drift of a few ulps (would need the `serde_json`
+  `float_roundtrip` feature);
+* VR-07: the clipping and SNR detector blind spots (an analyzer version
+  change);
+* R-4 and R-6: public API changes;
+* D5: a slot.
+
+**Not evaluated:** creation (E-15). No creator exists.
+
+## Phase 8.9 — audit and handoff
+
+* **Handoff:** `phase-8-handoff.md`.
+* **Audit:** `phase-8-audit.md`. A fresh-context auditor examined
+  `f8a1a48`:
+  * every gate reproduced: `verify.sh` exit 0; 576/583 passed, 7 ignored;
+    voice 125; MSRV 576;
+  * all 9 authorization and integrity mutations were killed;
+  * no facade, runtime, event or Phase 7 change; no new third-party
+    crate.
+* **Disposition: NOT ACCEPTED**, because of finding A-1 (Medium):
+  * plan §11 says withdrawing session consent erases the subject's
+    profiles;
+  * the lifecycle denies every operation at once but keeps the data
+    until the host calls `end_session` or `erase_subject_data`;
+  * no earlier report or decision recorded the deviation.
+* **A-1 is now recorded** in `voice.md` (VR-08), `privacy.md` and the
+  handoff risk register, and it awaits an owner decision.
+* **Lower findings:**
+  * A-3 to A-7 and A-9 are corrected in the documentation;
+  * A-2 (use-limited anchor grant) and A-8 (`list_profiles` skips
+    integrity failures silently) are recorded as VR-09 and in the risk
+    register.
+* **Owner decision on A-1: B (implement erase on withdrawal).**
+  * When any operation sees a session's consent as `Revoked`, the session
+    is recorded (only via a live grant of that same session).
+  * At the next critical section, under the commit lock, every live
+    grant of the session is revoked through the `revoke_grant` path.
+    Enrollments end, updates are cancelled, and anchored profiles are
+    erased with status `Revoked`, all audited.
+  * `sweep` also polls the consent of every session that holds a live
+    grant.
+  * `Denied`, `Unknown` and consent-source errors deny without erasing.
+  * A failed grant write leaves the session recorded for a retry.
+  * There is no public API change (`revoke_grant` now delegates to a
+    crate-private `revoke_locked`).
+  * Tests: `lifecycle_consent_withdrawal.rs` (5). The consent part of
+    `lifecycle_policy.rs`'s outage test now uses a separate session.
+  * Mutation checks W1 to W4 were all killed
+    (`evidence/phase-8-9/a1-mutations.txt`).
+* **Phase 8 closure (G4)** needs the independent re-check of this change.
+
+**Re-check and closure.**
+* The fresh-context re-check of `b4f0d7a` (`phase-8-9-recheck.md`) is
+  **ACCEPTED WITH LIMITATIONS**, with no Medium or higher finding.
+* Its follow-up `1d6bf84` fixed C-1, C-2 and C-13 with tests, and
+  corrected or recorded C-3, C-5 and C-8 to C-12.
+* Results at `1d6bf84`:
+  * `verify.sh` exit 0: 583/590 passed, 7 ignored; voice 132;
+  * MSRV: 583 passed.
+* **Phase 8 is closed, accepted with limitations** (`phase-8-closure.md`).
