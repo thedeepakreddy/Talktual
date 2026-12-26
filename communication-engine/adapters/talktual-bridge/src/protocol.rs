@@ -31,10 +31,12 @@
 //! translation model exists here: `ce.translate.memory` knows a few fixed
 //! sentences and answers `no_coverage` to anything else;
 //! `talktual.scripted-echo` returns the text in upper case with the target
-//! in front. Results arrive as `ce-event`s with topic `translation` when
-//! diagnostics are on, `status` gains `translation`, and `end` waits for
-//! the last one. `{"type":"translation-reset"}` discards the translation
-//! state, `{"type":"translation-stop"}` ends translation alone.
+//! in front. `"terminology":"hospitality-en-es"` checks English → Spanish
+//! output against CE's glossary (a flag, the text is not changed). Results
+//! arrive as `ce-event`s with topic `translation` when diagnostics are on,
+//! `status` gains `translation`, and `end` waits for the last one.
+//! `{"type":"translation-reset"}` discards the translation state,
+//! `{"type":"translation-stop"}` ends translation alone.
 //!
 //! Phase 7 (optional): `"pipeline": {"stop":"drain"|"cancel",
 //! "deadlines":{"transcript_final_ms":…,…}}` in `start` runs the stages the
@@ -44,7 +46,8 @@
 //! degrades the pipeline and nothing else. Its events arrive as `ce-event`s
 //! with topic `orchestration` when diagnostics are on; `status` gains
 //! `pipeline`. `{"type":"pipeline-reset"}`, `{"type":"pipeline-restart"}`
-//! (the session goes on) and `{"type":"pipeline-stop"}` (in its stop mode;
+//! (the session goes on; utterances count from 0 again, so a conversation
+//! starts afresh) and `{"type":"pipeline-stop"}` (in its stop mode;
 //! `end` follows).
 //!
 //! Phase 9 (optional, **test tones only**): `{"type":"speech-open",

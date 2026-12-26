@@ -405,7 +405,15 @@ impl Bridge {
                 };
                 match msg {
                     ClientMsg::PipelineReset => self.engine.reset_pipeline(id).await,
-                    ClientMsg::PipelineRestart => self.engine.restart_pipeline(id, None).await,
+                    ClientMsg::PipelineRestart => {
+                        let restarted = self.engine.restart_pipeline(id, None).await;
+                        // The new run counts utterances from 0 again; the
+                        // conversation would take them for the old ones.
+                        if let (Ok(_), Some(sid), true) = (&restarted, s.session, s.conversation) {
+                            let _ = self.engine.reset_conversation(sid).await;
+                        }
+                        restarted
+                    }
                     _ => {
                         if s.stages.pipeline.is_some_and(|p| p.stop == StopMode::Drain) {
                             self.drain(s).await;

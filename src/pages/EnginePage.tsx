@@ -118,8 +118,8 @@ function Phase3({ s }: { s: LabState }) {
       </div>
       {s.segments.length > 0 && (
         <ul className="py-2 text-label text-fg-muted" aria-label="Recent segments">
-          {s.segments.slice(0, 6).map((g) => (
-            <li key={`${g.segment}-${g.durationMs}`}>
+          {s.segments.slice(0, 6).map((g, i) => (
+            <li key={s.segments.length - i}>
               Segment {g.segment}: {g.durationMs} ms, closed by {g.reason.replace(/_/g, ' ')}
             </li>
           ))}
@@ -144,8 +144,8 @@ function Phase4({ s }: { s: LabState }) {
       </div>
       {s.finals.length > 0 && (
         <ol className="space-y-2 py-3" aria-label="Final utterances">
-          {s.finals.slice(0, 8).map((f) => (
-            <li key={`${f.utterance}-${f.revisions}-${f.text}`} className="text-body">
+          {s.finals.slice(0, 8).map((f, i) => (
+            <li key={s.finals.length - i} className="text-body">
               <span className={f.status === 'final' ? 'text-fg' : 'text-fg-subtle line-through'}>{f.text || '(empty)'}</span>
               <span className="block text-label text-fg-muted">
                 #{f.utterance} · {f.status} ({f.reason.replace(/_/g, ' ')}) · {f.revisions} revisions · {f.durationMs} ms audio · language {f.language ?? '—'}
@@ -701,7 +701,7 @@ function EventLog({ s }: { s: LabState }) {
         {shown.map((e) => (
           <li key={e.sequence} className="flex gap-2 text-fg-muted">
             <span className="w-10 shrink-0 text-right tabular-nums text-fg-subtle">{e.sequence}</span>
-            <span className="w-20 shrink-0 text-fg">{e.topic}</span>
+            <span className="w-28 shrink-0 text-fg">{e.topic}</span>
             <span className="w-40 shrink-0">{e.kind}</span>
             <span className={`shrink-0 ${e.privacy === 'content' ? 'text-accent-text' : ''}`}>[{e.privacy}]</span>
             <span className="min-w-0 truncate">{e.summary}</span>

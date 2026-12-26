@@ -71,6 +71,12 @@ the engine:
 | Phase 11 · Memory, REWIND & sync | only if you turn on "Keep this session's memory" (off by default; choose what happens when it is full and how long records are kept). The engine keeps the session's transcripts, speakers and lifecycle events in the bridge's process memory (never on disk, never audio). When the test ends the session stays open so you can rewind it. The panel shows memory's state and counters; **Load timeline** lists every record in time order with its class and privacy class (no payloads); **Open cursor** then **Step** replays the session window by window, either as it happened (the text grows revision by revision) or as final text, with speaker names, the audio's media reference (`unavailable: not retained`), the clock map and gaps; **Back to start**, **Close cursor**. **Erase memory** or **Withdraw consent** erases it at once with a verified report; starting again or disconnecting erases it too |
 | Phase 10 · Conversation | who spoke when (switch "Assemble the conversation"). One microphone gives the engine no way to tell voices apart, and it does not analyse voices, so you say who is speaking: type a name before you start (it applies from the first audio), then type another and press **Speaking now** when someone else takes the microphone (or a name button to switch back, **Nobody known**, **Clear**). The panel shows the turns (speaker, start/end, regular/interruption/backchannel, open → paused → ended, provisional → confirmed boundaries), overlaps, the speaker segments with how each was attributed, and the counters. Names are what you type, not identities, and live only for this test session |
 | Phase 12 · Routing | which recognizer the engine chose and why (switch "Choose the recognizer by policy", off by default): the latest decision with the reasons per candidate, circuits, outcomes and counters. Type all three circuit numbers to use a circuit; they come from you as the host, the engine has none of its own. The bridge has one recognizer, so there is no fallback to see |
+| Corrections (Phase 10) | fix the conversation while a test runs: give a segment to another name or to nobody, split it off, rename, merge or retire a speaker, or start afresh. Each correction is a new revision, marked "by correction"; one that is not allowed (a name already in use, say) is refused with the reason |
+| Phase 9 · Speech output (test tones) | the delivery path from the engine to this browser: **Open test loudspeaker**, then **Speak**. You hear **test tones, not speech** (one short tone per letter; no speech model is installed). **Pause**, **Resume**, **Skip**, **Silence now**, **Cancel all**, **Interrupt with this**, **Correct the last text**; every text is listed with what became of it and how much of it was played. It needs no microphone and is independent of a test. Wear headphones when the microphone is on, too |
+| Phase 8 · Voice | text only: the engine does not offer voice analysis or voice profiles through its interface, so nothing is connected |
+| Phase 7 · Realtime pipeline | the stages you turned on, run as one supervised pipeline (switch "Run the stages as one pipeline"): each stage with required/optional and its state, latency, missed deadlines (type a number; the engine has none of its own), epochs. **Reset pipeline**, **Restart pipeline** (the conversation starts afresh: say again who is speaking) and **Stop pipeline**. Use Hands-free |
+| Phase 6 · Translation (test output) | what the engine does around a translator (switch "Translate the transcript"): results per transcript revision, provisional → final, withdrawn, flagged, or the reason why there is none. **Scripted test output, not a real translation:** the phrasebook knows a few fixed sentences (listed under "Devices and adapters"), the echo returns your words in capitals with the language in front. The glossary check flags terms the echo does not translate |
+| Devices and adapters | **List devices and adapters**: what the engine has registered for Phases 2, 5, 6 and 9, and the phrasebook's sentences |
 | Phase 5 · Semantic & contextual interpretation | observations from the on-device rule adapter (switch "Interpret meaning"): numbers, quantities, money, times, dates, durations, digit sequences; references such as "it" or "then" resolved against this session's context, or left ambiguous/unresolved; the utterance's act (question, request, …) or an abstention. Each shows its status (provisional → stable → final, or retracted), epistemic kind, certainty, version and source revision. **Confirm** marks an entity as user-confirmed; **Clear context** empties the session context |
 | Phase 4 · Speech recognition & language | the live transcript (committed text in bold, provisional tail muted); finals with reason, revision count, audio length and utterance language; latency percentiles, mode, drops; stream language; recognizer capabilities. **Reset recognizer** and **Abort** exercise cancellation |
 | Phase 3 · Audio intelligence | voice activity, level, SNR, noise floor, usability and reasons, active conditions, closed segments (toggle with "Run audio intelligence") |
@@ -91,7 +97,13 @@ Things worth trying:
 * two people sharing the microphone: type "Alice", hold to talk, then
   type "Bob" and press **Speaking now** while still holding (two turns,
   the second starting where you switched); or start without a name
-  (segments stay unknown until you name someone).
+  (segments stay unknown until you name someone);
+* with the phrasebook into Spanish: "good evening" (translated), then
+  anything else ("no coverage"); with the echo: watch the text follow you;
+* with the pipeline and a deadline of 1 ms: every final is reported late,
+  nothing is cancelled;
+* a long text on the test loudspeaker, then **Correct the last text** with
+  a shorter one while it plays: the first ends as "superseded".
 
 **5. Measure (optional).** To score the test, run the bridge yourself with
 the transcript log, read the sentences in
@@ -155,6 +167,27 @@ See [`src/protocol.rs`](src/protocol.rs):
   or `{"type":"speaker"}` (clear) say who speaks from now on (a user
   assertion on this connection's stream); `status` gains `conversation`;
   `end` follows the conversation's final events;
+  `conversation-correct` (`correction`) and `conversation-reset` requests;
+* optional translation (Phase 6, **test output only**): `"translation":
+  <TranslationConfig>` in `start`, with the adapter
+  `ce.translate.memory` (a fixed phrasebook) or `talktual.scripted-echo`;
+  results are `ce-event`s with topic `translation`; `status` gains
+  `translation`; `translation-reset` and `translation-stop` requests;
+  `end` follows the last result;
+* optional pipeline (Phase 7): `"pipeline": {"stop":"drain"|"cancel",
+  "deadlines":{…}}` in `start` runs the requested stages as one CE
+  pipeline; events with topic `orchestration`; `status` gains `pipeline`;
+  `pipeline-reset`, `pipeline-restart` and `pipeline-stop` requests;
+* optional speech output (Phase 9, **test tones only**), a session of its
+  own that needs no `start`: `speech-open` (`"audio":1`) → `speech-ready`
+  (audio version, rate, channels), then `speech-say`, `speech-control`,
+  `speech-status` and `speech-close`, answered by `speech`; events with
+  topic `delivery`. **Audio to the browser** (audio version 1): binary
+  frames of an unsigned 64-bit little-endian sample position followed by
+  mono PCM16 LE; a jump in the position is silence that was not sent. A
+  client that never sends `speech-open` never gets a binary frame, so the
+  protocol version stays 1;
+* `{"type":"catalog"}` lists devices, adapters and the phrasebook;
 * optional memory (Phase 11, ADR-0037): `"memory": <MemoryPolicy>` in
   `start` (purpose, classes, retention `session` or `bounded`, `on_full`
   `stop` or `drop_oldest`) is the user's opt-in: it grants `Retention`
@@ -195,3 +228,9 @@ node e2e/ce-bridge.mjs       # repository root: Chromium + Talktual + bridge + r
   them in sentence case; no punctuation is added.
 * One browser tab per push opens one WebSocket and one CE session. The
   model is loaded once and shared.
+* No real translation and no real speech: both need a model or provider
+  that has not been approved. Until then the Engine Lab uses the scripted
+  adapters above; Talktual's own pages never do.
+* Six phrasebook entries are left out because the engine's fixture pairs
+  them with the wrong Spanish sentence
+  (`docs/phases/connection-1-10-report.md`, §5).

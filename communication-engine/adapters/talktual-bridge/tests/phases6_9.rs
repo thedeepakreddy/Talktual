@@ -435,6 +435,31 @@ async fn a_pipeline_runs_every_stage_and_survives_reset_and_restart() {
     c.record("BRIDGE_PIPELINE_SAMPLE_OUT");
 }
 
+/// The new run counts utterances from 0 again. The conversation, which knows
+/// them by number, would take them for the old ones, so it starts afresh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_conversation_follows_a_restarted_pipeline() {
+    let (url, _b) = serve(says(&[("ONE", 400), ("TWO", 400)])).await;
+    let mut c = Client::connect(&url).await;
+    c.send(start(json!({"conversation": true, "pipeline": {}})))
+        .await;
+    c.until_type("ready").await;
+    c.audio(1_300, true).await;
+    c.until("a segment", |m| m["kind"] == "segment").await;
+    c.send(json!({"type":"pipeline-restart"})).await;
+    c.until("the conversation's reset", |m| {
+        m["topic"] == "conversation" && m["kind"] == "reset"
+    })
+    .await;
+    c.audio(300, true).await;
+    let first = c
+        .until("a segment of the new run", |m| m["kind"] == "segment")
+        .await;
+    assert_eq!(first["data"]["utterance"], 0, "{first}");
+    c.send(json!({"type":"stop"})).await;
+    c.until_type("end").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_optional_stage_that_cannot_run_degrades_the_pipeline_only() {
     let (url, _b) = serve(says(&[("GOOD EVENING", 500), ("UH", 5_000)])).await;
@@ -880,4 +905,30 @@ async fn a_conversation_can_be_corrected_and_reset() {
     );
     c.send(json!({"type":"stop"})).await;
     c.until_type("end").await;
+}
+
+/// Phase 5, which had no test of this request over the socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_confirmed_observation_becomes_a_user_confirmed_fact() {
+    let (url, _b) = serve(says(&[("SET A TIMER FOR TEN MINUTES", 900), ("UH", 9_000)])).await;
+    let mut c = Client::connect(&url).await;
+    c.send(start(json!({"semantics": true}))).await;
+    c.until_type("ready").await;
+    c.audio(1_200, true).await;
+    let entity = c
+        .until("a final entity", |m| {
+            m["topic"] == "semantic"
+                && m["kind"] == "observation"
+                && m["data"]["observation"]["payload"]["type"] == "entity"
+                && m["data"]["change"] == "finalized"
+        })
+        .await;
+    let id = &entity["data"]["observation"]["id"];
+    c.send(json!({"type":"confirm","observation":id})).await;
+    let confirmed = c
+        .until("the confirmation", |m| m["data"]["change"] == "confirmed")
+        .await;
+    let o = &confirmed["data"]["observation"];
+    assert_eq!(o["id"], *id, "{o}");
+    assert_eq!(o["epistemic"], "user_confirmed_fact", "{o}");
 }

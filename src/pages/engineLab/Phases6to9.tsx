@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react';
 import { Button, Section, Segmented, Switch } from '../../components/ui';
 import type { LabState } from '../../engineLab/labState';
-import type { PhaseControls, PhaseOptions, PhasesState, SpeechControl, TargetLanguage, TranslationOptions, TranslatorId } from '../../engineLab/phases6to9';
+import type { PhaseControls, PhaseOptions, PhasesState, SpeechControl, TargetLanguage, TranslationLine, TranslationOptions, TranslatorId } from '../../engineLab/phases6to9';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -109,7 +109,9 @@ function Phase6({ s, controls }: { s: LabState; controls: PhaseControls }) {
   const st = t?.status;
   const c = st?.counters ?? {};
   const live = s.running && t != null && t.ended == null;
-  const source = (utterance: number) => s.finals.find((f) => f.utterance === utterance)?.text;
+  // Finals of earlier tests are still listed, and every test counts from 0:
+  // only a final translation has its (newest) final for sure.
+  const source = (l: TranslationLine) => (l.state === 'final' ? s.finals.find((f) => f.utterance === l.utterance)?.text : undefined);
   return (
     <Section title="Phase 6 · Translation (test output)">
       <p className="py-3 text-label text-fg-muted">
@@ -121,7 +123,7 @@ function Phase6({ s, controls }: { s: LabState; controls: PhaseControls }) {
         <ol className="space-y-2 py-3" aria-label="Test translations">
           {t.lines.slice(0, 10).map((l) => (
             <li key={l.utterance} className="text-body">
-              {source(l.utterance) && <span className="block text-label text-fg-subtle">{source(l.utterance)}</span>}
+              {source(l) && <span className="block text-label text-fg-subtle">{source(l)}</span>}
               {l.missing ? <span className="text-fg-muted">no translation ({words(l.missing)})</span> : <span className={l.state === 'final' ? 'text-fg' : 'text-fg-muted'}>{l.text}</span>}
               <span className="block text-label text-fg-muted">
                 #{l.utterance} rev {l.revision} · {l.state} · {l.adapter}
@@ -163,7 +165,7 @@ function Phase7({ s, controls }: { s: LabState; controls: PhaseControls }) {
   return (
     <Section title="Phase 7 · Realtime pipeline">
       <p className="py-3 text-label text-fg-muted">
-        One supervisor runs the stages in order and stops them in order. A reset forgets the current speech and keeps the pipeline; a restart ends this run and starts the next one (a new epoch) without reopening the microphone. Use Hands-free, so that your hands are free for these buttons.
+        One supervisor runs the stages in order and stops them in order. A reset forgets the current speech and keeps the pipeline; a restart ends this run and starts the next one (a new epoch) without reopening the microphone; the conversation starts afresh, so say again who is speaking. Use Hands-free, so that your hands are free for these buttons.
       </p>
       {!p ? (
         <p className="pb-3 text-body text-fg-subtle">Turn on “Run the stages as one pipeline” and start a test.</p>

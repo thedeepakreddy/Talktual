@@ -281,6 +281,18 @@ describe('Engine Lab panels for Phases 6–9', () => {
     expect(sock.last()).toEqual({ type: 'translation-stop' });
   });
 
+  it('never shows the words of an earlier test as the source of a new translation', async () => {
+    const { sock, start } = page();
+    fireEvent.click(toggle(/Phase 6/));
+    await start();
+    sock.push(...TRANSLATION.filter((x) => x.type !== 'ready')); // "GOOD EVENING" was utterance 0
+    await start();
+    sock.push(event('translation', 'started', { status: { target: 'es' } }), result(0, 0, '[es] HE'));
+    const list = screen.getByRole('list', { name: 'Test translations' });
+    expect(list.textContent).toContain('[es] HE');
+    expect(list.textContent).not.toContain('GOOD EVENING');
+  });
+
   it('lets the echo translate partials and check the glossary, for Spanish only', async () => {
     const { start } = page();
     fireEvent.click(toggle(/Phase 6/));
@@ -444,5 +456,22 @@ describe('Engine Lab panels for Phases 6–9', () => {
     expect(correction().correction).toMatchObject({ kind: 'split', segments: [Number(segment.value)], label: 'Carol' });
     fireEvent.click(button('Start the conversation afresh'));
     expect(correction()).toEqual({ type: 'conversation-reset' });
+  });
+});
+
+/** Found by using the panels of Phases 1–5 and 10 with a real bridge. */
+describe('Engine Lab panels of earlier phases', () => {
+  it('keeps the finals of two tests apart although both count from 0', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { sock, start } = page();
+    for (let test = 0; test < 2; test++) {
+      await start();
+      // The engine's event numbers go on from test to test.
+      sock.push(...PIPELINE.filter((m) => m.type !== 'ready').map((m) => (m.sequence ? { ...m, sequence: m.sequence + test * 10_000 } : m)));
+    }
+    const finals = within(screen.getByRole('list', { name: 'Final utterances' }));
+    expect(finals.getAllByText('GOOD EVENING')).toHaveLength(3); // the newest eight finals: two runs of the second test, one of the first
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });
