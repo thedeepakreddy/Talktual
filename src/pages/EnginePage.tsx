@@ -1,4 +1,4 @@
-// Engine Lab: test the Communication Engine phases (1–5 and 10–12) from the browser.
+// Engine Lab: test the Communication Engine phases (1–12) from the browser.
 // Talks to the local Talktual ↔ CE bridge; the microphone is used only between
 // Start/hold and Stop/release, after the user has read what happens to it.
 
@@ -8,6 +8,8 @@ import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
 import { CE_BRIDGE_URL } from '../lib/config';
 import { useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
+import type { PhaseOptions } from '../engineLab/phases6to9';
+import { ConversationCorrections, Phases6to9, PhaseSwitches } from './engineLab/Phases6to9';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -677,7 +679,7 @@ function Phase12({ s, circuit, setCircuit, onRefresh }: { s: LabState; circuit: 
   );
 }
 
-const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation', 'memory', 'route'] as const;
+const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'translation', 'orchestration', 'delivery', 'conversation', 'memory', 'route'] as const;
 type Topic = (typeof TOPICS)[number];
 
 function EventLog({ s }: { s: LabState }) {
@@ -688,9 +690,9 @@ function EventLog({ s }: { s: LabState }) {
   );
   return (
     <Section title="CE event log (this session, newest first)">
-      {/* Eight topics do not fit a phone: the filter scrolls sideways there. */}
+      {/* Twelve topics do not fit a phone: the filter scrolls sideways there. */}
       <div className="-mx-1 overflow-x-auto px-1 py-3">
-        <div className="min-w-[44rem]">
+        <div className="min-w-[66rem]">
           <Segmented<Topic> label="Event topic" value={topic} onChange={setTopic} options={TOPICS.map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) }))} />
         </div>
       </div>
@@ -725,6 +727,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const [keepFor, setKeepFor] = useState<'session' | '60000'>('session');
   const [routing, setRouting] = useState(false);
   const [circuit, setCircuit] = useState<CircuitInput>({ failures: '', cooldown: '', probes: '' });
+  const [phaseOptions, setPhaseOptions] = useState<PhaseOptions>({});
   const connected = s.connection === 'connected';
   const english = language.code.toLowerCase().startsWith('en');
   const startOpts = {
@@ -736,10 +739,11 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
     speaker: conversation && validLabel(speaker) ? speaker.trim() : undefined,
     memory: keepMemory ? { onFull, boundedMs: keepFor === 'session' ? null : Number(keepFor) } : undefined,
     routes: routing ? routePolicy(circuit) : undefined,
+    ...phaseOptions,
   };
 
   return (
-    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, conversation assembly, memory with rewind, and routing.">
+    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, translation and speech output (test output only), pipelines, conversation assembly, memory with rewind, and routing.">
       <Section title="Bridge">
         <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1">
@@ -847,6 +851,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
           disabled={s.running}
           onChange={setRouting}
         />
+        <PhaseSwitches options={phaseOptions} onChange={setPhaseOptions} disabled={s.running} />
         <p className="py-3 text-label text-fg-muted">
           Your microphone is used only while you hold the button (or between Start and Stop). Audio goes to the bridge on this computer, which transcribes it with an on-device English model. Nothing is stored unless you keep this session’s memory (in the bridge’s memory, erased with the session) or the bridge was started with <code>--log-finals</code>.
         </p>
@@ -887,7 +892,9 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
 
       <Phase11 s={s} connected={connected} controls={lab.memory} />
       <Phase10 s={s} name={speaker} setName={setSpeaker} onAssert={lab.assertSpeaker} />
+      <ConversationCorrections s={s} controls={lab.phases} />
       <Phase12 s={s} circuit={circuit} setCircuit={setCircuit} onRefresh={lab.requestRoutes} />
+      <Phases6to9 s={s} options={phaseOptions} connected={connected} controls={lab.phases} />
       <Phase5 s={s} onConfirm={lab.confirm} onResetContext={lab.resetContext} />
       <Phase4 s={s} />
       <Phase3 s={s} />

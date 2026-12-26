@@ -11,6 +11,7 @@
 use communication_engine::EngineBuilder;
 use communication_engine::contracts::orchestration::PipelineEndReason;
 use communication_engine::contracts::speech::SegmentationMode;
+use communication_engine::contracts::translation::TerminologyProfile;
 use communication_engine::contracts::voice::{
     CreationMode, CreationResult, ImplementationKind, VoiceCreationConfig, VoiceLocality,
     VoiceProvenance,
@@ -33,6 +34,10 @@ pub const ECHO_ID: &str = "talktual.scripted-echo";
 /// The engine's phrasebook (30 authored sentence pairs).
 const PHRASEBOOK: &str = include_str!("../../../fixtures/translation/memory.json");
 
+/// The engine's authored English–Spanish glossary, `hospitality-en-es`.
+const GLOSSARY: &str =
+    include_str!("../../../fixtures/translation/terminology-hospitality-en-es.json");
+
 /// English–Spanish pairs of the engine's phrasebook whose two sides do not
 /// mean the same ("Where is the bathroom, please?" / "¿Dónde está la
 /// estación de tren?"). They are left out here, so the answer is "no
@@ -46,18 +51,20 @@ const MISMATCHED: [&str; 6] = [
     "par-esen-dev-04",
 ];
 
+fn unreadable(e: serde_json::Error) -> CeError {
+    CeError::new(
+        ErrorCategory::Internal,
+        "bridge.bad_test_data",
+        "the phrasebook or the glossary cannot be read",
+    )
+    .with_source(e)
+}
+
 /// The phrasebook's usable sentence pairs.
 pub(crate) fn phrases() -> Result<Vec<Segment>, CeError> {
-    let bad = |e: serde_json::Error| {
-        CeError::new(
-            ErrorCategory::Internal,
-            "bridge.bad_phrasebook",
-            "the phrasebook cannot be read",
-        )
-        .with_source(e)
-    };
-    let mut file: serde_json::Value = serde_json::from_str(PHRASEBOOK).map_err(bad)?;
-    let mut all: Vec<Segment> = serde_json::from_value(file["segments"].take()).map_err(bad)?;
+    let mut file: serde_json::Value = serde_json::from_str(PHRASEBOOK).map_err(unreadable)?;
+    let mut all: Vec<Segment> =
+        serde_json::from_value(file["segments"].take()).map_err(unreadable)?;
     all.retain(|s| !MISMATCHED.contains(&s.provenance.as_str()));
     Ok(all)
 }
@@ -65,10 +72,12 @@ pub(crate) fn phrases() -> Result<Vec<Segment>, CeError> {
 /// Register the test adapters. The phrasebook is the default translator.
 pub(crate) fn register(builder: EngineBuilder) -> Result<EngineBuilder, CeError> {
     let memory = TranslationMemory::new(&phrases()?)?;
+    let glossary: TerminologyProfile = serde_json::from_str(GLOSSARY).map_err(unreadable)?;
     let echo = scripted_capabilities(ECHO_ID, &[("en", "es"), ("en", "fr"), ("en", "de")]);
     Ok(builder
         .translation_adapter(MemoryFactory::new(memory))
         .translation_adapter(ScriptedFactory::echo(echo))
+        .terminology_profile(glossary)
         .synthesis_adapter(ScriptedSynthesizer::new()))
 }
 
@@ -301,19 +310,21 @@ impl Bridge {
         }
     }
 
-    /// Forward an event of the speech output; its end closes the session.
+    /// Forward a delivery event of the speech output; its end closes the
+    /// session. The session's other events stay here: a client would take
+    /// them for its microphone's.
     pub(crate) async fn speech_event(
         &self,
         port: &mut SpeechPort,
         env: &EventEnvelope,
     ) -> Vec<ServerMsg> {
+        let EventPayload::Delivery(event) = &env.payload else {
+            return Vec::new();
+        };
         if !port.owns(env) {
             return Vec::new();
         }
-        if matches!(
-            env.payload,
-            EventPayload::Delivery(DeliveryEvent::OutputEnded { .. })
-        ) {
+        if matches!(event, DeliveryEvent::OutputEnded { .. }) {
             self.end_speech(port).await;
         }
         vec![ce_event(env)]

@@ -306,6 +306,29 @@ async fn the_echo_translator_follows_partials_and_can_be_reset_and_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_translation_is_checked_against_the_glossary() {
+    let (url, _b) = serve(says(&[("WHERE IS THE CHECK-IN DESK", 700), ("UH", 5_000)])).await;
+    let mut c = Client::connect(&url).await;
+    let mut t = english_to("es", "talktual.scripted-echo");
+    t["terminology"] = json!("hospitality-en-es");
+    c.send(start(json!({"translation": t}))).await;
+    c.until_type("ready").await;
+    c.audio(900, true).await;
+    let r = c
+        .until("the final echo", |m| {
+            m["topic"] == "translation" && m["data"]["state"] == "final"
+        })
+        .await;
+    // The engine finds the term and tells the adapter; the echo leaves it in
+    // English, and the engine says so instead of passing it off as applied.
+    let provenance = &r["data"]["provenance"];
+    assert_eq!(provenance["terminology"]["id"], "hospitality-en-es", "{r}");
+    assert_eq!(r["data"]["flags"], json!(["term_missing"]), "{r}");
+    c.send(json!({"type":"stop"})).await;
+    c.until_type("end").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn translation_is_opt_in_and_a_bad_request_is_refused() {
     let (url, _b) = serve(says(&[("GOOD EVENING", 500)])).await;
     let mut c = Client::connect(&url).await;
@@ -704,6 +727,11 @@ async fn speech_and_recognition_are_independent() {
     c.send(json!({"type":"stop"})).await;
     c.until_type("end").await;
     assert!(c.seen.iter().any(|m| m["type"] == "final"));
+    // The speech output's session and stream are not the microphone's: only
+    // one session and one stream are reported, plus the delivery events.
+    let kinds = |k: &str| c.seen.iter().filter(|m| m["kind"] == k).count();
+    assert_eq!(kinds("session_created"), 1);
+    assert_eq!(kinds("stream_format_resolved"), 1);
     // The end of recognition did not end the speech.
     assert_eq!(c.delivery("ended").await["data"]["outcome"], "completed");
     assert!(contains(&c.sound(), &tones(&"A".repeat(40))));
