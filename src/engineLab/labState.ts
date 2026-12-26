@@ -7,6 +7,9 @@
 //   Phase 4 — recognition (partials, commits, finals) and language observations
 //   Phase 5 — semantic observations (entities, references, acts) linked to
 //             transcript revisions, their lifecycle and the context
+//   Phase 10 — conversation: speaker hypotheses, who-spoke-when segments,
+//             turns and overlaps (labels are names the user chose, never
+//             identities; no transcript text)
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -54,6 +57,66 @@ export interface ObservationLine {
   change: string;
 }
 
+/** A speaker hypothesis (latest revision). */
+export interface SpeakerLine {
+  id: number;
+  label: string | null;
+  status: string;
+  source: string;
+}
+
+/** A who-spoke-when segment (latest revision); times in engine ns. */
+export interface ConvSegmentLine {
+  id: number;
+  revision: number;
+  utterance: number;
+  part: number;
+  speaker: number | null;
+  /** Why the speaker is unknown, when it is. */
+  unknown: string | null;
+  source: string | null;
+  status: string;
+  start: number;
+  end: number;
+}
+
+/** A turn (latest revision); times in engine ns. */
+export interface TurnLine {
+  id: number;
+  revision: number;
+  speaker: number | null;
+  kind: string;
+  status: string;
+  boundary: string;
+  start: number;
+  end: number | null;
+  segments: number;
+}
+
+/** An overlap of two segments (latest revision); times in engine ns. */
+export interface OverlapLine {
+  id: number;
+  revision: number;
+  speakers: (number | null)[];
+  status: string;
+  start: number;
+  end: number | null;
+}
+
+export interface ConversationSlice {
+  generation: number;
+  /** Earliest time seen: the panel shows times relative to it. */
+  origin: number | null;
+  speakers: SpeakerLine[];
+  segments: ConvSegmentLine[];
+  turns: TurnLine[];
+  overlaps: OverlapLine[];
+  corrections: number;
+  limits: string[];
+  ended: string | null;
+  counters: Json | null;
+}
+
 export interface LabState {
   connection: 'idle' | 'connecting' | 'connected' | 'error';
   error: string | null;
@@ -88,6 +151,9 @@ export interface LabState {
   observations: ObservationLine[];
   semantic: Json | null;
   contextItems: number;
+  // Phase 10
+  conversation: ConversationSlice | null;
+  conversationStatus: Json | null;
 }
 
 export const MAX_EVENTS = 200;
@@ -122,6 +188,21 @@ export const initialLabState: LabState = {
   observations: [],
   semantic: null,
   contextItems: 0,
+  conversation: null,
+  conversationStatus: null,
+};
+
+export const emptyConversation: ConversationSlice = {
+  generation: 0,
+  origin: null,
+  speakers: [],
+  segments: [],
+  turns: [],
+  overlaps: [],
+  corrections: 0,
+  limits: [],
+  ended: null,
+  counters: null,
 };
 
 export type LabAction =
@@ -207,8 +288,117 @@ function observationLine(change: string, o: Json): ObservationLine {
   };
 }
 
+const who = (id: number | null | undefined) => (id == null ? 'unknown' : `spk-${id}`);
+
+function attributionText(a: Json): string {
+  if (!a) return '—';
+  return a.kind === 'speaker' ? `${who(a.speaker)} by ${String(a.source?.kind ?? '').replace(/_/g, ' ')}` : `unknown (${String(a.reason ?? '').replace(/_/g, ' ')})`;
+}
+
+/** Content-free summary of a conversation event: ids, kinds and states, no labels or text. */
+function summarizeConversation(kind: string, d: Json): string {
+  switch (kind) {
+    case 'started':
+      return `generation ${d.generation}, config ${d.config_fingerprint}`;
+    case 'speaker':
+      return `${who(d.speaker?.id)} ${d.change?.change ?? ''}${d.change?.into != null ? ` into ${who(d.change.into)}` : ''}${d.change?.from != null ? ` from ${who(d.change.from)}` : ''} · ${d.speaker?.status?.status ?? ''}`;
+    case 'segment':
+      return `segment ${d.id} rev ${d.revision} · u${d.utterance}.${d.part} ${d.status} · ${attributionText(d.attribution)}`;
+    case 'turn':
+      return `turn ${d.id} rev ${d.revision} · ${who(d.speaker)} ${d.kind?.kind ?? ''} ${d.status} (${d.boundary})`;
+    case 'overlap':
+      return `overlap ${d.id} rev ${d.revision} · segments ${d.segments?.[0]} + ${d.segments?.[1]} ${d.status}`;
+    case 'corrected':
+      return `${d.target?.kind} ${d.target?.id} ${String(d.kind ?? '').replace(/_/g, ' ')} rev ${d.superseded_revision} → ${d.revision}`;
+    case 'limit_reached':
+      return `${String(d.kind ?? '').replace(/_/g, ' ')} at ${d.capacity}`;
+    case 'reset':
+      return `generation ${d.generation} (${String(d.reason ?? '').replace(/_/g, ' ')})`;
+    case 'stopped':
+      return `${String(d.reason ?? '').replace(/_/g, ' ')} · ${d.counters?.segments ?? 0} segment(s), ${d.counters?.turns ?? 0} turn(s)`;
+    default:
+      return '';
+  }
+}
+
+const upsert = <T extends { id: number }>(list: T[], line: T, drop: boolean): T[] => {
+  const rest = list.filter((x) => x.id !== line.id);
+  return (drop ? rest : [line, ...rest]).slice(0, MAX_LINES);
+};
+
+const earliest = (a: number | null, b: number | null | undefined) => (b == null ? a : a == null ? b : Math.min(a, b));
+
+/** Fold one conversation event into the slice. */
+export function conversationReducer(c: ConversationSlice, kind: string, d: Json): ConversationSlice {
+  switch (kind) {
+    case 'started':
+      return { ...emptyConversation, generation: d.generation ?? 0 };
+    case 'reset':
+      return { ...emptyConversation, generation: d.generation ?? c.generation + 1 };
+    case 'speaker': {
+      const sp = d.speaker ?? {};
+      const line: SpeakerLine = { id: sp.id, label: sp.label ?? null, status: sp.status?.status ?? '', source: sp.provenance?.source?.kind ?? '' };
+      const at = c.speakers.findIndex((x) => x.id === line.id);
+      const speakers = at < 0 ? [...c.speakers, line] : c.speakers.map((x, i) => (i === at ? line : x));
+      return { ...c, speakers };
+    }
+    case 'segment': {
+      const a = d.attribution ?? {};
+      const line: ConvSegmentLine = {
+        id: d.id,
+        revision: d.revision,
+        utterance: d.utterance,
+        part: d.part,
+        speaker: a.kind === 'speaker' ? a.speaker : null,
+        unknown: a.kind === 'unknown' ? (a.reason ?? '') : null,
+        source: a.kind === 'speaker' ? (a.source?.kind ?? '') : null,
+        status: d.status,
+        start: d.time_range?.[0] ?? 0,
+        end: d.time_range?.[1] ?? 0,
+      };
+      const segments = upsert(c.segments, line, d.status === 'retracted').sort((x, y) => y.start - x.start || y.id - x.id);
+      return { ...c, segments, origin: earliest(c.origin, line.start) };
+    }
+    case 'turn': {
+      const line: TurnLine = {
+        id: d.id,
+        revision: d.revision,
+        speaker: d.speaker ?? null,
+        kind: d.kind?.kind ?? 'regular',
+        status: d.status,
+        boundary: d.boundary,
+        start: d.start ?? 0,
+        end: d.end ?? null,
+        segments: d.segments?.length ?? 0,
+      };
+      const turns = upsert(c.turns, line, d.status === 'retracted').sort((x, y) => y.start - x.start || y.id - x.id);
+      return { ...c, turns, origin: earliest(c.origin, line.start) };
+    }
+    case 'overlap': {
+      const line: OverlapLine = {
+        id: d.id,
+        revision: d.revision,
+        speakers: (d.participants ?? []).map((p: Json) => (p.kind === 'speaker' ? p.speaker : null)),
+        status: d.status,
+        start: d.start ?? 0,
+        end: d.end ?? null,
+      };
+      return { ...c, overlaps: upsert(c.overlaps, line, d.status === 'retracted').sort((x, y) => y.start - x.start || y.id - x.id) };
+    }
+    case 'corrected':
+      return { ...c, corrections: c.corrections + 1 };
+    case 'limit_reached':
+      return { ...c, limits: Array.from(new Set([...c.limits, String(d.kind)])) };
+    case 'stopped':
+      return { ...c, ended: d.reason ?? 'stopped', counters: d.counters ?? c.counters };
+    default:
+      return c;
+  }
+}
+
 /** One-line, content-free summary for the event log (no transcript text). */
 export function summarize(topic: string, kind: string, d: Json): string {
+  if (topic === 'conversation') return summarizeConversation(kind, d);
   switch (kind) {
     case 'session_state_changed':
       return `${d.from} → ${d.to}`;
@@ -279,6 +469,10 @@ function ceEvent(s: LabState, m: Json, at: number): LabState {
   const d = m.data ?? {};
   const ev: LabEvent = { sequence: m.sequence, topic: m.topic, kind: m.kind, privacy: m.privacy, at, summary: summarize(m.topic, m.kind, d) };
   let next: LabState = { ...s, events: [ev, ...s.events].slice(0, MAX_EVENTS) };
+  if (m.topic === 'conversation') {
+    next.conversation = conversationReducer(s.conversation ?? emptyConversation, m.kind, d);
+    return next;
+  }
   switch (m.kind) {
     case 'session_state_changed':
       next.sessionState = d.to;
@@ -377,6 +571,8 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         observations: [],
         semantic: null,
         contextItems: 0,
+        conversation: null,
+        conversationStatus: null,
       };
     case 'message': {
       const m = a.msg;
@@ -390,7 +586,7 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         case 'ce-event':
           return ceEvent(s, m, a.at);
         case 'status':
-          return { ...s, audio: m.audio ?? s.audio, analysis: m.analysis ?? s.analysis, recognition: m.recognition ?? s.recognition, semantic: m.semantic ?? s.semantic, metrics: m.metrics ?? s.metrics };
+          return { ...s, audio: m.audio ?? s.audio, analysis: m.analysis ?? s.analysis, recognition: m.recognition ?? s.recognition, semantic: m.semantic ?? s.semantic, conversationStatus: m.conversation ?? s.conversationStatus, metrics: m.metrics ?? s.metrics };
         case 'warning':
           return { ...s, warnings: [m.kind, ...s.warnings].slice(0, 10) };
         case 'error':

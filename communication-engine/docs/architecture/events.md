@@ -40,7 +40,11 @@ timeline and deadline findings, ids and counts only),
 acceptance and rejection, synthesis start, chunk rejections and gaps,
 playback start, progress, pause, resume, starvation, route changes,
 policy revocation, and exactly one `ended` per accepted delivery; never
-text or audio) and `Module(ModuleEvent)`.
+text or audio), `Conversation(ConversationEvent)` (Phase 10, topic
+`Conversation`, see ADR-0036; tag `conversation_event`; `Personal` for
+speakers, segments, turns, overlaps and corrections, `Operational` for
+started, limit reached, reset and stopped; never text; each names the
+transcript event that caused it) and `Module(ModuleEvent)`.
 
 **Phase 7 ordering notes**:
 * Stage events of a stream's current worker are published in that

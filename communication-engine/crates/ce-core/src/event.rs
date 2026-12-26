@@ -186,6 +186,8 @@ pub enum EventPayload {
     Orchestration(crate::orchestration::OrchestrationEvent),
     /// A speech delivery or playback event (Phase 9). Operational only.
     Delivery(crate::delivery::DeliveryEvent),
+    /// A multi-speaker conversation event (Phase 10).
+    Conversation(crate::conversation::ConversationEvent),
 }
 
 impl EventPayload {
@@ -214,6 +216,7 @@ impl EventPayload {
             EventPayload::Translation(_) => "translation",
             EventPayload::Orchestration(_) => "orchestration",
             EventPayload::Delivery(_) => "delivery",
+            EventPayload::Conversation(_) => "conversation",
         }
     }
 
@@ -244,6 +247,7 @@ impl EventPayload {
             EventPayload::Translation(_) => EventTopic::Translation,
             EventPayload::Orchestration(_) => EventTopic::Orchestration,
             EventPayload::Delivery(_) => EventTopic::Delivery,
+            EventPayload::Conversation(_) => EventTopic::Conversation,
         }
     }
 }
@@ -278,6 +282,8 @@ pub enum EventTopic {
     Orchestration,
     /// Speech delivery and playback (Phase 9).
     Delivery,
+    /// Speakers, turns and overlaps (Phase 10).
+    Conversation,
 }
 
 /// The envelope every event travels in.

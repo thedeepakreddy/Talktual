@@ -48,12 +48,17 @@ use std::sync::atomic::Ordering;
 pub use ce_audio as audio;
 use ce_audio::{AudioBackend, CaptureReader, PlaybackWriter, StreamEndpoint};
 pub use ce_audio_intel as audio_intel;
+pub use ce_conversation as conversation;
 pub use ce_core as contracts;
 use ce_core::CeResult;
 use ce_core::audio::{AudioDirection, AudioStreamStatus, DeviceCatalog, StreamRequest};
 use ce_core::capability::CapabilityInfo;
 use ce_core::command::{Command, CommandEnvelope, CommandOutcome, ShutdownReport};
 use ce_core::config::EngineConfig;
+use ce_core::conversation::{
+    ConversationConfig, ConversationCorrection, ConversationStatus, ProviderEvidence,
+    SpeakerAssertion,
+};
 use ce_core::delivery::{
     DeliveryControl, DeliveryReceipt, SpeechDeliveryRequest, SpeechOutputConfig,
     SpeechOutputStatus, SynthesisCapabilities, VoiceUseAuthorizer,
@@ -114,6 +119,11 @@ pub mod prelude {
     pub use ce_core::capability::{CapabilityDescriptor, CapabilityInfo, CapabilityRequirement};
     pub use ce_core::command::{Command, CommandOutcome, ShutdownReport};
     pub use ce_core::config::{EngineConfig, ModuleConfig, RuntimeConfig};
+    pub use ce_core::conversation::{
+        Attribution, ConversationConfig, ConversationCorrection, ConversationEvent,
+        ConversationStatus, SpeakerAssertion, SpeakerId, SpeakerLabel, SpeakerSegment,
+        SpeakerSelector, Turn, TurnKind, TurnStatus,
+    };
     pub use ce_core::delivery::{
         DeliveryControl, DeliveryEvent, DeliveryMode, DeliveryReceipt, DeliveryState,
         SpeechDeliveryRequest, SpeechOutputConfig, SpeechOutputStatus, UtteranceRef,
@@ -945,6 +955,91 @@ impl Engine {
     pub async fn pipeline_status(&self, stream_id: AudioStreamId) -> CeResult<PipelineStatus> {
         self.pipeline_command(Command::QueryPipeline { stream_id })
             .await
+    }
+
+    async fn conversation_command(&self, command: Command) -> CeResult<ConversationStatus> {
+        match self.execute(command).await? {
+            CommandOutcome::Conversation { status } => Ok(*status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Start assembling the session's transcripts into a multi-speaker
+    /// conversation (Phase 10, ADR-0036): speaker segments, turns and
+    /// overlaps arrive as `EventPayload::Conversation`, each carrying the
+    /// transcript event that caused it. Attribution comes only from stream
+    /// bindings in `config`, host or user assertions and provider evidence;
+    /// without evidence a segment is explicitly unknown. No audio is
+    /// analysed and no voice is identified.
+    pub async fn start_conversation(
+        &self,
+        session_id: SessionId,
+        config: Option<ConversationConfig>,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::StartConversation { session_id, config })
+            .await
+    }
+
+    /// Stop the conversation: open utterances are cancelled and open turns
+    /// end; the final status is kept for queries.
+    pub async fn stop_conversation(&self, session_id: SessionId) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::StopConversation { session_id })
+            .await
+    }
+
+    /// Discard the conversation's state and start a new generation (ids
+    /// keep increasing; the stream bindings stay).
+    pub async fn reset_conversation(&self, session_id: SessionId) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::ResetConversation { session_id })
+            .await
+    }
+
+    /// Current (or final) conversation status.
+    pub async fn conversation_status(&self, session_id: SessionId) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::QueryConversation { session_id })
+            .await
+    }
+
+    /// Declare who speaks (on one stream or all) from a time on; affected
+    /// segments are re-attributed with an explicit correction.
+    pub async fn assert_speaker(
+        &self,
+        session_id: SessionId,
+        assertion: SpeakerAssertion,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::AssertSpeaker {
+            session_id,
+            assertion,
+        })
+        .await
+    }
+
+    /// Submit speaker evidence from an external provider (late evidence
+    /// re-attributes, with a correction). The engine stores the provider's
+    /// label and score as given; it does not verify them.
+    pub async fn submit_speaker_evidence(
+        &self,
+        session_id: SessionId,
+        evidence: ProviderEvidence,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::SubmitSpeakerEvidence {
+            session_id,
+            evidence: Box::new(evidence),
+        })
+        .await
+    }
+
+    /// Correct the conversation (reassign, merge, split, retire, relabel).
+    pub async fn correct_conversation(
+        &self,
+        session_id: SessionId,
+        correction: ConversationCorrection,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::CorrectConversation {
+            session_id,
+            correction,
+        })
+        .await
     }
 
     /// **Test only** (feature `test-hooks`): from now on, keep a clone of

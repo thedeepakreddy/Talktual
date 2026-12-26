@@ -24,11 +24,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ce_core::ErrorCategory;
+use ce_core::conversation::{AssertionSource, SpeakerAssertion};
 use ce_core::semantic::SemanticEvent;
 use ce_core::speech::{
     LanguageDecision, RecognitionConfig, RevisionStatus, SegmentationMode, SpeechEvent,
 };
-use ce_core::time::{Clock, SystemClock};
+use ce_core::time::{Clock, MonotonicTime, SystemClock};
 use ce_speech::AsrFactory;
 use communication_engine::contracts::intel::{ActivityState, AnalysisConfig, AnalysisEvent};
 use communication_engine::prelude::*;
@@ -202,11 +203,23 @@ impl Bridge {
                 msg = rx.next() => match msg {
                     Some(Ok(Message::Text(t))) => {
                         match serde_json::from_str::<ClientMsg>(&t) {
-                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics }) => {
-                                session.diagnostics = diagnostics;
-                                session.analysis = analysis;
-                                session.semantics = semantics;
-                                self.begin(&mut session, &lang, sample_rate, segmentation).await
+                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker }) => {
+                                match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
+                                    Err(e) => vec![error(e.code(), &e.to_string(), true)],
+                                    Ok(_) if speaker.is_some() && !conversation => vec![error(
+                                        "bridge.bad_message",
+                                        "a speaker needs the conversation",
+                                        true,
+                                    )],
+                                    Ok(label) => {
+                                        session.diagnostics = diagnostics;
+                                        session.analysis = analysis;
+                                        session.semantics = semantics;
+                                        session.conversation = conversation;
+                                        session.initial_speaker = label;
+                                        self.begin(&mut session, &lang, sample_rate, segmentation).await
+                                    }
+                                }
                             }
                             Ok(ClientMsg::Info) => vec![ServerMsg::Info {
                                 protocol: PROTOCOL,
@@ -237,6 +250,7 @@ impl Bridge {
                                 }
                                 _ => vec![error("bridge.no_semantics", "semantics are not running", false)],
                             },
+                            Ok(ClientMsg::Speaker { label, unknown }) => self.speaker(&session, label, unknown).await,
                             Ok(ClientMsg::Stop) => {
                                 if let Some(id) = session.stream {
                                     session.stop_at = Some(std::time::Instant::now());
@@ -280,6 +294,20 @@ impl Bridge {
                             out.push(ce_event(&env));
                         }
                         out.extend(self.translate(&mut session, &env));
+                        // Recognition has ended: everything it published is
+                        // assembled, so stop the conversation; its final
+                        // events precede `end`.
+                        if session.speech_ended && session.conversation && !session.conversation_stopping {
+                            session.conversation_stopping = true;
+                            let stopped = match session.session {
+                                Some(sid) => self.engine.stop_conversation(sid).await.is_ok(),
+                                None => false,
+                            };
+                            if !stopped {
+                                session.conversation_ended = true;
+                                out.extend(session.finish());
+                            }
+                        }
                         out
                     }
                     Err(SubscriptionError::Lagged { .. }) => vec![ServerMsg::Warning { kind: "events_lagged".into() }],
@@ -390,6 +418,27 @@ impl Bridge {
         s.slot = slot;
         // Nobody in the bridge needs the host copy of the audio: drain it.
         tokio::spawn(async move { while reader.recv().await.is_ok() {} });
+        if s.conversation {
+            // Phase 10: one microphone, no binding; the user says who
+            // speaks. Ends with the session.
+            self.engine.start_conversation(info.id, None).await?;
+            if let Some(label) = s.initial_speaker.take() {
+                // From the stream's first audio: blocks are stamped with
+                // when they were recorded, which can precede this call, and
+                // the assertion covers this stream only.
+                self.engine
+                    .assert_speaker(
+                        info.id,
+                        SpeakerAssertion {
+                            stream: Some(id),
+                            speaker: SpeakerSelector::Label(label),
+                            source: AssertionSource::User,
+                            from: Some(MonotonicTime::from_nanos(0)),
+                        },
+                    )
+                    .await?;
+            }
+        }
         self.engine.start_audio(id).await?;
         let mut rcfg = self.cfg.recognition.clone();
         // Absorb network bursts (10 s of 10 ms blocks) rather than drop.
@@ -487,21 +536,23 @@ impl Bridge {
                 }],
                 // With semantics, the session ends when interpretation of
                 // the last transcripts has finished (it drains after the
-                // recognition stops).
-                SpeechEvent::Stopped { .. } if s.semantics && !s.semantic_ended => {
+                // recognition stops); with a conversation, when assembly of
+                // the last transcripts has been published (see `connection`).
+                SpeechEvent::Stopped { .. } => {
                     s.speech_ended = true;
-                    Vec::new()
+                    s.finish()
                 }
-                SpeechEvent::Stopped { .. } => vec![ServerMsg::End { aborted: false }],
                 _ => Vec::new(),
             },
             EventPayload::Semantic(SemanticEvent::Stopped { stream: st, .. }) if *st == stream => {
                 s.semantic_ended = true;
-                if s.speech_ended {
-                    vec![ServerMsg::End { aborted: false }]
-                } else {
-                    Vec::new()
-                }
+                s.finish()
+            }
+            EventPayload::Conversation(ConversationEvent::Stopped { .. })
+                if env.session_id.is_some() && env.session_id == s.session =>
+            {
+                s.conversation_ended = true;
+                s.finish()
             }
             _ => Vec::new(),
         }
@@ -534,8 +585,48 @@ impl Bridge {
             } else {
                 serde_json::Value::Null
             },
+            conversation: match (s.conversation, s.session) {
+                (true, Some(sid)) => to_json(&self.engine.conversation_status(sid).await.ok()),
+                _ => serde_json::Value::Null,
+            },
             metrics: to_json(&self.engine.metrics()),
         }]
+    }
+
+    /// Phase 10: the user says who speaks on this microphone from now on.
+    async fn speaker(&self, s: &Session, label: Option<String>, unknown: bool) -> Vec<ServerMsg> {
+        let (Some(sid), Some(stream), true) = (s.session, s.stream, s.conversation) else {
+            return vec![error(
+                "bridge.no_conversation",
+                "the conversation is not running",
+                false,
+            )];
+        };
+        let speaker = match (label, unknown) {
+            (Some(_), true) => {
+                return vec![error(
+                    "bridge.bad_message",
+                    "give a label or unknown, not both",
+                    false,
+                )];
+            }
+            (Some(l), false) => match SpeakerLabel::parse(&l) {
+                Ok(l) => SpeakerSelector::Label(l),
+                Err(e) => return vec![error(e.code(), &e.to_string(), false)],
+            },
+            (None, true) => SpeakerSelector::Unknown,
+            (None, false) => SpeakerSelector::Clear,
+        };
+        let assertion = SpeakerAssertion {
+            stream: Some(stream),
+            speaker,
+            source: AssertionSource::User,
+            from: None,
+        };
+        match self.engine.assert_speaker(sid, assertion).await {
+            Ok(_) => Vec::new(),
+            Err(e) => vec![error(e.code(), &e.to_string(), false)],
+        }
     }
 
     /// Append a final to the opt-in transcript log.
@@ -592,6 +683,8 @@ impl Bridge {
         s.stream = None;
         s.speech_ended = false;
         s.semantic_ended = false;
+        s.conversation_stopping = false;
+        s.conversation_ended = false;
         if let Some(id) = s.session.take() {
             let _ = self.engine.close_session(id).await;
         }
@@ -608,11 +701,30 @@ struct Session {
     diagnostics: bool,
     analysis: bool,
     semantics: bool,
+    conversation: bool,
+    initial_speaker: Option<SpeakerLabel>,
     speech_ended: bool,
     semantic_ended: bool,
+    conversation_stopping: bool,
+    conversation_ended: bool,
     utterance_at: Option<std::time::Instant>,
     first_partial_ms: Option<u64>,
     stop_at: Option<std::time::Instant>,
+}
+
+impl Session {
+    /// `end` once recognition, interpretation (if any) and conversation
+    /// assembly (if any) have all finished.
+    fn finish(&self) -> Vec<ServerMsg> {
+        let done = self.speech_ended
+            && (!self.semantics || self.semantic_ended)
+            && (!self.conversation || self.conversation_ended);
+        if done {
+            vec![ServerMsg::End { aborted: false }]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 fn to_json<T: serde::Serialize>(v: &T) -> serde_json::Value {
@@ -632,6 +744,7 @@ fn ce_event(env: &EventEnvelope) -> ServerMsg {
         "analysis_event",
         "speech_event",
         "semantic_event",
+        "conversation_event",
     ]
     .iter()
     .find_map(|k| data.get(*k).and_then(|v| v.as_str()))

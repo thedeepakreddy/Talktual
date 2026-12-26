@@ -14,6 +14,16 @@ const RECORDED = readFileSync(join(__dirname, '__fixtures__/bridge-session.jsonl
   .split('\n')
   .map((l) => JSON.parse(l));
 
+/**
+ * A real bridge session with Phase 10 conversation assembly (scripted ASR: "hello world again"),
+ * recorded from the bridge test `a_conversation_attributes_turns_to_the_speakers_the_user_names`:
+ * Alice speaks from the first audio, Bob from half-way; two refused speaker messages.
+ */
+const RECORDED_CONVERSATION = readFileSync(join(__dirname, '__fixtures__/bridge-conversation-session.jsonl'), 'utf8')
+  .trim()
+  .split('\n')
+  .map((l) => JSON.parse(l));
+
 /** A real bridge session with Phase 5 semantics (scripted ASR: "set a timer for twenty five minutes"). */
 const RECORDED_SEMANTIC = readFileSync(join(__dirname, '__fixtures__/bridge-semantic-session.jsonl'), 'utf8')
   .trim()
@@ -94,6 +104,62 @@ describe('Engine Lab state (Phase 5, recorded bridge session)', () => {
   });
 });
 
+describe('Engine Lab state (Phase 10, recorded bridge session)', () => {
+  it('folds speakers, segments and turns by id and keeps labels and text out of the log', () => {
+    const s = replay(RECORDED_CONVERSATION);
+    const c = s.conversation!;
+    expect(c.generation).toBe(0);
+    expect(c.speakers.map((x) => x.label)).toEqual(['Alice', 'Bob']);
+    expect(c.speakers.every((x) => x.status === 'active' && x.source === 'user_assertion')).toBe(true);
+    const [alice, bob] = c.speakers.map((x) => x.id);
+    // Latest revision per segment, newest first: Bob's half, then Alice's.
+    expect(new Set(c.segments.map((g) => g.id)).size).toBe(c.segments.length);
+    expect(c.segments.map((g) => [g.speaker, g.status])).toEqual([
+      [bob, 'closed'],
+      [alice, 'closed'],
+    ]);
+    expect(c.segments[1].start).toBe(c.origin);
+    expect(c.segments[0].start).toBe(c.segments[1].end);
+    expect(c.turns.map((t) => [t.speaker, t.status, t.boundary])).toEqual([
+      [bob, 'ended', 'confirmed'],
+      [alice, 'ended', 'confirmed'],
+    ]);
+    expect(c.ended).toBe('stopped');
+    expect(c.counters.unknown_segments).toBe(0);
+    expect(s.conversationStatus.counters.assertions).toBeGreaterThanOrEqual(1);
+    // Labels are personal data and transcripts content: neither reaches the log.
+    const conv = s.events.filter((e) => e.topic === 'conversation');
+    expect(conv.find((e) => e.kind === 'speaker')?.privacy).toBe('personal');
+    expect(conv.find((e) => e.kind === 'started')?.privacy).toBe('operational');
+    expect(conv.map((e) => e.summary).join(' ')).not.toMatch(/Alice|Bob|hello/);
+    expect(conv.find((e) => e.kind === 'segment')?.summary).toMatch(/^segment \d+ rev \d+ · u0\.\d (open|closed) · spk-\d+ by user assertion$/);
+    // A refused speaker message is reported, not fatal.
+    expect(s.error).toMatch(/^bridge\.bad_message/);
+  });
+
+  it('retracts, resets and limits the conversation slice', () => {
+    const ev = (kind: string, data: object, sequence = 1) => ({ type: 'ce-event', sequence, topic: 'conversation', kind, privacy: 'personal', data });
+    let s = replay([
+      ev('started', { generation: 2, config_fingerprint: 'x', schema_version: 1 }),
+      ev('segment', { id: 4, revision: 0, utterance: 1, part: 0, status: 'open', time_range: [5e9, 6e9], attribution: { kind: 'unknown', reason: 'no_evidence' } }),
+      ev('turn', { id: 9, revision: 0, speaker: null, start: 5e9, end: null, status: 'open', boundary: 'provisional', kind: { kind: 'regular' }, segments: [4] }),
+      ev('overlap', { id: 1, revision: 0, start: 5.5e9, end: null, participants: [{ kind: 'unknown', reason: 'no_evidence' }, { kind: 'speaker', speaker: 3 }], segments: [4, 5], status: 'open' }),
+      ev('limit_reached', { kind: 'speakers', capacity: 16 }),
+    ]);
+    expect(s.conversation!.segments[0]).toMatchObject({ id: 4, speaker: null, unknown: 'no_evidence' });
+    expect(s.conversation!.overlaps[0].speakers).toEqual([null, 3]);
+    expect(s.conversation!.limits).toEqual(['speakers']);
+    expect(s.conversation!.origin).toBe(5e9);
+    s = replay([ev('segment', { id: 4, revision: 1, utterance: 1, part: 0, status: 'retracted', time_range: [5e9, 6e9], attribution: { kind: 'unknown', reason: 'no_evidence' } }), ev('corrected', { target: { kind: 'segment', id: 4 }, kind: 'retracted', superseded_revision: 0, revision: 1 })], s);
+    expect(s.conversation!.segments).toEqual([]);
+    expect(s.conversation!.corrections).toBe(1);
+    s = replay([ev('reset', { generation: 3, reason: 'requested' })], s);
+    expect(s.conversation).toMatchObject({ generation: 3, segments: [], turns: [], overlaps: [], speakers: [] });
+    // A new test session starts with no conversation.
+    expect(labReducer(s, { type: 'session-start' }).conversation).toBeNull();
+  });
+});
+
 class FakeSocket implements WebSocketLike {
   binaryType = 'blob';
   readyState = 0;
@@ -137,7 +203,7 @@ describe('Engine Lab page', () => {
       sock.push({ type: 'ready', adapter: 'ce.asr.scripted', model: null, segmentation: 'continuous' });
       RECORDED.forEach((m) => sock.push(m));
     });
-    for (const title of [/Phase 1/, /Phase 2/, /Phase 3/, /Phase 4/, /CE event log/]) {
+    for (const title of [/^Phase 1 ·/, /^Phase 2 ·/, /^Phase 3 ·/, /^Phase 4 ·/, /^Phase 10 ·/, /CE event log/]) {
       expect(screen.getByRole('heading', { name: title })).toBeTruthy();
     }
     expect(screen.getByText('ce.vad.spectral')).toBeTruthy();
@@ -175,6 +241,50 @@ describe('Engine Lab page', () => {
     expect(confirm.observation).toMatch(/^u0\.entity\./);
     fireEvent.click(screen.getByRole('button', { name: 'Clear context' }));
     expect(JSON.parse(sock.sent[sock.sent.length - 1] as string)).toEqual({ type: 'reset-context' });
+  });
+
+  it('starts a conversation with a speaker, shows turns and sends speaker changes', async () => {
+    const sock = new FakeSocket();
+    const capture = { sampleRate: 16000, stop: vi.fn() };
+    render(<EnginePage language={{ code: 'en', bcp47: 'en-US' }} deps={{ openSocket: () => sock, startCapture: async () => capture }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    act(() => {
+      sock.readyState = 1;
+      sock.onopen?.();
+      sock.push(INFO);
+    });
+    expect(screen.getByRole('switch', { name: 'Assemble the conversation (Phase 10)' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Who is speaking' }), { target: { value: '  Alice ' } });
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold to talk' }));
+    });
+    const sent = () => sock.sent.filter((m): m is string => typeof m === 'string').map((m) => JSON.parse(m));
+    expect(sent().find((m) => m.type === 'start')).toMatchObject({ conversation: true, speaker: 'Alice' });
+    act(() => {
+      sock.push({ type: 'ready', adapter: 'ce.asr.scripted', model: null, segmentation: 'continuous' });
+      // Up to Bob's assertion, still running.
+      RECORDED_CONVERSATION.slice(0, 20).forEach((m) => sock.push(m));
+    });
+    const turns = screen.getByRole('list', { name: 'Turns' });
+    expect(within(turns).getByText('Alice')).toBeTruthy();
+    expect(within(turns).getByText(/0\.0 s – … · regular · open \(provisional\)/)).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Speaker segments' })).getByText(/Alice by user assertion · open/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Who is speaking' }), { target: { value: 'Bob' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Speaking now' }));
+    expect(sent().at(-1)).toEqual({ type: 'speaker', label: 'Bob' });
+    fireEvent.click(screen.getByRole('button', { name: 'Now Alice speaks' }));
+    expect(sent().at(-1)).toEqual({ type: 'speaker', label: 'Alice' });
+    fireEvent.click(screen.getByRole('button', { name: 'Nobody known' }));
+    expect(sent().at(-1)).toEqual({ type: 'speaker', unknown: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(sent().at(-1)).toEqual({ type: 'speaker' });
+    // An empty name cannot be asserted.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Who is speaking' }), { target: { value: '   ' } });
+    expect((screen.getByRole('button', { name: 'Speaking now' }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => RECORDED_CONVERSATION.slice(20).forEach((m) => sock.push(m)));
+    expect(screen.getByText('ended (stopped)')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Turns' })).getAllByText(/ended \(confirmed\)/)).toHaveLength(2);
+    expect((screen.getByRole('button', { name: 'Nobody known' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('explains when the bridge cannot be reached', () => {

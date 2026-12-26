@@ -26,6 +26,17 @@
 //! `{"type":"reset-context"}` clears the semantic context and
 //! `{"type":"confirm","observation":"…"}` records a user confirmation.
 //!
+//! Phase 10 (optional): `"conversation": true` in `start` assembles the
+//! session's transcripts into speaker segments, turns and overlaps; its
+//! events arrive as `ce-event`s with topic `conversation` when diagnostics
+//! are on, and `status` gains `conversation`. A single microphone gives no
+//! speaker evidence, so segments are *unknown* until the user says who is
+//! speaking: `"speaker":"Alice"` in `start` (from the first audio),
+//! `{"type":"speaker","label":"Alice"}` (from now on),
+//! `{"type":"speaker","unknown":true}` (nobody known) or
+//! `{"type":"speaker"}` (clear the assertion). Labels are names the user
+//! chose, never identities.
+//!
 //! Text is the recognizer's own output (the sherpa-onnx model emits
 //! upper-case words without punctuation); presentation is the client's job.
 
@@ -69,6 +80,13 @@ pub enum ClientMsg {
         /// Run Phase 5 semantic interpretation of the transcripts.
         #[serde(default)]
         semantics: bool,
+        /// Run Phase 10 conversation assembly on the session.
+        #[serde(default)]
+        conversation: bool,
+        /// Who speaks on this microphone from the first audio (Phase 10;
+        /// needs `conversation`).
+        #[serde(default)]
+        speaker: Option<String>,
     },
     /// Graceful end.
     Stop,
@@ -86,6 +104,16 @@ pub enum ClientMsg {
     Confirm {
         /// Observation id.
         observation: String,
+    },
+    /// Who speaks on this microphone from now on (Phase 10): a label the
+    /// user chose, `unknown`, or neither (clear).
+    Speaker {
+        /// Speaker label (1..=64 characters).
+        #[serde(default)]
+        label: Option<String>,
+        /// Nobody known speaks.
+        #[serde(default)]
+        unknown: bool,
     },
 }
 
@@ -203,6 +231,8 @@ pub enum ServerMsg {
         recognition: serde_json::Value,
         /// `SemanticStatus`, if semantics run (Phase 5).
         semantic: serde_json::Value,
+        /// `ConversationStatus`, if a conversation runs (Phase 10).
+        conversation: serde_json::Value,
         /// Engine-wide `MetricsSnapshot`.
         metrics: serde_json::Value,
     },
@@ -235,6 +265,8 @@ mod tests {
                 diagnostics: false,
                 analysis: false,
                 semantics: false,
+                conversation: false,
+                speaker: None,
             }
         );
         let m: ClientMsg =
@@ -287,6 +319,32 @@ mod tests {
                 .unwrap(),
             ClientMsg::Confirm {
                 observation: "u1.entity.0".into()
+            }
+        );
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"type":"start","lang":"en","sampleRate":16000,"conversation":true,"speaker":"Ann"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            m,
+            ClientMsg::Start {
+                conversation: true,
+                speaker: Some(ref l),
+                ..
+            } if l == "Ann"
+        ));
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"speaker","label":"Alice"}"#).unwrap(),
+            ClientMsg::Speaker {
+                label: Some("Alice".into()),
+                unknown: false
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"speaker"}"#).unwrap(),
+            ClientMsg::Speaker {
+                label: None,
+                unknown: false
             }
         );
         let e = serde_json::to_value(ServerMsg::CeEvent {

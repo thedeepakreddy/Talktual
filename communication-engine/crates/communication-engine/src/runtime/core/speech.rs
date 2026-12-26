@@ -428,7 +428,24 @@ impl Core {
                 }
                 let findings = self.observe_speech(&event);
                 let class = event.data_class();
-                self.emit_classified(EventPayload::Speech(event), class, session);
+                // Phase 10: the conversation sees identity and span only.
+                let update = match &event {
+                    SpeechEvent::Transcript(rev) => {
+                        Some(ce_conversation::UtteranceUpdate::from(rev.as_ref()))
+                    }
+                    _ => None,
+                };
+                let ended = matches!(
+                    event,
+                    SpeechEvent::Stopped { .. } | SpeechEvent::Failed { .. }
+                );
+                let id = self.emit_classified(EventPayload::Speech(event), class, session);
+                if let Some(update) = update {
+                    self.conversation_transcript(session, update, id);
+                }
+                if ended {
+                    self.conversation_stream_ended(session, stream, id);
+                }
                 self.report_findings(stream, findings);
             }
             SpeechSignal::Ended { stream, status } => {

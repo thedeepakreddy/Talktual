@@ -35,6 +35,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 mod audio;
+mod conversation;
 mod delivery;
 mod intel;
 mod pipeline;
@@ -53,6 +54,7 @@ use ce_core::translation::TranslationEndReason;
 use ce_semantic::SemanticSignal;
 use ce_speech::worker::SpeechSignal;
 use ce_translate::TranslationSignal;
+use conversation::ConversationState;
 use delivery::{DELIVERY_SIGNAL_CAPACITY, DeliveryState};
 pub(crate) use delivery::{DeliveryProviders, StartRejected};
 use intel::{INTEL_SIGNAL_CAPACITY, IntelState};
@@ -202,6 +204,7 @@ pub(crate) struct Core {
     delivery: Option<DeliveryState>,
     delivery_rx: Option<mpsc::Receiver<Tagged<DeliveryEvent>>>,
     delivery_providers: DeliveryProviders,
+    conversations: ConversationState,
 }
 
 pub(super) async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -305,6 +308,7 @@ impl Core {
             (None, None)
         };
         Self {
+            conversations: ConversationState::default(),
             delivery,
             delivery_rx,
             delivery_providers: deps.delivery,
@@ -447,6 +451,17 @@ impl Core {
         privacy: DataClass,
         session_id: Option<SessionId>,
     ) -> EventId {
+        self.emit_caused(payload, privacy, session_id, None)
+    }
+
+    /// Same, naming the event that caused it.
+    fn emit_caused(
+        &mut self,
+        payload: EventPayload,
+        privacy: DataClass,
+        session_id: Option<SessionId>,
+        causation: Option<EventId>,
+    ) -> EventId {
         let correlation = session_id
             .and_then(|s| self.sessions.get(&s).map(|i| i.correlation_id))
             .or(self.current_correlation);
@@ -457,7 +472,7 @@ impl Core {
             privacy,
             session_id,
             correlation,
-            None,
+            causation,
         )
     }
 
@@ -1030,6 +1045,30 @@ impl Core {
                             self.stop_speech_output(stream_id).await
                         }
                         Command::ListSynthesizers => Ok(self.list_synthesizers()),
+                        Command::StartConversation { session_id, config } => {
+                            self.start_conversation(session_id, config)
+                        }
+                        Command::StopConversation { session_id } => {
+                            self.stop_conversation(session_id)
+                        }
+                        Command::ResetConversation { session_id } => {
+                            self.reset_conversation(session_id)
+                        }
+                        Command::QueryConversation { session_id } => {
+                            self.query_conversation(session_id)
+                        }
+                        Command::AssertSpeaker {
+                            session_id,
+                            assertion,
+                        } => self.assert_speaker(session_id, assertion),
+                        Command::SubmitSpeakerEvidence {
+                            session_id,
+                            evidence,
+                        } => self.submit_speaker_evidence(session_id, *evidence),
+                        Command::CorrectConversation {
+                            session_id,
+                            correction,
+                        } => self.correct_conversation(session_id, correction),
                         _ => Err(CeError::invalid_input(
                             "command.unsupported",
                             "command not supported by this runtime",
@@ -1369,6 +1408,11 @@ impl Core {
         // observations used as hints) are translated.
         self.stop_all_translations(Some(id), TranslationEndReason::SourceEnded, deadline)
             .await;
+        // Phase 10: the conversation ends once its final transcripts are in.
+        self.stop_conversations(
+            Some(id),
+            ce_core::conversation::ConversationEndReason::SessionClosed,
+        );
         // Speech outputs stop before their playback streams close: live
         // deliveries are cancelled, never left playing.
         self.stop_all_speech_outputs(
@@ -1509,6 +1553,7 @@ impl Core {
         .await;
         self.stop_all_translations(None, TranslationEndReason::Shutdown, deadline)
             .await;
+        self.stop_conversations(None, ce_core::conversation::ConversationEndReason::Shutdown);
         self.stop_all_speech_outputs(None, ce_core::delivery::OutputEndReason::Shutdown, deadline)
             .await;
         self.stop_analyses(None, ce_core::intel::AnalysisEndReason::Shutdown, deadline)

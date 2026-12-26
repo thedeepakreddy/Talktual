@@ -15,12 +15,28 @@ export interface LabDeps {
   startCapture?: StartPcmCapture;
 }
 
+export interface StartOptions {
+  mode: LabMode;
+  analysis: boolean;
+  lang: string;
+  semantics?: boolean;
+  /** Phase 10: assemble speakers, turns and overlaps. */
+  conversation?: boolean;
+  /** Phase 10: who speaks on this microphone from the first audio. */
+  speaker?: string;
+}
+
+/** Phase 10: who speaks from now on. */
+export type SpeakerChoice = { label: string } | { unknown: true } | { clear: true };
+
 export interface EngineLab {
   state: LabState;
   url: string;
   connect(url?: string): void;
   disconnect(): void;
-  start(opts: { mode: LabMode; analysis: boolean; lang: string; semantics?: boolean }): Promise<void>;
+  start(opts: StartOptions): Promise<void>;
+  /** Phase 10: say who speaks on this microphone from now on. */
+  assertSpeaker(choice: SpeakerChoice): void;
   /** Phase 5: clear the semantic context. */
   resetContext(): void;
   /** Phase 5: record that the user confirmed an observation. */
@@ -106,7 +122,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   }, [stopCapture]);
 
   const start = useCallback(
-    async ({ mode, analysis, lang, semantics = false }: { mode: LabMode; analysis: boolean; lang: string; semantics?: boolean }) => {
+    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker }: StartOptions) => {
       if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
       dispatch({ type: 'session-start' });
       ready.current = false;
@@ -132,6 +148,8 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         diagnostics: true,
         analysis,
         semantics,
+        conversation,
+        ...(conversation && speaker ? { speaker } : {}),
       });
       // Flush what was captured while the bridge was getting ready.
       const flush = () => {
@@ -164,11 +182,15 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   const refreshHealth = useCallback(() => send({ type: 'health' }), [send]);
   const resetContext = useCallback(() => send({ type: 'reset-context' }), [send]);
   const confirm = useCallback((observation: string) => send({ type: 'confirm', observation }), [send]);
+  const assertSpeaker = useCallback(
+    (c: SpeakerChoice) => send('label' in c ? { type: 'speaker', label: c.label } : 'unknown' in c ? { type: 'speaker', unknown: true } : { type: 'speaker' }),
+    [send]
+  );
 
   useEffect(() => () => {
     capture.current?.stop();
     ws.current?.close();
   }, []);
 
-  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm };
+  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker };
 }

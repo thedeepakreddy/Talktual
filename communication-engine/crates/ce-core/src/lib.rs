@@ -35,6 +35,7 @@ pub mod audio;
 pub mod capability;
 pub mod command;
 pub mod config;
+pub mod conversation;
 pub mod delivery;
 pub mod error;
 pub mod event;

@@ -68,6 +68,7 @@ the engine:
 
 | Panel | What you can check |
 |---|---|
+| Phase 10 · Conversation | who spoke when (switch "Assemble the conversation"). One microphone gives the engine no way to tell voices apart, and it does not analyse voices, so you say who is speaking: type a name before you start (it applies from the first audio), then type another and press **Speaking now** when someone else takes the microphone (or a name button to switch back, **Nobody known**, **Clear**). The panel shows the turns (speaker, start/end, regular/interruption/backchannel, open → paused → ended, provisional → confirmed boundaries), overlaps, the speaker segments with how each was attributed, and the counters. Names are what you type, not identities, and live only for this test session |
 | Phase 5 · Semantic & contextual interpretation | observations from the on-device rule adapter (switch "Interpret meaning"): numbers, quantities, money, times, dates, durations, digit sequences; references such as "it" or "then" resolved against this session's context, or left ambiguous/unresolved; the utterance's act (question, request, …) or an abstention. Each shows its status (provisional → stable → final, or retracted), epistemic kind, certainty, version and source revision. **Confirm** marks an entity as user-confirmed; **Clear context** empties the session context |
 | Phase 4 · Speech recognition & language | the live transcript (committed text in bold, provisional tail muted); finals with reason, revision count, audio length and utterance language; latency percentiles, mode, drops; stream language; recognizer capabilities. **Reset recognizer** and **Abort** exercise cancellation |
 | Phase 3 · Audio intelligence | voice activity, level, SNR, noise floor, usability and reasons, active conditions, closed segments (toggle with "Run audio intelligence") |
@@ -84,7 +85,11 @@ Things worth trying:
 * talking in a noisy room (quality, conditions);
 * pausing mid-sentence (segments, endpoints, revisions);
 * very short words like "yes" or "no" (language abstention);
-* Reset while talking.
+* Reset while talking;
+* two people sharing the microphone: type "Alice", hold to talk, then
+  type "Bob" and press **Speaking now** while still holding (two turns,
+  the second starting where you switched); or start without a name
+  (segments stay unknown until you name someone).
 
 **5. Measure (optional).** To score the test, run the bridge yourself with
 the transcript log, read the sentences in
@@ -139,7 +144,15 @@ See [`src/protocol.rs`](src/protocol.rs):
   semantic interpretation, whose events arrive as `ce-event`s with topic
   `semantic`; `status` gains `semantic`; `reset-context` and
   `confirm` (`observation`) requests; `end` follows the drained
-  interpretation.
+  interpretation;
+* optional conversation (Phase 10): `"conversation": true` in `start`
+  assembles the session's transcripts into speaker segments, turns and
+  overlaps (`ce-event`s with topic `conversation`); `"speaker": "Alice"`
+  in `start` names who speaks from the first audio, and
+  `{"type":"speaker","label":"Bob"}`, `{"type":"speaker","unknown":true}`
+  or `{"type":"speaker"}` (clear) say who speaks from now on (a user
+  assertion on this connection's stream); `status` gains `conversation`;
+  `end` follows the conversation's final events.
 
 ## Verify
 

@@ -79,6 +79,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-conversation"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "ce-core"
 version = "0.1.0"
 dependencies = [
@@ -188,6 +197,7 @@ version = "0.1.0"
 dependencies = [
  "ce-audio",
  "ce-audio-intel",
+ "ce-conversation",
  "ce-core",
  "ce-delivery",
  "ce-orchestrate",

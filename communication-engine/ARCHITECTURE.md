@@ -10,6 +10,10 @@ verified with a scripted synthesizer and the fake audio backend only (no
 real synthesizer, no audio hardware; see
 [delivery.md](docs/architecture/delivery.md) and
 [the Phase 9 verification report](docs/phases/PHASE9_VERIFICATION_REPORT.md)).
+Phase 10 conversation assembly (speakers, segments, turns, overlaps) is
+implemented and verified with synthetic and scripted evidence only (no
+diarization provider; see ADR-0036 and
+[the Phase 10 report](docs/phases/phase-10-report.md)).
 See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),
@@ -103,6 +107,19 @@ Phase 9 adds `ce-delivery` and a runtime speech-output stage (see
 * the only shipped synthesizer is scripted (test tones, not speech);
   a real TTS engine is blocked pending approval.
 
+Phase 10 adds `ce-conversation` and an inline conversation stage in the
+runtime core (see ADR-0036):
+* per session, published transcript revisions become speaker segments,
+  turns (regular, interruption, backchannel) and overlap intervals, each
+  revisioned with the revision it supersedes;
+* speaker evidence is non-biometric only: stream bindings, host or user
+  assertions (`assert_speaker`) and normalized provider labels
+  (`submit_speaker_evidence`). Without evidence a segment stays unknown;
+  labels are session-local hypotheses, never identities;
+* corrections (reassign, merge, split, retire, relabel) are explicit
+  events; all state is bounded and overflow is reported;
+* conversation events carry no text (`Personal` or `Operational`).
+
 ## 1. Crates and dependency direction
 
 ```
@@ -112,7 +129,12 @@ Phase 9 adds `ce-delivery` and a runtime speech-output stage (see
   SDKs,     │  EventSubscription         │  feature `tracing`: TracingSink
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
-                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`
+                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`
+            ┌─────────────▼──────────────┐
+            │ ce-conversation (Phase 10) │  speaker attribution, floor (turns),
+            │                            │  overlaps, corrections, evaluation
+            │                            │  (deps: ce-core only)
+            └────────────────────────────┘
             ┌─────────────▼──────────────┐
             │ ce-delivery (Phase 9)      │  synthesizer boundary, scripted synthesizer,
             │                            │  chunk assembler, delivery controller, output
@@ -233,6 +255,8 @@ engine.start_translation(stream, Some(cfg)).await?;     // Phase 6 (needs builde
 engine.start_pipeline(stream, spec).await?;             // Phase 7: validated graph of the stages above
 engine.start_speech_output(writer, None).await?;        // Phase 9 (needs builder.synthesis_adapter; writer from open_playback)
 engine.deliver_speech(stream, request).await?;          // Phase 9: queued, paced, controllable speech
+engine.start_conversation(session, None).await?;        // Phase 10: speakers, turns, overlaps
+engine.assert_speaker(session, assertion).await?;       // Phase 10: who is speaking (not identity)
 engine.execute(Command::…).await?;                      // typed, serializable commands
 engine.shutdown().await?;                               // bounded, reports per module
 ```
@@ -269,4 +293,4 @@ translation revisions, context precedence and privacy · 0030 orchestration
 pipelines and graph validation · 0031 lifecycle epochs and stale-output
 rejection · 0032 timeline, causality and latency · 0033 control-plane
 scheduling fairness · 0034 speech delivery architecture · 0035 delivery
-policy and revocation.
+policy and revocation · 0036 conversation assembly.

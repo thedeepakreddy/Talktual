@@ -1,4 +1,4 @@
-// Engine Lab: test every Communication Engine phase (1–5) from the browser.
+// Engine Lab: test the Communication Engine phases (1–5 and 10) from the browser.
 // Talks to the local Talktual ↔ CE bridge; the microphone is used only between
 // Start/hold and Stop/release, after the user has read what happens to it.
 
@@ -6,8 +6,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Page } from '../components/shell/AppShell';
 import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
 import { CE_BRIDGE_URL } from '../lib/config';
-import { useEngineLab, type LabDeps, type LabMode } from '../engineLab/useEngineLab';
-import type { LabState } from '../engineLab/labState';
+import { useEngineLab, type LabDeps, type LabMode, type SpeakerChoice } from '../engineLab/useEngineLab';
+import type { ConversationSlice, LabState } from '../engineLab/labState';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -236,7 +236,118 @@ function Phase5({ s, onConfirm, onResetContext }: { s: LabState; onConfirm: (id:
   );
 }
 
-const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic'] as const;
+/** Display name of a speaker hypothesis: the user's label, else its opaque id. */
+function speakerName(c: ConversationSlice, id: number | null): string {
+  if (id == null) return 'Unknown';
+  return c.speakers.find((x) => x.id === id)?.label ?? `spk-${id}`;
+}
+
+/** Seconds since the first thing the conversation saw (engine clock). */
+function secs(c: ConversationSlice, t: number | null): string {
+  if (t == null) return '…';
+  return `${((t - (c.origin ?? t)) / 1e9).toFixed(1)} s`;
+}
+
+const label = (v: string) => v.replace(/_/g, ' ');
+const validLabel = (v: string) => v.trim().length > 0 && [...v.trim()].length <= 64;
+
+function Phase10({ s, name, setName, onAssert }: { s: LabState; name: string; setName: (v: string) => void; onAssert: (c: SpeakerChoice) => void }) {
+  const c = s.conversation;
+  const st = s.conversationStatus;
+  const live = s.running && c != null && c.ended == null;
+  const counters = st?.counters ?? c?.counters ?? {};
+  const assertions = c ? c.speakers.filter((x) => x.label) : [];
+  return (
+    <Section title="Phase 10 · Conversation: speakers, turns, overlaps">
+      <p className="py-3 text-label text-fg-muted">
+        Who spoke when, never what was said. One microphone gives the engine no way to tell voices apart, and it does not analyse voices: until you say who is speaking, segments are unknown. Names are what you type, not identities, and they live only for this test session.
+      </p>
+      <div className="flex flex-col gap-2 pb-3 sm:flex-row sm:items-end">
+        <label className="min-w-0 flex-1">
+          <span className="text-label text-fg-subtle">Who is speaking</span>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={64}
+            placeholder="A name you choose, e.g. Alice"
+            className="mt-1 h-11 w-full rounded-full bg-[var(--glass-top)] px-4 text-body text-fg outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            aria-label="Who is speaking"
+          />
+        </label>
+        <Button size="md" disabled={!live || !validLabel(name)} onClick={() => onAssert({ label: name.trim() })}>
+          Speaking now
+        </Button>
+        <Button size="md" variant="ghost" disabled={!live} onClick={() => onAssert({ unknown: true })}>
+          Nobody known
+        </Button>
+        <Button size="md" variant="ghost" disabled={!live} onClick={() => onAssert({ clear: true })}>
+          Clear
+        </Button>
+      </div>
+      {assertions.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pb-3" aria-label="Speakers">
+          {assertions.map((x) => (
+            <Button key={x.id} size="sm" variant="ghost" disabled={!live || x.status !== 'active'} onClick={() => onAssert({ label: x.label! })} aria-label={`Now ${x.label} speaks`}>
+              {x.label} · {label(x.status)}
+            </Button>
+          ))}
+        </div>
+      )}
+      {!c ? (
+        <p className="pb-3 text-body text-fg-subtle">Turn on “Assemble the conversation” and start a test. Type a name before you start, then switch names when someone else takes the microphone.</p>
+      ) : (
+        <>
+          {c.turns.length > 0 && (
+            <ol className="space-y-1.5 py-2" aria-label="Turns">
+              {c.turns.slice(0, 12).map((t) => (
+                <li key={t.id} className="text-body">
+                  <span className={t.status === 'cancelled' ? 'text-fg-subtle line-through' : 'font-[600] text-fg'}>{speakerName(c, t.speaker)}</span>
+                  <span className="text-fg-muted">
+                    {' '}
+                    · {secs(c, t.start)} – {secs(c, t.end)} · {label(t.kind)} · {t.status} ({t.boundary}) · {t.segments} segment(s)
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {c.overlaps.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Overlaps">
+              {c.overlaps.slice(0, 6).map((o) => (
+                <li key={o.id}>
+                  Overlap {o.id}: {o.speakers.map((x) => speakerName(c, x)).join(' + ')} · {secs(c, o.start)} – {secs(c, o.end)} · {o.status}
+                </li>
+              ))}
+            </ul>
+          )}
+          {c.segments.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Speaker segments">
+              {c.segments.slice(0, 10).map((g) => (
+                <li key={g.id}>
+                  #{g.utterance}.{g.part} {secs(c, g.start)} – {secs(c, g.end)} · {speakerName(c, g.speaker)}
+                  {g.speaker != null ? ` by ${label(g.source ?? '')}` : ` (${label(g.unknown ?? '')})`} · {g.status} · rev {g.revision}
+                </li>
+              ))}
+            </ul>
+          )}
+          {c.limits.length > 0 && <p className="pb-2 text-label text-fg-muted">Limits reached: {c.limits.map(label).join(', ')}</p>}
+        </>
+      )}
+      <Grid>
+        <Stat label="Generation" value={st?.generation ?? c?.generation} />
+        <Stat label="State" value={c ? (c.ended ? `ended (${label(c.ended)})` : 'running') : null} />
+        <Stat label="Speakers" value={c?.speakers.length} />
+        <Stat label="Segments / unknown" value={counters.segments != null ? `${counters.segments} / ${counters.unknown_segments}` : null} />
+        <Stat label="Turns / overlaps" value={counters.turns != null ? `${counters.turns} / ${counters.overlaps}` : null} />
+        <Stat label="Corrections" value={counters.corrections ?? c?.corrections} />
+        <Stat label="Assertions" value={counters.assertions} />
+        <Stat label="Revisions applied / stale" value={counters.revisions_applied != null ? `${counters.revisions_applied} / ${counters.revisions_stale}` : null} />
+        <Stat label="Config" value={st?.config_fingerprint} />
+      </Grid>
+    </Section>
+  );
+}
+
+const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation'] as const;
 type Topic = (typeof TOPICS)[number];
 
 function EventLog({ s }: { s: LabState }) {
@@ -274,12 +385,21 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const [mode, setMode] = useState<LabMode>('push-to-talk');
   const [analysis, setAnalysis] = useState(true);
   const [semantics, setSemantics] = useState(true);
+  const [conversation, setConversation] = useState(true);
+  const [speaker, setSpeaker] = useState('');
   const connected = s.connection === 'connected';
   const english = language.code.toLowerCase().startsWith('en');
-  const startOpts = { mode, analysis: mode === 'hands-free' || analysis, lang: english ? language.bcp47 : 'en-US', semantics };
+  const startOpts = {
+    mode,
+    analysis: mode === 'hands-free' || analysis,
+    lang: english ? language.bcp47 : 'en-US',
+    semantics,
+    conversation,
+    speaker: conversation && validLabel(speaker) ? speaker.trim() : undefined,
+  };
 
   return (
-    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test every engine phase on this computer: runtime, audio capture, audio intelligence, speech recognition and language, and semantic interpretation.">
+    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, and conversation assembly.">
       <Section title="Bridge">
         <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1">
@@ -344,6 +464,13 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
           disabled={s.running}
           onChange={setSemantics}
         />
+        <Switch
+          label="Assemble the conversation (Phase 10)"
+          description="Who spoke when, turns and overlaps, from the names you give below. No voice analysis."
+          checked={conversation}
+          disabled={s.running}
+          onChange={setConversation}
+        />
         <p className="py-3 text-label text-fg-muted">
           Your microphone is used only while you hold the button (or between Start and Stop). Audio goes to the bridge on this computer, which transcribes it with an on-device English model. Nothing is stored unless the bridge was started with <code>--log-finals</code>.
         </p>
@@ -382,6 +509,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
         {s.warnings.length > 0 && <p className="pb-3 text-label text-fg-muted">Warnings: {s.warnings.join(', ')}</p>}
       </Section>
 
+      <Phase10 s={s} name={speaker} setName={setSpeaker} onAssert={lab.assertSpeaker} />
       <Phase5 s={s} onConfirm={lab.confirm} onResetContext={lab.resetContext} />
       <Phase4 s={s} />
       <Phase3 s={s} />

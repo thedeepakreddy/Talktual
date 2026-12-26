@@ -240,6 +240,50 @@ pub enum Command {
     /// List registered synthesizer adapters without loading any model
     /// (Phase 9).
     ListSynthesizers,
+    /// Start assembling the session's conversation (Phase 10).
+    StartConversation {
+        /// Session.
+        session_id: SessionId,
+        /// Configuration (defaults when absent).
+        config: Option<crate::conversation::ConversationConfig>,
+    },
+    /// Stop the session's conversation (Phase 10).
+    StopConversation {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Clear the session's conversation state; ids keep increasing
+    /// (Phase 10).
+    ResetConversation {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Report the session's conversation (Phase 10).
+    QueryConversation {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Assert who is speaking (Phase 10).
+    AssertSpeaker {
+        /// Session.
+        session_id: SessionId,
+        /// Assertion.
+        assertion: crate::conversation::SpeakerAssertion,
+    },
+    /// Submit normalized provider speaker evidence (Phase 10).
+    SubmitSpeakerEvidence {
+        /// Session.
+        session_id: SessionId,
+        /// Evidence.
+        evidence: Box<crate::conversation::ProviderEvidence>,
+    },
+    /// Correct the session's conversation (Phase 10).
+    CorrectConversation {
+        /// Session.
+        session_id: SessionId,
+        /// Correction.
+        correction: crate::conversation::ConversationCorrection,
+    },
 }
 
 impl Command {
@@ -287,6 +331,13 @@ impl Command {
             Command::QuerySpeechOutput { .. } => "query_speech_output",
             Command::StopSpeechOutput { .. } => "stop_speech_output",
             Command::ListSynthesizers => "list_synthesizers",
+            Command::StartConversation { .. } => "start_conversation",
+            Command::StopConversation { .. } => "stop_conversation",
+            Command::ResetConversation { .. } => "reset_conversation",
+            Command::QueryConversation { .. } => "query_conversation",
+            Command::AssertSpeaker { .. } => "assert_speaker",
+            Command::SubmitSpeakerEvidence { .. } => "submit_speaker_evidence",
+            Command::CorrectConversation { .. } => "correct_conversation",
         }
     }
 
@@ -315,6 +366,11 @@ impl Command {
                 spec: Some(spec), ..
             } => spec.validate(),
             Command::DeliverSpeech { request, .. } => request.validate(),
+            Command::StartConversation {
+                config: Some(config),
+                ..
+            } => config.validate(),
+            Command::SubmitSpeakerEvidence { evidence, .. } => evidence.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -455,6 +511,11 @@ pub enum CommandOutcome {
     Synthesizers {
         /// Capabilities.
         adapters: Vec<crate::delivery::SynthesisCapabilities>,
+    },
+    /// Conversation status (Phase 10).
+    Conversation {
+        /// Status.
+        status: Box<crate::conversation::ConversationStatus>,
     },
 }
 

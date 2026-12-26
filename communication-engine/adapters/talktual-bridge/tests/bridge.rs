@@ -417,6 +417,138 @@ async fn semantics_interpret_the_session_transcripts_when_asked() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_attributes_turns_to_the_speakers_the_user_names() {
+    let (url, _b) = serve(scripted()).await;
+    let mut ws = connect(&url, Some("http://localhost:5173")).await.unwrap();
+    // A speaker needs a running conversation.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"speaker","label":"Alice"}),
+    )
+    .await;
+    let e = ready(&mut ws).await;
+    assert_eq!(e["type"], "error");
+    assert_eq!(e["code"], "bridge.no_conversation");
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"speaker":"Alice"}),
+    )
+    .await;
+    let e = ready(&mut ws).await;
+    assert_eq!(e["code"], "bridge.bad_message", "{e}");
+    // Alice speaks from the first audio.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"diagnostics":true,"conversation":true,"speaker":"Alice"}),
+    )
+    .await;
+    loop {
+        // `ready` may follow diagnostics events.
+        if ready(&mut ws).await["type"] == "ready" {
+            break;
+        }
+    }
+    // An empty label and a contradictory message are refused.
+    send_json(&mut ws, serde_json::json!({"type":"speaker","label":""})).await;
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"speaker","label":"Bob","unknown":true}),
+    )
+    .await;
+    let sig = ce_audio_intel::synth::speechlike(5, 16_000, 0.3, 24_000);
+    let (a, b) = sig.split_at(sig.len() / 2);
+    send_pcm_paced(&mut ws, a, 16_000, true).await;
+    // Then Bob takes the microphone.
+    send_json(&mut ws, serde_json::json!({"type":"speaker","label":"Bob"})).await;
+    send_pcm_paced(&mut ws, b, 16_000, true).await;
+    send_json(&mut ws, serde_json::json!({"type":"stop"})).await;
+    let msgs = collect(&mut ws).await;
+    if let Ok(path) = std::env::var("BRIDGE_CONVERSATION_SAMPLE_OUT") {
+        let lines: Vec<String> = msgs.iter().map(|m| m.to_string()).collect();
+        std::fs::write(path, lines.join("\n")).unwrap();
+    }
+    let errors: Vec<&str> = msgs
+        .iter()
+        .filter(|m| m["type"] == "error")
+        .map(|m| m["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors.contains(&"bridge.bad_message"), "{errors:?}");
+    let conv: Vec<&Value> = msgs
+        .iter()
+        .filter(|m| m["type"] == "ce-event" && m["topic"] == "conversation")
+        .collect();
+    let kinds: std::collections::BTreeSet<&str> =
+        conv.iter().map(|m| m["kind"].as_str().unwrap()).collect();
+    for want in ["started", "speaker", "segment", "turn", "stopped"] {
+        assert!(kinds.contains(want), "missing {want} in {kinds:?}");
+    }
+    // The assembly's final events precede `end`; the last is `stopped`.
+    assert_eq!(msgs.last().unwrap()["type"], "end");
+    let stopped = conv.last().unwrap();
+    assert_eq!(stopped["kind"], "stopped");
+    assert_eq!(stopped["data"]["reason"], "stopped");
+    // Every bit of audio had a speaker the user named.
+    assert_eq!(
+        stopped["data"]["counters"]["unknown_segments"], 0,
+        "{stopped}"
+    );
+    let speaker = |name: &str| {
+        let m = conv
+            .iter()
+            .find(|m| m["kind"] == "speaker" && m["data"]["speaker"]["label"] == name)
+            .unwrap_or_else(|| panic!("no speaker {name}"));
+        assert_eq!(m["privacy"], "personal");
+        m["data"]["speaker"]["id"].clone()
+    };
+    let (alice, bob) = (speaker("Alice"), speaker("Bob"));
+    // The latest revision of each segment, in time order.
+    let mut latest = std::collections::BTreeMap::new();
+    for m in conv.iter().filter(|m| m["kind"] == "segment") {
+        latest.insert(m["data"]["id"].as_u64().unwrap(), &m["data"]);
+    }
+    let segs: Vec<&&Value> = latest
+        .values()
+        .filter(|s| s["status"] == "closed")
+        .collect();
+    assert!(segs.len() >= 2, "{segs:?}");
+    assert_eq!(segs.first().unwrap()["attribution"]["speaker"], alice);
+    assert_eq!(segs.last().unwrap()["attribution"]["speaker"], bob);
+    for s in &segs {
+        assert_eq!(s["attribution"]["source"]["kind"], "user_assertion", "{s}");
+    }
+    let turn_speakers: std::collections::BTreeSet<String> = conv
+        .iter()
+        .filter(|m| m["kind"] == "turn")
+        .map(|m| m["data"]["speaker"].to_string())
+        .collect();
+    assert!(
+        turn_speakers.contains(&alice.to_string()),
+        "{turn_speakers:?}"
+    );
+    assert!(
+        turn_speakers.contains(&bob.to_string()),
+        "{turn_speakers:?}"
+    );
+    // Who spoke when, never what was said.
+    for m in &conv {
+        assert!(!m.to_string().contains("hello"), "{m}");
+    }
+    let status = msgs
+        .iter()
+        .rev()
+        .find(|m| m["type"] == "status" && !m["conversation"].is_null())
+        .expect("a status with the conversation");
+    assert!(
+        status["conversation"]["counters"]["segments"]
+            .as_u64()
+            .unwrap()
+            >= 1,
+        "{status}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the sherpa-onnx model (CE_SHERPA_MODEL_DIR)"]
 async fn the_real_model_and_semantics_find_the_time_in_a_fixture() {
     let (url, _b) = serve(real()).await;
