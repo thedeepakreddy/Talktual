@@ -44,7 +44,13 @@ text or audio), `Conversation(ConversationEvent)` (Phase 10, topic
 `Conversation`, see ADR-0036; tag `conversation_event`; `Personal` for
 speakers, segments, turns, overlaps and corrections, `Operational` for
 started, limit reached, reset and stopped; never text; each names the
-transcript event that caused it) and `Module(ModuleEvent)`.
+transcript event that caused it), `Memory(MemoryEvent)` (Phase 11,
+topic `Memory`, see ADR-0037; tag `memory_event`; always `Operational`:
+started (generation, classes, retention, policy fingerprint), limit
+reached, expired (a count), quarantined (a journal sequence and the
+failure), stopped (reason and counters) and erased (reason and the
+erasure report); never content, and memory never records its own
+events) and `Module(ModuleEvent)`.
 
 **Phase 7 ordering notes**:
 * Stage events of a stream's current worker are published in that

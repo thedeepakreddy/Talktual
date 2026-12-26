@@ -14,6 +14,11 @@ Phase 10 conversation assembly (speakers, segments, turns, overlaps) is
 implemented and verified with synthetic and scripted evidence only (no
 diarization provider; see ADR-0036 and
 [the Phase 10 report](docs/phases/phase-10-report.md)).
+Phase 11 session memory, timeline and REWIND is implemented and verified
+with synthetic events, the fake audio backend and the bridge's scripted
+recognizer only. Memory is in-process (no disk persistence, no audio
+retained; see ADR-0037 and
+[the Phase 11 report](docs/phases/phase-11-report.md)).
 See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),
@@ -120,6 +125,26 @@ runtime core (see ADR-0036):
   events; all state is bounded and overflow is reported;
 * conversation events carry no text (`Personal` or `Operational`).
 
+Phase 11 adds `ce-memory` and an inline memory stage in the runtime core
+(see ADR-0037):
+* opt-in only: memory records when the session has `Retention` consent,
+  a non-`Ephemeral` retention and an explicit `MemoryPolicy` (purpose,
+  classes, retention, exhaustion behaviour). Otherwise it refuses with a
+  stable code;
+* an append-only journal of the policy's classes (transcript,
+  conversation, semantic, translation, lifecycle), each record sealed
+  with a non-cryptographic fnv1a64 checksum; `Biometric` and `Secret`
+  events are never recorded;
+* a timeline ordered by (event time, journal sequence), transcript
+  revision chains linked to speakers, media references (audio
+  `unavailable: not_retained`), a per-stream clock map (offset, drift,
+  residual, discontinuities);
+* REWIND cursors (final text or as it happened) whose windows report
+  coverage, gaps and sync uncertainty and never fabricate content;
+* bounded records and cursors, retention expiry, quarantine on checksum
+  mismatch, index rebuild, revocation and verified erasure (the engine
+  implements `DataErasure`). Memory lives in the engine process only.
+
 ## 1. Crates and dependency direction
 
 ```
@@ -129,7 +154,13 @@ runtime core (see ADR-0036):
   SDKs,     │  EventSubscription         │  feature `tracing`: TracingSink
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
-                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`
+                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`, `memory`
+            ┌─────────────▼──────────────┐
+            │ ce-memory (Phase 11)       │  journal, timeline index, transcript
+            │                            │  revision store, sync map, REWIND,
+            │                            │  retention, integrity, erasure
+            │                            │  (deps: ce-core, serde_json)
+            └────────────────────────────┘
             ┌─────────────▼──────────────┐
             │ ce-conversation (Phase 10) │  speaker attribution, floor (turns),
             │                            │  overlaps, corrections, evaluation
@@ -257,6 +288,10 @@ engine.start_speech_output(writer, None).await?;        // Phase 9 (needs builde
 engine.deliver_speech(stream, request).await?;          // Phase 9: queued, paced, controllable speech
 engine.start_conversation(session, None).await?;        // Phase 10: speakers, turns, overlaps
 engine.assert_speaker(session, assertion).await?;       // Phase 10: who is speaking (not identity)
+engine.start_memory(session, policy).await?;            // Phase 11: needs Retention consent and a non-ephemeral session
+engine.query_timeline(session, query).await?;           // Phase 11: records in (event time, sequence) order
+engine.open_rewind(session, request).await?;            // Phase 11: then step_rewind / seek_rewind / close_rewind
+engine.erase_memory(session).await?;                    // Phase 11: verified erasure (also on revoke and session close)
 engine.execute(Command::…).await?;                      // typed, serializable commands
 engine.shutdown().await?;                               // bounded, reports per module
 ```

@@ -10,8 +10,10 @@
 //! events → JSON over the same WebSocket → Talktual's `AsrCallbacks`.
 //!
 //! Every WebSocket is one CE session with one capture stream. Nothing is
-//! stored. Transcript text crosses the socket only to the client that sent
-//! the audio. By default the server binds to 127.0.0.1 and accepts browser
+//! stored, unless the client opts in to Phase 11 memory for its session:
+//! then CE keeps that session's events in process memory, for that client
+//! only, until the session closes (ADR-0037). Transcript text crosses the
+//! socket only to the client that sent the audio. By default the server binds to 127.0.0.1 and accepts browser
 //! connections only from the configured origins.
 
 #![forbid(unsafe_code)]
@@ -25,6 +27,8 @@ use std::time::Duration;
 
 use ce_core::ErrorCategory;
 use ce_core::conversation::{AssertionSource, SpeakerAssertion};
+use ce_core::memory::MemoryPolicy;
+use ce_core::privacy::RetentionPolicy;
 use ce_core::semantic::SemanticEvent;
 use ce_core::speech::{
     LanguageDecision, RecognitionConfig, RevisionStatus, SegmentationMode, SpeechEvent,
@@ -203,7 +207,13 @@ impl Bridge {
                 msg = rx.next() => match msg {
                     Some(Ok(Message::Text(t))) => {
                         match serde_json::from_str::<ClientMsg>(&t) {
-                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker }) => {
+                            // Checked before the flags of the running session change.
+                            Ok(ClientMsg::Start { .. }) if session.stream.is_some() => vec![error(
+                                "bridge.already_started",
+                                "this connection is already recognizing",
+                                false,
+                            )],
+                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, memory }) => {
                                 match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
                                     Err(e) => vec![error(e.code(), &e.to_string(), true)],
                                     Ok(_) if speaker.is_some() && !conversation => vec![error(
@@ -217,6 +227,8 @@ impl Bridge {
                                         session.semantics = semantics;
                                         session.conversation = conversation;
                                         session.initial_speaker = label;
+                                        session.memory = memory.is_some();
+                                        session.memory_policy = memory;
                                         self.begin(&mut session, &lang, sample_rate, segmentation).await
                                     }
                                 }
@@ -251,6 +263,15 @@ impl Bridge {
                                 _ => vec![error("bridge.no_semantics", "semantics are not running", false)],
                             },
                             Ok(ClientMsg::Speaker { label, unknown }) => self.speaker(&session, label, unknown).await,
+                            Ok(m @ (ClientMsg::MemoryStatus
+                            | ClientMsg::MemoryStop
+                            | ClientMsg::Timeline { .. }
+                            | ClientMsg::RewindOpen { .. }
+                            | ClientMsg::RewindStep { .. }
+                            | ClientMsg::RewindSeek { .. }
+                            | ClientMsg::RewindClose { .. }
+                            | ClientMsg::MemoryErase
+                            | ClientMsg::MemoryRevoke)) => self.memory(&session, m).await,
                             Ok(ClientMsg::Stop) => {
                                 if let Some(id) = session.stream {
                                     session.stop_at = Some(std::time::Instant::now());
@@ -287,7 +308,9 @@ impl Bridge {
                     }
                     Some(Ok(_)) => Vec::new(),
                 },
-                ev = events.recv(), if session.stream.is_some() => match ev {
+                // While the session is open: with memory it outlives
+                // recognition, and its memory events still arrive.
+                ev = events.recv(), if session.session.is_some() => match ev {
                     Ok(env) => {
                         let mut out = Vec::new();
                         if session.diagnostics && env.session_id.is_some() && env.session_id == session.session {
@@ -336,7 +359,11 @@ impl Bridge {
                 }
                 if ended {
                     deadline = None;
-                    self.end(&mut session).await;
+                    if matches!(m, ServerMsg::End { aborted: false }) {
+                        self.settle(&mut session).await;
+                    } else {
+                        self.end(&mut session).await;
+                    }
                 }
             }
         }
@@ -370,6 +397,8 @@ impl Bridge {
                 true,
             )];
         }
+        // A session kept for its memory ends here (its memory is erased).
+        self.end(s).await;
         s.rate = sample_rate;
         match self.open(s, sample_rate, segmentation).await {
             Ok(()) => vec![ServerMsg::Ready {
@@ -386,7 +415,12 @@ impl Bridge {
     }
 
     async fn open(&self, s: &mut Session, rate: u32, seg: Segmentation) -> Result<(), CeError> {
-        let info = self.engine.create_session(SessionConfig::default()).await?;
+        let mut config = SessionConfig::default();
+        if s.memory {
+            // Phase 11: data may live as long as the session, no longer.
+            config.retention = RetentionPolicy::Session;
+        }
+        let info = self.engine.create_session(config).await?;
         s.session = Some(info.id);
         // The browser user consented to this route in Talktual before the
         // microphone was opened; CE's own gate is satisfied for this session.
@@ -399,6 +433,21 @@ impl Bridge {
                 },
             )
             .await?;
+        if let Some(policy) = s.memory_policy.take() {
+            // Phase 11: the user opted in to memory with this `start`; it
+            // records from before the stream opens, so the whole session
+            // is covered.
+            self.engine
+                .update_consent(
+                    info.id,
+                    ConsentPurpose::Retention,
+                    ConsentState::Granted {
+                        at: SystemClock::new().wall(),
+                    },
+                )
+                .await?;
+            self.engine.start_memory(info.id, *policy).await?;
+        }
         let request = StreamRequest {
             format: FormatPreference {
                 sample_rate: Some(rate),
@@ -589,6 +638,10 @@ impl Bridge {
                 (true, Some(sid)) => to_json(&self.engine.conversation_status(sid).await.ok()),
                 _ => serde_json::Value::Null,
             },
+            memory: match (s.memory, s.session) {
+                (true, Some(sid)) => to_json(&self.engine.memory_status(sid).await.ok()),
+                _ => serde_json::Value::Null,
+            },
             metrics: to_json(&self.engine.metrics()),
         }]
     }
@@ -626,6 +679,65 @@ impl Bridge {
         match self.engine.assert_speaker(sid, assertion).await {
             Ok(_) => Vec::new(),
             Err(e) => vec![error(e.code(), &e.to_string(), false)],
+        }
+    }
+
+    /// Phase 11: a memory message, answered with CE JSON.
+    async fn memory(&self, s: &Session, msg: ClientMsg) -> Vec<ServerMsg> {
+        let (Some(sid), true) = (s.session, s.memory) else {
+            return vec![error(
+                "bridge.no_memory",
+                "memory was not asked for in this session",
+                false,
+            )];
+        };
+        let e = &self.engine;
+        let (op, result) = match msg {
+            ClientMsg::MemoryStatus => ("status", e.memory_status(sid).await.map(|v| to_json(&v))),
+            ClientMsg::MemoryStop => ("stop", e.stop_memory(sid).await.map(|v| to_json(&v))),
+            ClientMsg::Timeline { query } => (
+                "timeline",
+                e.query_timeline(sid, query).await.map(|v| to_json(&v)),
+            ),
+            ClientMsg::RewindOpen { request } => (
+                "rewind-open",
+                e.open_rewind(sid, request).await.map(|v| to_json(&v)),
+            ),
+            ClientMsg::RewindStep { cursor, step } => (
+                "rewind-step",
+                e.step_rewind(sid, cursor, step).await.map(|v| to_json(&v)),
+            ),
+            ClientMsg::RewindSeek { cursor, position } => (
+                "rewind-seek",
+                e.seek_rewind(sid, cursor, position)
+                    .await
+                    .map(|v| to_json(&v)),
+            ),
+            ClientMsg::RewindClose { cursor } => (
+                "rewind-close",
+                e.close_rewind(sid, cursor).await.map(|v| to_json(&v)),
+            ),
+            ClientMsg::MemoryErase => ("erase", e.erase_memory(sid).await.map(|v| to_json(&v))),
+            ClientMsg::MemoryRevoke => (
+                "revoke",
+                e.update_consent(
+                    sid,
+                    ConsentPurpose::Retention,
+                    ConsentState::Revoked {
+                        at: SystemClock::new().wall(),
+                    },
+                )
+                .await
+                .map(|_| serde_json::Value::Null),
+            ),
+            _ => return Vec::new(),
+        };
+        match result {
+            Ok(result) => vec![ServerMsg::Memory {
+                op: op.into(),
+                result,
+            }],
+            Err(err) => vec![error(err.code(), &err.to_string(), false)],
         }
     }
 
@@ -678,6 +790,24 @@ impl Bridge {
         }
     }
 
+    /// After a graceful `end`: with memory, recording stops and the session
+    /// stays open so it can be rewound (until the next `start`, `abort` or
+    /// the socket closing); otherwise the session closes.
+    async fn settle(&self, s: &mut Session) {
+        let Some(sid) = s.session.filter(|_| s.memory) else {
+            self.end(s).await;
+            return;
+        };
+        // Already stopped, erased or revoked: nothing to stop.
+        let _ = self.engine.stop_memory(sid).await;
+        s.slot = None;
+        s.stream = None;
+        s.speech_ended = false;
+        s.semantic_ended = false;
+        s.conversation_stopping = false;
+        s.conversation_ended = false;
+    }
+
     async fn end(&self, s: &mut Session) {
         s.slot = None;
         s.stream = None;
@@ -703,6 +833,10 @@ struct Session {
     semantics: bool,
     conversation: bool,
     initial_speaker: Option<SpeakerLabel>,
+    /// Phase 11 memory was asked for in `start`.
+    memory: bool,
+    /// Its policy, until memory starts.
+    memory_policy: Option<Box<MemoryPolicy>>,
     speech_ended: bool,
     semantic_ended: bool,
     conversation_stopping: bool,
@@ -745,6 +879,7 @@ fn ce_event(env: &EventEnvelope) -> ServerMsg {
         "speech_event",
         "semantic_event",
         "conversation_event",
+        "memory_event",
     ]
     .iter()
     .find_map(|k| data.get(*k).and_then(|v| v.as_str()))

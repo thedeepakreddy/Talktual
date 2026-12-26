@@ -38,6 +38,7 @@ mod audio;
 mod conversation;
 mod delivery;
 mod intel;
+mod memory;
 mod pipeline;
 mod semantic;
 mod speech;
@@ -58,6 +59,7 @@ use conversation::ConversationState;
 use delivery::{DELIVERY_SIGNAL_CAPACITY, DeliveryState};
 pub(crate) use delivery::{DeliveryProviders, StartRejected};
 use intel::{INTEL_SIGNAL_CAPACITY, IntelState};
+use memory::MemoryState;
 #[cfg(feature = "test-hooks")]
 pub(crate) use pipeline::TestHook;
 use pipeline::{Pipelines, Tagged};
@@ -205,6 +207,7 @@ pub(crate) struct Core {
     delivery_rx: Option<mpsc::Receiver<Tagged<DeliveryEvent>>>,
     delivery_providers: DeliveryProviders,
     conversations: ConversationState,
+    memory: MemoryState,
 }
 
 pub(super) async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -309,6 +312,7 @@ impl Core {
         };
         Self {
             conversations: ConversationState::default(),
+            memory: MemoryState::default(),
             delivery,
             delivery_rx,
             delivery_providers: deps.delivery,
@@ -423,6 +427,7 @@ impl Core {
                 self.semantic_housekeeping();
                 self.translation_housekeeping();
                 self.intel_housekeeping();
+                self.memory_housekeeping();
                 self.audio_housekeeping().await;
             }
         }
@@ -520,6 +525,8 @@ impl Core {
         );
         // No receivers is not an error.
         let _ = self.bus.send(envelope.clone());
+        // Phase 11: the session's memory sees the event in bus order.
+        self.memory_observe(&envelope);
 
         let mut newly_saturated = Vec::new();
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -1069,6 +1076,32 @@ impl Core {
                             session_id,
                             correction,
                         } => self.correct_conversation(session_id, correction),
+                        Command::StartMemory { session_id, policy } => {
+                            self.start_memory(session_id, *policy)
+                        }
+                        Command::StopMemory { session_id } => self.stop_memory(session_id),
+                        Command::QueryMemory { session_id } => self.query_memory(session_id),
+                        Command::QueryTimeline { session_id, query } => {
+                            self.query_timeline(session_id, &query)
+                        }
+                        Command::OpenRewind {
+                            session_id,
+                            request,
+                        } => self.open_rewind(session_id, &request),
+                        Command::SeekRewind {
+                            session_id,
+                            cursor,
+                            position,
+                        } => self.seek_rewind(session_id, cursor, position),
+                        Command::StepRewind {
+                            session_id,
+                            cursor,
+                            step,
+                        } => self.step_rewind(session_id, cursor, &step),
+                        Command::CloseRewind { session_id, cursor } => {
+                            self.close_rewind(session_id, cursor)
+                        }
+                        Command::EraseMemory { session_id } => self.erase_memory(session_id),
                         _ => Err(CeError::invalid_input(
                             "command.unsupported",
                             "command not supported by this runtime",
@@ -1429,6 +1462,9 @@ impl Core {
         .await;
         self.pipelines_teardown_end(Some(id));
         self.close_session_streams(id).await;
+        // Phase 11: memory never outlasts its session; erased after the
+        // session's last events.
+        self.memory_session_closed(id);
         self.set_session_state(id, SessionState::Closed)?;
         let session = self.sessions.remove(&id).ok_or_else(|| {
             CeError::internal("session.vanished", "session disappeared while closing")
@@ -1559,6 +1595,7 @@ impl Core {
         self.stop_analyses(None, ce_core::intel::AnalysisEndReason::Shutdown, deadline)
             .await;
         self.pipelines_teardown_end(None);
+        self.memory_shutdown();
         let open: Vec<SessionId> = self.sessions.keys().copied().collect();
         let streams_before = self.audio_statuses().len();
         let mut sessions_closed = 0u32;

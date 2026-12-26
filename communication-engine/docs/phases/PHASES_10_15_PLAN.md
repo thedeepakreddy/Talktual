@@ -85,6 +85,8 @@ change), **blocked** (needs an approval gate), **owner** (open question).
 | D-11 | Quota and rate-limit enforcement exists; no values are configured | applied; values blocked (A-6) | X-7 |
 | D-12 | Phase 15 ends with an evidence package and a go/no-go recommendation; certification needs an independent reviewer and the owner | applied | Spec P15; no self-certification |
 | D-13 | Each phase is pushed to `main` by fast-forward only after `scripts/verify.sh` passes; no force-push | applied | Owner instruction of 2026-12-26 ("push to main") |
+| D-14 | The consumer Rewind page keeps its "Nothing is kept" promise: Talktual's own AIR and call conversations do not use engine memory. Engine memory is reachable only in the Engine Lab, after the user opts in for that test | owner (open question) | Saving consumer conversations changes a published privacy promise; the spec does not decide it |
+| D-15 | With memory on, the bridge keeps the session open after a graceful `end` (recording stopped) so it can be rewound; the next `start`, `abort` or socket close erases it | applied | Rewinding needs the session after Stop; erasure stays tied to the session (ADR-0037 §Talktual bridge) |
 
 ## 4. Requirements (traceability IDs)
 
@@ -191,7 +193,7 @@ Phase 15 traceability matrix.
 |---|---|---|
 | 9 | verified, closure proposed (owner acceptance pending) | `PHASE9_AUDIT.md`, `PHASE9_CLOSURE.md` |
 | 10 | implemented, verified (not certified; owner acceptance pending) | `phase-10-report.md`, ADR-0036; `verify.sh` exit 0 (1 623 / 0 / 14), MSRV 1.85 ok |
-| 11 | not-started | |
+| 11 | implemented, verified (not certified; owner acceptance pending) | `phase-11-report.md`, ADR-0037; `verify.sh` exit 0 (1 730 / 0 / 14), MSRV 1.85 ok; the Rewind page part of R013 is deferred to D-14 |
 | 12 | not-started; brief for an optional parallel session in `PHASE12_HANDOFF.md` (integration and the ledger stay with the main session) | |
 | 13 | not-started | |
 | 14 | not-started | |
@@ -229,8 +231,10 @@ transport. Per phase:
 * P10: `start` gains `conversation`; a `speaker` message asserts who is
   talking; the Lab shows speakers, segments, turns and overlaps.
 * P11: `start` gains `memory` (sent only after the user ticks the retention
-  choice, which records `Retention` consent); `timeline`, `rewind` and
-  `erase` messages; the Rewind page shows the retained session.
+  choice, which records `Retention` consent); `memory-status`,
+  `memory-stop`, `timeline`, `rewind-open/step/seek/close`, `memory-erase`
+  and `memory-revoke` messages; the Engine Lab shows the retained session.
+  The consumer Rewind page is unchanged (D-14).
 * P12: `routes` message; routing panel.
 * P13: `modalities` message; captions, devices and permissions.
 * P14: an `api` channel carrying versioned requests and a resumable event

@@ -284,6 +284,69 @@ pub enum Command {
         /// Correction.
         correction: crate::conversation::ConversationCorrection,
     },
+    /// Start recording the session's communication memory (Phase 11). Needs
+    /// granted `Retention` consent and a finite session retention.
+    StartMemory {
+        /// Session.
+        session_id: SessionId,
+        /// Policy (no default: the host states purpose, classes, retention
+        /// and what happens when the journal is full).
+        policy: Box<crate::memory::MemoryPolicy>,
+    },
+    /// Stop recording; what was recorded stays retrievable (Phase 11).
+    StopMemory {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Report the session's memory (Phase 11).
+    QueryMemory {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Read the session's timeline (Phase 11).
+    QueryTimeline {
+        /// Session.
+        session_id: SessionId,
+        /// Query.
+        query: Box<crate::memory::TimelineQuery>,
+    },
+    /// Open a REWIND cursor (Phase 11).
+    OpenRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Request.
+        request: crate::memory::RewindRequest,
+    },
+    /// Move a REWIND cursor (Phase 11).
+    SeekRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Cursor.
+        cursor: crate::memory::CursorId,
+        /// New position.
+        position: crate::time::MonotonicTime,
+    },
+    /// Advance a REWIND cursor by one window (Phase 11).
+    StepRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Cursor.
+        cursor: crate::memory::CursorId,
+        /// Window.
+        step: crate::memory::StepRequest,
+    },
+    /// Close a REWIND cursor (Phase 11).
+    CloseRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Cursor.
+        cursor: crate::memory::CursorId,
+    },
+    /// Stop and erase the session's memory (Phase 11).
+    EraseMemory {
+        /// Session.
+        session_id: SessionId,
+    },
 }
 
 impl Command {
@@ -338,6 +401,15 @@ impl Command {
             Command::AssertSpeaker { .. } => "assert_speaker",
             Command::SubmitSpeakerEvidence { .. } => "submit_speaker_evidence",
             Command::CorrectConversation { .. } => "correct_conversation",
+            Command::StartMemory { .. } => "start_memory",
+            Command::StopMemory { .. } => "stop_memory",
+            Command::QueryMemory { .. } => "query_memory",
+            Command::QueryTimeline { .. } => "query_timeline",
+            Command::OpenRewind { .. } => "open_rewind",
+            Command::SeekRewind { .. } => "seek_rewind",
+            Command::StepRewind { .. } => "step_rewind",
+            Command::CloseRewind { .. } => "close_rewind",
+            Command::EraseMemory { .. } => "erase_memory",
         }
     }
 
@@ -371,6 +443,7 @@ impl Command {
                 ..
             } => config.validate(),
             Command::SubmitSpeakerEvidence { evidence, .. } => evidence.validate(),
+            Command::StartMemory { policy, .. } => policy.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -516,6 +589,11 @@ pub enum CommandOutcome {
     Conversation {
         /// Status.
         status: Box<crate::conversation::ConversationStatus>,
+    },
+    /// Result of a memory command (Phase 11).
+    Memory {
+        /// Result.
+        result: Box<crate::memory::MemoryOutcome>,
     },
 }
 

@@ -150,6 +150,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-memory"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "serde_json",
+]
+
+[[package]]
 name = "ce-orchestrate"
 version = "0.1.0"
 dependencies = [
@@ -240,6 +248,7 @@ dependencies = [
  "ce-conversation",
  "ce-core",
  "ce-delivery",
+ "ce-memory",
  "ce-orchestrate",
  "ce-semantic",
  "ce-speech",

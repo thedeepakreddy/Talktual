@@ -206,10 +206,11 @@ pub struct ErasureReport {
 
 /// Contract for components that retain data and must be able to delete it.
 ///
-/// **Groundwork only.** Phase 1 persists no sensitive data, so no production
-/// component implements this yet. Any future component that retains
-/// `Personal`, `Content` or `Biometric` data (including any voice-profile
-/// feature) must implement it before it can be accepted.
+/// The engine facade implements it for session memory (Phase 11, ADR-0037),
+/// the only component that retains `Personal` or `Content` data. Any future
+/// component that retains `Personal`, `Content` or `Biometric` data
+/// (including any voice-profile feature) must implement it before it can be
+/// accepted.
 pub trait DataErasure: Send + Sync {
     /// Erase all data covered by `scope`.
     fn erase<'a>(

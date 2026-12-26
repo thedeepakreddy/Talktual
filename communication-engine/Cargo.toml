@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ce-core", "crates/ce-audio", "crates/ce-audio-intel", "crates/ce-speech", "crates/ce-semantic", "crates/ce-translate", "crates/ce-orchestrate", "crates/ce-voice", "crates/ce-delivery", "crates/ce-conversation", "crates/communication-engine", "crates/ce-testkit"]
+members = ["crates/ce-core", "crates/ce-audio", "crates/ce-audio-intel", "crates/ce-speech", "crates/ce-semantic", "crates/ce-translate", "crates/ce-orchestrate", "crates/ce-voice", "crates/ce-delivery", "crates/ce-conversation", "crates/ce-memory", "crates/communication-engine", "crates/ce-testkit"]
 # Optional, separately built adapters (native dependencies, own MSRV).
 exclude = ["adapters/ce-asr-sherpa", "adapters/talktual-bridge"]
 
@@ -17,6 +17,7 @@ ce-core = { path = "crates/ce-core", version = "0.1.0" }
 communication-engine = { path = "crates/communication-engine", version = "0.1.0" }
 ce-testkit = { path = "crates/ce-testkit", version = "0.1.0" }
 ce-conversation = { path = "crates/ce-conversation", version = "0.1.0" }
+ce-memory = { path = "crates/ce-memory", version = "0.1.0" }
 ce-audio = { path = "crates/ce-audio", version = "0.1.0" }
 ce-audio-intel = { path = "crates/ce-audio-intel", version = "0.1.0" }
 ce-speech = { path = "crates/ce-speech", version = "0.1.0" }

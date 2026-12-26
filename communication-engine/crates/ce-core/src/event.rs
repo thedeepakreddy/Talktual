@@ -188,6 +188,8 @@ pub enum EventPayload {
     Delivery(crate::delivery::DeliveryEvent),
     /// A multi-speaker conversation event (Phase 10).
     Conversation(crate::conversation::ConversationEvent),
+    /// A communication-memory event (Phase 11). Operational only.
+    Memory(crate::memory::MemoryEvent),
 }
 
 impl EventPayload {
@@ -217,6 +219,7 @@ impl EventPayload {
             EventPayload::Orchestration(_) => "orchestration",
             EventPayload::Delivery(_) => "delivery",
             EventPayload::Conversation(_) => "conversation",
+            EventPayload::Memory(_) => "memory",
         }
     }
 
@@ -248,6 +251,7 @@ impl EventPayload {
             EventPayload::Orchestration(_) => EventTopic::Orchestration,
             EventPayload::Delivery(_) => EventTopic::Delivery,
             EventPayload::Conversation(_) => EventTopic::Conversation,
+            EventPayload::Memory(_) => EventTopic::Memory,
         }
     }
 }
@@ -284,6 +288,8 @@ pub enum EventTopic {
     Delivery,
     /// Speakers, turns and overlaps (Phase 10).
     Conversation,
+    /// Communication memory and REWIND (Phase 11).
+    Memory,
 }
 
 /// The envelope every event travels in.

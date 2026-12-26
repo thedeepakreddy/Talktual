@@ -68,6 +68,7 @@ the engine:
 
 | Panel | What you can check |
 |---|---|
+| Phase 11 · Memory, REWIND & sync | only if you turn on "Keep this session's memory" (off by default; choose what happens when it is full and how long records are kept). The engine keeps the session's transcripts, speakers and lifecycle events in the bridge's process memory (never on disk, never audio). When the test ends the session stays open so you can rewind it. The panel shows memory's state and counters; **Load timeline** lists every record in time order with its class and privacy class (no payloads); **Open cursor** then **Step** replays the session window by window, either as it happened (the text grows revision by revision) or as final text, with speaker names, the audio's media reference (`unavailable: not retained`), the clock map and gaps; **Back to start**, **Close cursor**. **Erase memory** or **Withdraw consent** erases it at once with a verified report; starting again or disconnecting erases it too |
 | Phase 10 · Conversation | who spoke when (switch "Assemble the conversation"). One microphone gives the engine no way to tell voices apart, and it does not analyse voices, so you say who is speaking: type a name before you start (it applies from the first audio), then type another and press **Speaking now** when someone else takes the microphone (or a name button to switch back, **Nobody known**, **Clear**). The panel shows the turns (speaker, start/end, regular/interruption/backchannel, open → paused → ended, provisional → confirmed boundaries), overlaps, the speaker segments with how each was attributed, and the counters. Names are what you type, not identities, and live only for this test session |
 | Phase 5 · Semantic & contextual interpretation | observations from the on-device rule adapter (switch "Interpret meaning"): numbers, quantities, money, times, dates, durations, digit sequences; references such as "it" or "then" resolved against this session's context, or left ambiguous/unresolved; the utterance's act (question, request, …) or an abstention. Each shows its status (provisional → stable → final, or retracted), epistemic kind, certainty, version and source revision. **Confirm** marks an entity as user-confirmed; **Clear context** empties the session context |
 | Phase 4 · Speech recognition & language | the live transcript (committed text in bold, provisional tail muted); finals with reason, revision count, audio length and utterance language; latency percentiles, mode, drops; stream language; recognizer capabilities. **Reset recognizer** and **Abort** exercise cancellation |
@@ -152,7 +153,19 @@ See [`src/protocol.rs`](src/protocol.rs):
   `{"type":"speaker","label":"Bob"}`, `{"type":"speaker","unknown":true}`
   or `{"type":"speaker"}` (clear) say who speaks from now on (a user
   assertion on this connection's stream); `status` gains `conversation`;
-  `end` follows the conversation's final events.
+  `end` follows the conversation's final events;
+* optional memory (Phase 11, ADR-0037): `"memory": <MemoryPolicy>` in
+  `start` (purpose, classes, retention `session` or `bounded`, `on_full`
+  `stop` or `drop_oldest`) is the user's opt-in: it grants `Retention`
+  consent and records the session. After a graceful `end` the session
+  stays open (recording stopped) so it can be rewound; the next `start`,
+  `abort` or socket close erases it. Requests `memory-status`,
+  `memory-stop`, `timeline` (`query`), `rewind-open` (`request`),
+  `rewind-step` (`cursor`, `step`), `rewind-seek` (`cursor`,
+  `position`), `rewind-close` (`cursor`), `memory-erase` and
+  `memory-revoke` answer `{"type":"memory","op":…,"result":…}` or a
+  non-fatal `error`; memory events arrive as `ce-event`s with topic
+  `memory` (counts only, never content); `status` gains `memory`.
 
 ## Verify
 

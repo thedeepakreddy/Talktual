@@ -548,6 +548,327 @@ async fn a_conversation_attributes_turns_to_the_speakers_the_user_names() {
     );
 }
 
+fn memory_policy() -> Value {
+    serde_json::json!({
+        "purpose": "rewind",
+        "classes": ["transcript", "conversation", "lifecycle"],
+        "retention": {"kind": "session"},
+        "on_full": "stop",
+    })
+}
+
+/// The next reply (`memory` or `error`). Everything read, the reply too,
+/// goes to `seen`, in arrival order.
+async fn reply(ws: &mut Ws, seen: &mut Vec<Value>) -> Value {
+    loop {
+        let v = ready(ws).await;
+        seen.push(v.clone());
+        if v["type"] == "memory" || v["type"] == "error" {
+            return v;
+        }
+    }
+}
+
+/// Read until a message in `seen` (or a new one) matches `want`.
+async fn until(ws: &mut Ws, seen: &mut Vec<Value>, want: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        if let Some(v) = seen.iter().find(|v| want(v)) {
+            return v.clone();
+        }
+        let v = ready(ws).await;
+        seen.push(v);
+    }
+}
+
+fn memory_event(kind: &'static str) -> impl Fn(&Value) -> bool {
+    move |v: &Value| v["type"] == "ce-event" && v["topic"] == "memory" && v["kind"] == kind
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_records_the_session_and_rewinds_it_after_the_end() {
+    let (url, _b) = serve(scripted()).await;
+    let mut ws = connect(&url, Some("http://localhost:5173")).await.unwrap();
+    let mut seen = Vec::new();
+    // Nothing to ask before memory was asked for.
+    send_json(&mut ws, serde_json::json!({"type":"memory-status"})).await;
+    let e = reply(&mut ws, &mut seen).await;
+    assert_eq!(e["code"], "bridge.no_memory", "{e}");
+    // A memory that would keep nothing is refused, with the session.
+    let mut ephemeral = memory_policy();
+    ephemeral["retention"] = serde_json::json!({"kind": "ephemeral"});
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"memory":ephemeral}),
+    )
+    .await;
+    let e = reply(&mut ws, &mut seen).await;
+    assert!(e["code"].as_str().unwrap().starts_with("memory."), "{e}");
+    assert_eq!(e["fatal"], true);
+
+    // Opt in, with a conversation: Alice speaks.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"diagnostics":true,
+            "conversation":true,"speaker":"Alice","memory":memory_policy()}),
+    )
+    .await;
+    loop {
+        let v = ready(&mut ws).await;
+        let r = v["type"] == "ready";
+        seen.push(v);
+        if r {
+            break;
+        }
+    }
+    let sig = ce_audio_intel::synth::speechlike(5, 16_000, 0.3, 24_000);
+    send_pcm_paced(&mut ws, &sig, 16_000, true).await;
+    send_json(&mut ws, serde_json::json!({"type":"stop"})).await;
+    let msgs = collect(&mut ws).await;
+    assert_eq!(msgs.last().unwrap()["type"], "end");
+    seen.extend(msgs);
+    let started = until(&mut ws, &mut seen, memory_event("started")).await;
+    assert_eq!(started["privacy"], "operational");
+    assert_eq!(started["data"]["generation"], 1);
+    // Recording stops at the end; the session stays to be rewound.
+    let stopped = until(&mut ws, &mut seen, memory_event("stopped")).await;
+    assert_eq!(stopped["data"]["reason"], "requested", "{stopped}");
+
+    send_json(&mut ws, serde_json::json!({"type":"memory-status"})).await;
+    let st = reply(&mut ws, &mut seen).await;
+    assert_eq!(st["op"], "status", "{st}");
+    let st = &st["result"];
+    assert_eq!(st["state"]["state"], "stopped", "{st}");
+    assert_eq!(st["policy"]["purpose"], "rewind");
+    assert_eq!(st["retention"]["erase_on_session_close"], true);
+    assert!(!st["consent"]["granted_at"].is_null(), "{st}");
+    assert!(st["records"].as_u64().unwrap() > 0, "{st}");
+    assert!(st["utterances"].as_u64().unwrap() >= 1, "{st}");
+
+    // The whole timeline, page by page, in (event time, journal) order.
+    let mut records = Vec::new();
+    let mut after = Value::Null;
+    loop {
+        send_json(
+            &mut ws,
+            serde_json::json!({"type":"timeline","query":{"after":after,"limit":64}}),
+        )
+        .await;
+        let page = reply(&mut ws, &mut seen).await;
+        assert_eq!(page["op"], "timeline", "{page}");
+        records.extend(
+            page["result"]["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .cloned(),
+        );
+        after = page["result"]["next"].clone();
+        if after.is_null() {
+            break;
+        }
+    }
+    assert_eq!(records.len() as u64, st["records"].as_u64().unwrap());
+    let order: Vec<(u64, u64)> = records
+        .iter()
+        .map(|r| {
+            (
+                r["event_time"].as_u64().unwrap(),
+                r["seq"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    let kinds: std::collections::BTreeSet<&str> = records
+        .iter()
+        .map(|r| r["kind"].as_str().unwrap())
+        .collect();
+    for want in [
+        "speech.transcript",
+        "conversation.segment",
+        "conversation.turn",
+        "audio.stream_state_changed",
+    ] {
+        assert!(kinds.contains(want), "missing {want} in {kinds:?}");
+    }
+    // Every record is an event this client saw, sealed (not signed).
+    let published: std::collections::BTreeSet<u64> = seen
+        .iter()
+        .filter(|m| m["type"] == "ce-event")
+        .map(|m| m["sequence"].as_u64().unwrap())
+        .collect();
+    for r in &records {
+        assert!(
+            published.contains(&r["event_sequence"].as_u64().unwrap()),
+            "{r}"
+        );
+        assert_eq!(r["integrity"]["algorithm"], "fnv1a64");
+        assert_eq!(r["integrity"]["cryptographic"], false);
+        assert_ne!(r["topic"], "memory", "memory never records itself");
+    }
+
+    // REWIND (reconstruction): step through the recording, 500 ms at a
+    // time; each utterance at its latest revision.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"rewind-open","request":{"revisions":"latest"}}),
+    )
+    .await;
+    let c = reply(&mut ws, &mut seen).await;
+    assert_eq!(c["op"], "rewind-open", "{c}");
+    assert_eq!(c["result"]["state"], "open");
+    let cursor = c["result"]["id"].clone();
+    let start = c["result"]["position"].clone();
+    let mut spans = std::collections::BTreeMap::new();
+    let mut ended = false;
+    for _ in 0..200 {
+        send_json(
+            &mut ws,
+            serde_json::json!({"type":"rewind-step","cursor":cursor,"step":{"duration_ms":500}}),
+        )
+        .await;
+        let w = reply(&mut ws, &mut seen).await;
+        assert_eq!(w["op"], "rewind-step", "{w}");
+        let w = &w["result"];
+        assert_eq!(w["policy"]["purpose"], "rewind");
+        for t in w["transcripts"].as_array().unwrap() {
+            spans.insert(t["utterance"].as_u64().unwrap(), t.clone());
+        }
+        for m in w["media"].as_array().unwrap() {
+            assert_eq!(m["availability"]["state"], "unavailable", "{m}");
+            assert_eq!(m["availability"]["reason"], "not_retained", "{m}");
+            assert_eq!(m["format"]["sample_rate"], 16_000, "{m}");
+        }
+        if w["cursor"]["state"] == "ended" {
+            ended = true;
+            break;
+        }
+    }
+    assert!(ended, "the cursor reaches the end of a stopped memory");
+    let alice = seen
+        .iter()
+        .find(|m| {
+            m["type"] == "ce-event"
+                && m["kind"] == "speaker"
+                && m["data"]["speaker"]["label"] == "Alice"
+        })
+        .expect("Alice")["data"]["speaker"]["id"]
+        .clone();
+    let first = spans.values().next().expect("a transcript span");
+    assert_eq!(first["status"], "final", "{first}");
+    assert!(first["text"].as_str().unwrap().contains("hello"), "{first}");
+    assert_eq!(first["speakers"][0]["speaker"], alice, "{first}");
+    // Seek back to the start; close; a closed cursor is gone.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"rewind-seek","cursor":cursor,"position":start}),
+    )
+    .await;
+    let c = reply(&mut ws, &mut seen).await;
+    assert_eq!(c["result"]["state"], "open", "{c}");
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"rewind-close","cursor":cursor}),
+    )
+    .await;
+    let c = reply(&mut ws, &mut seen).await;
+    assert_eq!(c["result"]["state"], "closed", "{c}");
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"rewind-step","cursor":cursor,"step":{"duration_ms":2000}}),
+    )
+    .await;
+    let e = reply(&mut ws, &mut seen).await;
+    assert_eq!(e["code"], "memory.unknown_cursor", "{e}");
+
+    // REWIND (replay as it happened): over recording time, each utterance
+    // at the revision it had reached; the text grows to its final.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"rewind-open","request":{"revisions":"as_recorded","classes":["transcript"]}}),
+    )
+    .await;
+    let c = reply(&mut ws, &mut seen).await;
+    assert_eq!(c["result"]["revisions"], "as_recorded", "{c}");
+    let cursor = c["result"]["id"].clone();
+    let mut seen_revisions = Vec::new();
+    let mut ended = false;
+    for _ in 0..400 {
+        send_json(
+            &mut ws,
+            serde_json::json!({"type":"rewind-step","cursor":cursor,"step":{"duration_ms":250}}),
+        )
+        .await;
+        let w = reply(&mut ws, &mut seen).await;
+        let w = &w["result"];
+        for r in w["records"].as_array().unwrap() {
+            assert_eq!(r["class"], "transcript", "{r}");
+        }
+        if let Some(t) = w["transcripts"].as_array().unwrap().first() {
+            let rev = t["revision"].as_u64().unwrap();
+            if seen_revisions.last() != Some(&rev) {
+                seen_revisions.push(rev);
+            }
+        }
+        if w["cursor"]["state"] == "ended" {
+            ended = true;
+            break;
+        }
+    }
+    assert!(ended);
+    assert!(seen_revisions.len() >= 2, "{seen_revisions:?}");
+    assert!(
+        seen_revisions.windows(2).all(|w| w[0] < w[1]),
+        "{seen_revisions:?}"
+    );
+
+    // Erase: verified, and nothing is left to ask about.
+    send_json(&mut ws, serde_json::json!({"type":"memory-erase"})).await;
+    let r = reply(&mut ws, &mut seen).await;
+    assert_eq!(r["op"], "erase", "{r}");
+    assert_eq!(r["result"]["verified"], true, "{r}");
+    assert_eq!(r["result"]["remaining"], 0, "{r}");
+    assert_eq!(
+        r["result"]["records"].as_u64().unwrap(),
+        st["records"].as_u64().unwrap()
+    );
+    let erased = until(&mut ws, &mut seen, memory_event("erased")).await;
+    assert_eq!(erased["data"]["reason"], "requested");
+    send_json(&mut ws, serde_json::json!({"type":"memory-status"})).await;
+    let e = reply(&mut ws, &mut seen).await;
+    assert_eq!(e["code"], "memory.not_found", "{e}");
+    // Memory events carry counts, never what was said.
+    for m in seen.iter().filter(|m| m["topic"] == "memory") {
+        assert!(!m.to_string().contains("hello"), "{m}");
+    }
+
+    // A new start ends the kept session; withdrawing consent erases at once.
+    let part1 = seen;
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"diagnostics":true,"memory":memory_policy()}),
+    )
+    .await;
+    let mut seen = Vec::new();
+    until(&mut ws, &mut seen, |v| v["type"] == "ready").await;
+    send_pcm(&mut ws, &sig[..16_000], 16_000).await;
+    send_json(&mut ws, serde_json::json!({"type":"memory-revoke"})).await;
+    let r = reply(&mut ws, &mut seen).await;
+    assert_eq!(r["op"], "revoke", "{r}");
+    let erased = until(&mut ws, &mut seen, memory_event("erased")).await;
+    assert_eq!(erased["data"]["reason"], "revoked", "{erased}");
+    assert_eq!(erased["data"]["report"]["verified"], true, "{erased}");
+    send_json(&mut ws, serde_json::json!({"type":"memory-status"})).await;
+    let e = reply(&mut ws, &mut seen).await;
+    assert_eq!(e["code"], "memory.revoked", "{e}");
+    send_json(&mut ws, serde_json::json!({"type":"abort"})).await;
+    let end = until(&mut ws, &mut seen, |v| v["type"] == "end").await;
+    assert_eq!(end["aborted"], true);
+    if let Ok(path) = std::env::var("BRIDGE_MEMORY_SAMPLE_OUT") {
+        let lines: Vec<String> = part1.iter().chain(&seen).map(|m| m.to_string()).collect();
+        std::fs::write(path, lines.join("\n")).unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the sherpa-onnx model (CE_SHERPA_MODEL_DIR)"]
 async fn the_real_model_and_semantics_find_the_time_in_a_fixture() {

@@ -69,14 +69,20 @@ use ce_core::health::{MetricsSnapshot, RuntimeHealth};
 use ce_core::ids::AudioStreamId;
 use ce_core::ids::{CapabilityId, CommandId, CorrelationId, IdGenerator, SessionId};
 use ce_core::intel::{AnalysisConfig, AnalysisStatus};
+use ce_core::memory::{
+    CursorId, MemoryErasure, MemoryOutcome, MemoryPolicy, MemoryStatus, ReplayCursor, ReplayWindow,
+    RewindRequest, StepRequest, TimelinePage, TimelineQuery,
+};
 use ce_core::module::{ModuleDescriptor, ModuleFactory};
 use ce_core::observability::{NoopSink, ObservabilitySink};
 use ce_core::orchestration::{PipelineSpec, PipelineStatus};
 use ce_core::privacy::{ConsentPurpose, ConsentState};
+use ce_core::privacy::{DataErasure, ErasureReport, ErasureScope};
 use ce_core::resource::{AdmissionPolicy, QueueKind};
 use ce_core::semantic::{ObservationId, SemanticCapabilities, SemanticConfig, SemanticStatus};
 use ce_core::session::{SessionConfig, SessionInfo};
 use ce_core::speech::{AsrCapabilities, RecognitionConfig, RecognitionStatus};
+use ce_core::time::MonotonicTime;
 use ce_core::time::{Clock, SystemClock};
 use ce_core::translation::{
     TerminologyProfile, TranslationCapabilities, TranslationConfig, TranslationStatus,
@@ -84,6 +90,7 @@ use ce_core::translation::{
 use ce_core::version::VersionReq;
 pub use ce_delivery as delivery;
 use ce_delivery::SynthesisFactory;
+pub use ce_memory as memory;
 pub use ce_semantic as semantic;
 use ce_semantic::{RulesFactory, SemanticFactory};
 pub use ce_speech as speech;
@@ -137,6 +144,11 @@ pub mod prelude {
     pub use ce_core::ids::{CapabilityId, EventName, ModuleId, SessionId};
     pub use ce_core::intel::{AnalysisConfig, AnalysisEvent, AnalysisStatus};
     pub use ce_core::lifecycle::{ModuleState, RuntimeState};
+    pub use ce_core::memory::{
+        CursorId, ExhaustionPolicy, MemoryClass, MemoryEvent, MemoryLimits, MemoryPolicy,
+        MemoryStatus, ReplayWindow, RevisionPolicy, RewindRequest, StepRequest, TimelineEvent,
+        TimelinePage, TimelineQuery,
+    };
     pub use ce_core::module::{Module, ModuleContext, ModuleDescriptor, ModuleFactory};
     pub use ce_core::orchestration::{
         OrchestrationEvent, PipelineSpec, PipelineState, PipelineStatus, Requirement, StageConfig,
@@ -1042,6 +1054,152 @@ impl Engine {
         .await
     }
 
+    async fn memory_command(&self, command: Command) -> CeResult<MemoryOutcome> {
+        match self.execute(command).await? {
+            CommandOutcome::Memory { result } => Ok(*result),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Start recording the session's communication memory (Phase 11,
+    /// ADR-0037). Needs granted `Retention` consent, a session retention
+    /// other than `Ephemeral`, and a policy whose retention does not outlast
+    /// the session's. Records are kept in process memory only; they are
+    /// erased when consent is withdrawn, the session closes or the engine
+    /// shuts down. Memory events arrive as `EventPayload::Memory`.
+    pub async fn start_memory(
+        &self,
+        session_id: SessionId,
+        policy: MemoryPolicy,
+    ) -> CeResult<MemoryStatus> {
+        match self
+            .memory_command(Command::StartMemory {
+                session_id,
+                policy: Box::new(policy),
+            })
+            .await?
+        {
+            MemoryOutcome::Status(s) => Ok(*s),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Stop recording; what was recorded stays retrievable until erased.
+    pub async fn stop_memory(&self, session_id: SessionId) -> CeResult<MemoryStatus> {
+        match self
+            .memory_command(Command::StopMemory { session_id })
+            .await?
+        {
+            MemoryOutcome::Status(s) => Ok(*s),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// The session's memory record.
+    pub async fn memory_status(&self, session_id: SessionId) -> CeResult<MemoryStatus> {
+        match self
+            .memory_command(Command::QueryMemory { session_id })
+            .await?
+        {
+            MemoryOutcome::Status(s) => Ok(*s),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Read the session's timeline by time and type.
+    pub async fn query_timeline(
+        &self,
+        session_id: SessionId,
+        query: TimelineQuery,
+    ) -> CeResult<TimelinePage> {
+        match self
+            .memory_command(Command::QueryTimeline {
+                session_id,
+                query: Box::new(query),
+            })
+            .await?
+        {
+            MemoryOutcome::Page(p) => Ok(*p),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    async fn cursor_command(&self, command: Command) -> CeResult<ReplayCursor> {
+        match self.memory_command(command).await? {
+            MemoryOutcome::Cursor(c) => Ok(*c),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Open a REWIND cursor.
+    pub async fn open_rewind(
+        &self,
+        session_id: SessionId,
+        request: RewindRequest,
+    ) -> CeResult<ReplayCursor> {
+        self.cursor_command(Command::OpenRewind {
+            session_id,
+            request,
+        })
+        .await
+    }
+
+    /// Move a REWIND cursor.
+    pub async fn seek_rewind(
+        &self,
+        session_id: SessionId,
+        cursor: CursorId,
+        position: MonotonicTime,
+    ) -> CeResult<ReplayCursor> {
+        self.cursor_command(Command::SeekRewind {
+            session_id,
+            cursor,
+            position,
+        })
+        .await
+    }
+
+    /// Advance a REWIND cursor by one window.
+    pub async fn step_rewind(
+        &self,
+        session_id: SessionId,
+        cursor: CursorId,
+        step: StepRequest,
+    ) -> CeResult<ReplayWindow> {
+        match self
+            .memory_command(Command::StepRewind {
+                session_id,
+                cursor,
+                step,
+            })
+            .await?
+        {
+            MemoryOutcome::Window(w) => Ok(*w),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Close a REWIND cursor.
+    pub async fn close_rewind(
+        &self,
+        session_id: SessionId,
+        cursor: CursorId,
+    ) -> CeResult<ReplayCursor> {
+        self.cursor_command(Command::CloseRewind { session_id, cursor })
+            .await
+    }
+
+    /// Stop and erase the session's memory; the report is verified.
+    pub async fn erase_memory(&self, session_id: SessionId) -> CeResult<MemoryErasure> {
+        match self
+            .memory_command(Command::EraseMemory { session_id })
+            .await?
+        {
+            MemoryOutcome::Erased(r) => Ok(r),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
     /// **Test only** (feature `test-hooks`): from now on, keep a clone of
     /// every translation worker's own signal sender so tests can inject
     /// through a replaced worker's real forwarder (Phase 7 audit AUD-03).
@@ -1214,6 +1372,53 @@ impl Drop for Engine {
         if self.core.is_some() {
             self.root.cancel();
         }
+    }
+}
+
+fn unexpected_memory(outcome: &MemoryOutcome) -> CeError {
+    CeError::internal(
+        "runtime.unexpected_outcome",
+        "runtime returned an unexpected memory outcome",
+    )
+    .with_context("outcome", format!("{outcome:?}"))
+}
+
+/// Erasure of retained data (Phase 11). The engine retains data only in
+/// session memory, so a session scope erases that session's memory and a
+/// session without memory (never started, already erased, or closed, which
+/// erases it) reports nothing erased, verified. Subject scopes are refused:
+/// memory is not indexed by data subject.
+impl DataErasure for Engine {
+    fn erase<'a>(
+        &'a self,
+        scope: &'a ErasureScope,
+    ) -> ce_core::BoxFuture<'a, Result<ErasureReport, CeError>> {
+        Box::pin(async move {
+            match scope {
+                ErasureScope::Subject { .. } => Err(CeError::invalid_input(
+                    ce_core::memory::codes::SUBJECT_SCOPE_UNSUPPORTED,
+                    "memory is not indexed by data subject",
+                )),
+                ErasureScope::Session { session_id } => {
+                    match self.erase_memory(*session_id).await {
+                        Ok(r) => Ok(ErasureReport {
+                            items_erased: r.total(),
+                            verified: r.verified,
+                        }),
+                        Err(e)
+                            if e.code() == ce_core::memory::codes::NOT_FOUND
+                                || e.code() == ce_core::memory::codes::SESSION_NOT_OPEN =>
+                        {
+                            Ok(ErasureReport {
+                                items_erased: 0,
+                                verified: true,
+                            })
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            }
+        })
     }
 }
 

@@ -2,7 +2,7 @@
 // page's lifetime, microphone capture only between start and stop/abort,
 // and the pure reducer in labState.ts for everything shown.
 
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { CE_BRIDGE_URL, RELEASE_TAIL_MS } from '../lib/config';
 import { setMicEnabled } from '../lib/audio';
 import { startMicPcm, toPcm16, type PcmCapture, type StartPcmCapture, type WebSocketLike } from '../lib/ceSpeech';
@@ -24,7 +24,48 @@ export interface StartOptions {
   conversation?: boolean;
   /** Phase 10: who speaks on this microphone from the first audio. */
   speaker?: string;
+  /** Phase 11: keep this session's memory (the user's opt-in). */
+  memory?: MemoryOptions;
 }
+
+/** Phase 11: the host's memory decisions. */
+export interface MemoryOptions {
+  /** What happens when the record limit is reached. */
+  onFull: 'stop' | 'drop_oldest';
+  /** Keep records this long (ms), or for the whole session (`null`). */
+  boundedMs: number | null;
+}
+
+export type RevisionPolicy = 'latest' | 'as_recorded';
+
+/** The CE `MemoryPolicy` for a lab session: only the classes that run. */
+export function memoryPolicy(o: MemoryOptions, run: { semantics: boolean; conversation: boolean }) {
+  return {
+    purpose: 'rewind',
+    classes: ['transcript', 'lifecycle', ...(run.conversation ? ['conversation'] : []), ...(run.semantics ? ['semantic'] : [])],
+    retention: o.boundedMs ? { kind: 'bounded', max_ms: o.boundedMs } : { kind: 'session' },
+    on_full: o.onFull,
+  };
+}
+
+/** Phase 11: memory of the current (or kept) session. */
+export interface MemoryControls {
+  status(): void;
+  /** Stop recording; what is recorded stays. */
+  stop(): void;
+  /** The first page (no `after`) or the next one. */
+  timeline(after?: unknown): void;
+  open(revisions: RevisionPolicy): void;
+  step(cursor: number, durationMs: number): void;
+  seek(cursor: number, position: number): void;
+  close(cursor: number): void;
+  erase(): void;
+  /** Withdraw the Retention consent: memory is erased at once. */
+  revoke(): void;
+}
+
+/** Records per timeline page in the lab. */
+export const TIMELINE_PAGE = 50;
 
 /** Phase 10: who speaks from now on. */
 export type SpeakerChoice = { label: string } | { unknown: true } | { clear: true };
@@ -41,6 +82,8 @@ export interface EngineLab {
   resetContext(): void;
   /** Phase 5: record that the user confirmed an observation. */
   confirm(observation: string): void;
+  /** Phase 11: memory, timeline and REWIND. */
+  memory: MemoryControls;
   stop(): void;
   abort(): void;
   reset(): void;
@@ -52,6 +95,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   const ws = useRef<WebSocketLike | null>(null);
   const capture = useRef<PcmCapture | null>(null);
   const ready = useRef(false);
+  const memoryAsked = useRef(false);
   const urlRef = useRef(CE_BRIDGE_URL);
   const openSocket = deps.openSocket ?? ((u: string) => new WebSocket(u) as unknown as WebSocketLike);
   const startCapture = deps.startCapture ?? startMicPcm;
@@ -99,6 +143,9 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
           stopCapture();
         }
         dispatch({ type: 'message', msg, at: Date.now() });
+        // The bridge keeps a session with memory open after `end`: show
+        // what it kept.
+        if (msg.type === 'end' && !(msg as { aborted?: boolean }).aborted && memoryAsked.current) s.send(JSON.stringify({ type: 'memory-status' }));
       };
       s.onerror = () => dispatch({ type: 'disconnected', error: `The bridge is not reachable at ${urlRef.current}. Start it (see the bridge README) and connect again.` });
       s.onclose = () => {
@@ -122,9 +169,10 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   }, [stopCapture]);
 
   const start = useCallback(
-    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker }: StartOptions) => {
+    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory }: StartOptions) => {
       if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
-      dispatch({ type: 'session-start' });
+      memoryAsked.current = Boolean(memory);
+      dispatch({ type: 'session-start', memory: Boolean(memory) });
       ready.current = false;
       const held: ArrayBuffer[] = [];
       let cap: PcmCapture;
@@ -150,6 +198,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         semantics,
         conversation,
         ...(conversation && speaker ? { speaker } : {}),
+        ...(memory ? { memory: memoryPolicy(memory, { semantics, conversation }) } : {}),
       });
       // Flush what was captured while the bridge was getting ready.
       const flush = () => {
@@ -187,10 +236,28 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
     [send]
   );
 
+  const memory = useMemo<MemoryControls>(
+    () => ({
+      status: () => send({ type: 'memory-status' }),
+      stop: () => send({ type: 'memory-stop' }),
+      timeline: (after?: unknown) => {
+        if (after == null) dispatch({ type: 'memory-timeline-reset' });
+        send({ type: 'timeline', query: { limit: TIMELINE_PAGE, ...(after != null ? { after } : {}) } });
+      },
+      open: (revisions: RevisionPolicy) => send({ type: 'rewind-open', request: { revisions } }),
+      step: (cursor: number, durationMs: number) => send({ type: 'rewind-step', cursor, step: { duration_ms: durationMs } }),
+      seek: (cursor: number, position: number) => send({ type: 'rewind-seek', cursor, position }),
+      close: (cursor: number) => send({ type: 'rewind-close', cursor }),
+      erase: () => send({ type: 'memory-erase' }),
+      revoke: () => send({ type: 'memory-revoke' }),
+    }),
+    [send]
+  );
+
   useEffect(() => () => {
     capture.current?.stop();
     ws.current?.close();
   }, []);
 
-  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker };
+  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory };
 }

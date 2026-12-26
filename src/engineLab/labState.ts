@@ -10,6 +10,9 @@
 //   Phase 10 — conversation: speaker hypotheses, who-spoke-when segments,
 //             turns and overlaps (labels are names the user chose, never
 //             identities; no transcript text)
+//   Phase 11 — memory (opt-in): its status, the timeline, REWIND windows
+//             (transcripts rebuilt from memory, media references, clock
+//             maps, gaps) and erasure; memory events carry counts only
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -117,6 +120,60 @@ export interface ConversationSlice {
   counters: Json | null;
 }
 
+/** One timeline record as the lab lists it (no payload); time in engine ns. */
+export interface TimelineRow {
+  seq: number;
+  time: number;
+  kind: string;
+  cls: string;
+  dataClass: string;
+  utterance: number | null;
+  revision: number | null;
+}
+
+/** A transcript span rebuilt from memory by REWIND. */
+export interface SpanLine {
+  utterance: number;
+  revision: number;
+  status: string;
+  text: string;
+  speakers: (number | null)[];
+  start: number;
+  /** Revisions recorded for the utterance. */
+  chain: number;
+}
+
+export interface ReplayView {
+  start: number;
+  end: number;
+  records: number;
+  truncated: boolean;
+  media: Json[];
+  sync: Json[];
+  gaps: Json[];
+  policy: Json | null;
+  quarantined: number;
+}
+
+export interface MemorySlice {
+  generation: number;
+  state: 'starting' | 'recording' | 'stopped' | 'erased' | 'revoked' | 'closed';
+  /** Why it stopped or was erased. */
+  reason: string | null;
+  /** Earliest engine time seen (coverage, records, spans, gaps): the panel shows times relative to it. */
+  origin: number | null;
+  status: Json | null;
+  erasure: Json | null;
+  limits: string[];
+  expired: number;
+  quarantined: number;
+  timeline: { rows: TimelineRow[]; next: Json | null; gaps: Json[]; coverage: Json | null } | null;
+  cursor: Json | null;
+  window: ReplayView | null;
+  /** Spans replayed since the cursor opened or moved, by utterance. */
+  replayed: SpanLine[];
+}
+
 export interface LabState {
   connection: 'idle' | 'connecting' | 'connected' | 'error';
   error: string | null;
@@ -154,6 +211,8 @@ export interface LabState {
   // Phase 10
   conversation: ConversationSlice | null;
   conversationStatus: Json | null;
+  // Phase 11
+  memory: MemorySlice | null;
 }
 
 export const MAX_EVENTS = 200;
@@ -190,6 +249,7 @@ export const initialLabState: LabState = {
   contextItems: 0,
   conversation: null,
   conversationStatus: null,
+  memory: null,
 };
 
 export const emptyConversation: ConversationSlice = {
@@ -205,11 +265,28 @@ export const emptyConversation: ConversationSlice = {
   counters: null,
 };
 
+export const emptyMemory: MemorySlice = {
+  generation: 0,
+  state: 'starting',
+  reason: null,
+  origin: null,
+  status: null,
+  erasure: null,
+  limits: [],
+  expired: 0,
+  quarantined: 0,
+  timeline: null,
+  cursor: null,
+  window: null,
+  replayed: [],
+};
+
 export type LabAction =
   | { type: 'connecting' }
   | { type: 'connected' }
   | { type: 'disconnected'; error?: string }
-  | { type: 'session-start' }
+  | { type: 'session-start'; memory?: boolean }
+  | { type: 'memory-timeline-reset' }
   | { type: 'message'; msg: Json; at: number };
 
 function decision(obs: Json): string {
@@ -396,9 +473,130 @@ export function conversationReducer(c: ConversationSlice, kind: string, d: Json)
   }
 }
 
+const label = (v: string) => v.replace(/_/g, ' ');
+
+/** Content-free summary of a memory event (memory events carry counts only). */
+function summarizeMemory(kind: string, d: Json): string {
+  const r = d.retention;
+  switch (kind) {
+    case 'started':
+      return `generation ${d.generation} · ${(d.classes ?? []).join(', ')} · retention ${r?.kind === 'bounded' ? `${r.max_ms} ms` : (r?.kind ?? '')} · policy ${d.policy_fingerprint}`;
+    case 'limit_reached':
+      return `${d.kind} at ${d.capacity}${d.on_full ? ` (${label(d.on_full)})` : ''}`;
+    case 'expired':
+      return `${d.records} record(s)`;
+    case 'quarantined':
+      return `record ${d.seq}: ${label(String(d.failure ?? ''))}`;
+    case 'stopped':
+      return `${label(String(d.reason ?? ''))} · ${d.counters?.recorded ?? 0} recorded`;
+    case 'erased':
+      return `${label(String(d.reason ?? ''))} · ${d.report?.records ?? 0} record(s), ${d.report?.verified ? 'verified' : 'NOT verified'}${d.report?.remaining ? `, ${d.report.remaining} remaining` : ''}`;
+    default:
+      return '';
+  }
+}
+
+/** The earliest of the slice's origin and the given engine times. */
+function originOf(m: MemorySlice, ...times: (number | null | undefined)[]): number | null {
+  return times.reduce<number | null>((o, t) => earliest(o, t), m.origin);
+}
+
+/** Fold one memory event into the slice. */
+export function memoryEventReducer(m: MemorySlice, kind: string, d: Json): MemorySlice {
+  switch (kind) {
+    case 'started':
+      return { ...emptyMemory, generation: d.generation ?? 0, state: 'recording' };
+    case 'stopped':
+      return { ...m, state: m.state === 'recording' || m.state === 'starting' ? 'stopped' : m.state, reason: d.reason ?? null };
+    case 'erased':
+      return { ...emptyMemory, generation: d.generation ?? m.generation, origin: m.origin, state: d.reason === 'revoked' ? 'revoked' : 'erased', reason: d.reason ?? null, erasure: d.report ?? null };
+    case 'limit_reached':
+      return { ...m, limits: Array.from(new Set([...m.limits, String(d.kind)])) };
+    case 'expired':
+      return { ...m, expired: m.expired + (d.records ?? 0) };
+    case 'quarantined':
+      return { ...m, quarantined: m.quarantined + 1 };
+    default:
+      return m;
+  }
+}
+
+function spanLine(t: Json): SpanLine {
+  return {
+    utterance: t.utterance,
+    revision: t.revision,
+    status: t.status,
+    text: t.text ?? '',
+    speakers: (t.speakers ?? []).map((x: Json) => x.speaker ?? null),
+    start: t.time_range?.[0] ?? 0,
+    chain: t.chain?.length ?? 0,
+  };
+}
+
+/** Fold a reply to a memory message into the slice. */
+export function memoryReplyReducer(m: MemorySlice, op: string, r: Json): MemorySlice {
+  switch (op) {
+    case 'status':
+    case 'stop': {
+      const st = r?.state?.state;
+      const state = st === 'recording' || st === 'stopped' || st === 'revoked' ? st : m.state;
+      return { ...m, status: r, generation: r?.generation ?? m.generation, state, reason: r?.state?.reason ?? m.reason, origin: originOf(m, r?.coverage?.from, ...(r?.sync ?? []).map((x: Json) => x.segments?.[0]?.anchor_time)) };
+    }
+    case 'timeline': {
+      const rows: TimelineRow[] = (r?.records ?? []).map((x: Json) => ({
+        seq: x.seq,
+        time: x.event_time,
+        kind: x.kind,
+        cls: x.class,
+        dataClass: x.data_class,
+        utterance: x.utterance ?? null,
+        revision: x.revision ?? null,
+      }));
+      const prev = m.timeline?.rows ?? [];
+      const known = new Set(prev.map((x) => x.seq));
+      return {
+        ...m,
+        origin: originOf(m, r?.coverage?.from, ...rows.map((x) => x.time)),
+        timeline: { rows: [...prev, ...rows.filter((x) => !known.has(x.seq))], next: r?.next ?? null, gaps: r?.gaps ?? [], coverage: r?.coverage ?? null },
+      };
+    }
+    case 'rewind-open':
+    case 'rewind-seek':
+      return { ...m, cursor: r, window: null, replayed: [] };
+    case 'rewind-close':
+      return { ...m, cursor: r };
+    case 'rewind-step': {
+      const spans: SpanLine[] = (r?.transcripts ?? []).map(spanLine);
+      const replayed = [...m.replayed.filter((x) => !spans.some((y) => y.utterance === x.utterance)), ...spans].sort((x, y) => x.start - y.start || x.utterance - y.utterance);
+      return {
+        ...m,
+        cursor: r?.cursor ?? m.cursor,
+        origin: originOf(m, r?.coverage?.from, r?.window?.[0], ...spans.map((x) => x.start)),
+        window: {
+          start: r?.window?.[0] ?? 0,
+          end: r?.window?.[1] ?? 0,
+          records: r?.records?.length ?? 0,
+          truncated: Boolean(r?.truncated),
+          media: r?.media ?? [],
+          sync: r?.sync ?? [],
+          gaps: r?.gaps ?? [],
+          policy: r?.policy ?? null,
+          quarantined: r?.quarantined ?? 0,
+        },
+        replayed,
+      };
+    }
+    case 'erase':
+      return { ...emptyMemory, generation: m.generation, origin: m.origin, state: 'erased', reason: 'requested', erasure: r };
+    default:
+      return m;
+  }
+}
+
 /** One-line, content-free summary for the event log (no transcript text). */
 export function summarize(topic: string, kind: string, d: Json): string {
   if (topic === 'conversation') return summarizeConversation(kind, d);
+  if (topic === 'memory') return summarizeMemory(kind, d);
   switch (kind) {
     case 'session_state_changed':
       return `${d.from} → ${d.to}`;
@@ -471,6 +669,10 @@ function ceEvent(s: LabState, m: Json, at: number): LabState {
   let next: LabState = { ...s, events: [ev, ...s.events].slice(0, MAX_EVENTS) };
   if (m.topic === 'conversation') {
     next.conversation = conversationReducer(s.conversation ?? emptyConversation, m.kind, d);
+    return next;
+  }
+  if (m.topic === 'memory') {
+    next.memory = memoryEventReducer(s.memory ?? emptyMemory, m.kind, d);
     return next;
   }
   switch (m.kind) {
@@ -546,7 +748,17 @@ export function labReducer(s: LabState, a: LabAction): LabState {
     case 'connected':
       return { ...s, connection: 'connected' };
     case 'disconnected':
-      return { ...s, connection: a.error ? 'error' : 'idle', error: a.error ?? null, running: false, activity: false };
+      // The bridge closes the session with the connection: memory is erased.
+      return {
+        ...s,
+        connection: a.error ? 'error' : 'idle',
+        error: a.error ?? null,
+        running: false,
+        activity: false,
+        memory: s.memory ? { ...s.memory, state: s.memory.state === 'erased' || s.memory.state === 'revoked' ? s.memory.state : 'closed', cursor: null } : null,
+      };
+    case 'memory-timeline-reset':
+      return s.memory ? { ...s, memory: { ...s.memory, timeline: null } } : s;
     case 'session-start':
       return {
         ...s,
@@ -573,6 +785,7 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         contextItems: 0,
         conversation: null,
         conversationStatus: null,
+        memory: a.memory ? emptyMemory : null,
       };
     case 'message': {
       const m = a.msg;
@@ -586,7 +799,18 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         case 'ce-event':
           return ceEvent(s, m, a.at);
         case 'status':
-          return { ...s, audio: m.audio ?? s.audio, analysis: m.analysis ?? s.analysis, recognition: m.recognition ?? s.recognition, semantic: m.semantic ?? s.semantic, conversationStatus: m.conversation ?? s.conversationStatus, metrics: m.metrics ?? s.metrics };
+          return {
+            ...s,
+            audio: m.audio ?? s.audio,
+            analysis: m.analysis ?? s.analysis,
+            recognition: m.recognition ?? s.recognition,
+            semantic: m.semantic ?? s.semantic,
+            conversationStatus: m.conversation ?? s.conversationStatus,
+            metrics: m.metrics ?? s.metrics,
+            memory: m.memory && s.memory ? memoryReplyReducer(s.memory, 'status', m.memory) : s.memory,
+          };
+        case 'memory':
+          return s.memory ? { ...s, memory: memoryReplyReducer(s.memory, m.op, m.result) } : s;
         case 'warning':
           return { ...s, warnings: [m.kind, ...s.warnings].slice(0, 10) };
         case 'error':

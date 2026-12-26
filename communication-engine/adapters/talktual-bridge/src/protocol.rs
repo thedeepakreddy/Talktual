@@ -37,9 +37,28 @@
 //! `{"type":"speaker"}` (clear the assertion). Labels are names the user
 //! chose, never identities.
 //!
+//! Phase 11 (optional): `"memory": <MemoryPolicy>` in `start` is the
+//! user's opt-in (`Retention` consent, recorded when `start` arrives) to
+//! keep this session's events in CE memory for the policy's purpose. The
+//! session's retention is then `session`, and after `end` the session stays
+//! open (recording stopped) so it can be rewound: until the next `start`,
+//! `abort` or the socket closing, which close the session and erase its
+//! memory. Replies are `{"type":"memory","op":…,"result":…}` (CE JSON):
+//! `{"type":"memory-status"}`, `{"type":"memory-stop"}`,
+//! `{"type":"timeline","query":<TimelineQuery>}`,
+//! `{"type":"rewind-open","request":<RewindRequest>}`,
+//! `{"type":"rewind-step","cursor":1,"step":<StepRequest>}`,
+//! `{"type":"rewind-seek","cursor":1,"position":<ns>}`,
+//! `{"type":"rewind-close","cursor":1}` and `{"type":"memory-erase"}`.
+//! `{"type":"memory-revoke"}` withdraws the consent: memory is erased at
+//! once and stays unavailable for the session. Memory events arrive as
+//! `ce-event`s with topic `memory`; `status` gains `memory`.
+//!
 //! Text is the recognizer's own output (the sherpa-onnx model emits
 //! upper-case words without punctuation); presentation is the client's job.
 
+use ce_core::memory::{CursorId, MemoryPolicy, RewindRequest, StepRequest, TimelineQuery};
+use ce_core::time::MonotonicTime;
 use serde::{Deserialize, Serialize};
 
 /// Protocol version.
@@ -87,6 +106,10 @@ pub enum ClientMsg {
         /// needs `conversation`).
         #[serde(default)]
         speaker: Option<String>,
+        /// Keep this session's events in memory under this policy (Phase
+        /// 11). Its presence is the user's `Retention` consent.
+        #[serde(default)]
+        memory: Option<Box<MemoryPolicy>>,
     },
     /// Graceful end.
     Stop,
@@ -115,6 +138,44 @@ pub enum ClientMsg {
         #[serde(default)]
         unknown: bool,
     },
+    /// Memory status (Phase 11).
+    MemoryStatus,
+    /// Stop recording; what is recorded stays retrievable (Phase 11).
+    MemoryStop,
+    /// One page of the timeline (Phase 11).
+    Timeline {
+        /// Query (defaults: everything, first page).
+        #[serde(default)]
+        query: TimelineQuery,
+    },
+    /// Open a REWIND cursor (Phase 11).
+    RewindOpen {
+        /// Start, classes and revision policy.
+        request: RewindRequest,
+    },
+    /// Advance a cursor by one window (Phase 11).
+    RewindStep {
+        /// Cursor.
+        cursor: CursorId,
+        /// Window length and record bound.
+        step: StepRequest,
+    },
+    /// Move a cursor (Phase 11).
+    RewindSeek {
+        /// Cursor.
+        cursor: CursorId,
+        /// New position, ns, on the cursor's time axis.
+        position: MonotonicTime,
+    },
+    /// Close a cursor (Phase 11).
+    RewindClose {
+        /// Cursor.
+        cursor: CursorId,
+    },
+    /// Erase this session's memory now (Phase 11).
+    MemoryErase,
+    /// Withdraw `Retention` consent: memory is erased at once (Phase 11).
+    MemoryRevoke,
 }
 
 /// Bridge → client messages.
@@ -221,6 +282,16 @@ pub enum ServerMsg {
         /// The event, CE JSON.
         data: serde_json::Value,
     },
+    /// Reply to a memory message (Phase 11).
+    Memory {
+        /// The message answered: `status`, `stop`, `timeline`,
+        /// `rewind-open`, `rewind-step`, `rewind-seek`, `rewind-close`,
+        /// `erase` or `revoke`.
+        op: String,
+        /// `MemoryStatus`, `TimelinePage`, `ReplayCursor`, `ReplayWindow`
+        /// or `MemoryErasure` (CE JSON); `null` for `revoke`.
+        result: serde_json::Value,
+    },
     /// Periodic snapshot (diagnostics).
     Status {
         /// `AudioStreamStatus`.
@@ -233,6 +304,8 @@ pub enum ServerMsg {
         semantic: serde_json::Value,
         /// `ConversationStatus`, if a conversation runs (Phase 10).
         conversation: serde_json::Value,
+        /// `MemoryStatus`, if memory was asked for (Phase 11).
+        memory: serde_json::Value,
         /// Engine-wide `MetricsSnapshot`.
         metrics: serde_json::Value,
     },
@@ -267,6 +340,7 @@ mod tests {
                 semantics: false,
                 conversation: false,
                 speaker: None,
+                memory: None,
             }
         );
         let m: ClientMsg =
@@ -347,6 +421,61 @@ mod tests {
                 unknown: false
             }
         );
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"type":"start","lang":"en","sampleRate":16000,"memory":{"purpose":"rewind","classes":["transcript","lifecycle"],"retention":{"kind":"session"},"on_full":"stop"}}"#,
+        )
+        .unwrap();
+        let ClientMsg::Start {
+            memory: Some(policy),
+            ..
+        } = m
+        else {
+            panic!("{m:?}")
+        };
+        assert_eq!(policy.purpose, "rewind");
+        assert_eq!(policy.limits, ce_core::memory::MemoryLimits::default());
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"memory-erase"}"#).unwrap(),
+            ClientMsg::MemoryErase
+        );
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"timeline"}"#).unwrap(),
+            ClientMsg::Timeline {
+                query: TimelineQuery::default()
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(
+                r#"{"type":"rewind-step","cursor":2,"step":{"duration_ms":5000}}"#
+            )
+            .unwrap(),
+            ClientMsg::RewindStep {
+                cursor: CursorId(2),
+                step: StepRequest {
+                    duration_ms: 5_000,
+                    max_records: None
+                }
+            }
+        );
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"rewind-seek","cursor":1,"position":7}"#)
+                .unwrap(),
+            ClientMsg::RewindSeek {
+                cursor: CursorId(1),
+                position: MonotonicTime::from_nanos(7)
+            }
+        );
+        assert!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"rewind-open","request":{}}"#).is_err(),
+            "the revision policy is the host's choice"
+        );
+        let r = serde_json::to_value(ServerMsg::Memory {
+            op: "erase".into(),
+            result: serde_json::json!({"records": 3}),
+        })
+        .unwrap();
+        assert_eq!(r["type"], "memory");
+        assert_eq!(r["op"], "erase");
         let e = serde_json::to_value(ServerMsg::CeEvent {
             sequence: 3,
             topic: "speech".into(),

@@ -98,6 +98,13 @@ impl std::fmt::Debug for AudioState {
 }
 
 impl AudioState {
+    /// The delivered sample rate of a stream (Phase 11 clock maps).
+    pub(super) fn sample_rate(&self, stream: AudioStreamId) -> Option<u32> {
+        self.streams
+            .get(&stream)
+            .map(|s| s.info.format.delivered.sample_rate)
+    }
+
     pub(crate) fn new(
         backend: Arc<dyn AudioBackend>,
         signal_tx: mpsc::Sender<AudioSignal>,
@@ -753,6 +760,10 @@ impl Core {
             ConsentPurpose::VoiceProfile | ConsentPurpose::RemoteProcessing
         ) {
             self.enforce_delivery_consent(session_id);
+        }
+        // Phase 11: withdrawn retention consent erases the memory at once.
+        if purpose == ConsentPurpose::Retention {
+            self.memory_consent_changed(session_id, state);
         }
         Ok(CommandOutcome::ConsentUpdated { session: info })
     }

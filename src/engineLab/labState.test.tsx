@@ -24,6 +24,21 @@ const RECORDED_CONVERSATION = readFileSync(join(__dirname, '__fixtures__/bridge-
   .split('\n')
   .map((l) => JSON.parse(l));
 
+/**
+ * Two real bridge sessions with Phase 11 memory, recorded from the bridge test
+ * `memory_records_the_session_and_rewinds_it_after_the_end` (scripted ASR: "hello world again";
+ * Alice speaks): refused requests; record → end (kept) → status → timeline → REWIND (final
+ * text, then as it happened) → erase. Then a new session whose consent is withdrawn.
+ */
+const RECORDED_MEMORY = readFileSync(join(__dirname, '__fixtures__/bridge-memory-session.jsonl'), 'utf8')
+  .trim()
+  .split('\n')
+  .map((l) => JSON.parse(l));
+const MEMORY_SPLIT = RECORDED_MEMORY.findIndex((m) => m.code === 'memory.not_found') + 1;
+const MEMORY_A = RECORDED_MEMORY.slice(0, MEMORY_SPLIT);
+const MEMORY_B = RECORDED_MEMORY.slice(MEMORY_SPLIT);
+const memoryAt = (pred: (m: any) => boolean) => MEMORY_A.findIndex(pred); // eslint-disable-line @typescript-eslint/no-explicit-any
+
 /** A real bridge session with Phase 5 semantics (scripted ASR: "set a timer for twenty five minutes"). */
 const RECORDED_SEMANTIC = readFileSync(join(__dirname, '__fixtures__/bridge-semantic-session.jsonl'), 'utf8')
   .trim()
@@ -37,8 +52,8 @@ const INFO = {
   health: { state: 'running', overall: { status: 'healthy' }, open_sessions: 0, metrics: { events_dispatched: 3, recognitions_started: 0 } },
 };
 
-function replay(msgs: unknown[], from: LabState = initialLabState): LabState {
-  return msgs.reduce<LabState>((s, msg, i) => labReducer(s, { type: 'message', msg, at: i }), labReducer(from, { type: 'session-start' }));
+function replay(msgs: unknown[], from: LabState = initialLabState, memory = false): LabState {
+  return msgs.reduce<LabState>((s, msg, i) => labReducer(s, { type: 'message', msg, at: i }), labReducer(from, { type: 'session-start', memory }));
 }
 
 describe('Engine Lab state (recorded bridge session)', () => {
@@ -157,6 +172,93 @@ describe('Engine Lab state (Phase 10, recorded bridge session)', () => {
     expect(s.conversation).toMatchObject({ generation: 3, segments: [], turns: [], overlaps: [], speakers: [] });
     // A new test session starts with no conversation.
     expect(labReducer(s, { type: 'session-start' }).conversation).toBeNull();
+  });
+});
+
+describe('Engine Lab state (Phase 11, recorded bridge session)', () => {
+  const erasedAt = memoryAt((m) => m.type === 'memory' && m.op === 'erase');
+
+  it('keeps the session after the end, then shows its status, timeline and REWIND windows', () => {
+    const s = replay(MEMORY_A.slice(0, erasedAt), initialLabState, true);
+    const m = s.memory!;
+    expect(m.state).toBe('stopped');
+    expect(m.reason).toBe('requested');
+    expect(m.generation).toBe(1);
+    expect(s.running).toBe(false);
+    const st = m.status;
+    expect(st.policy).toMatchObject({ purpose: 'rewind', on_full: 'stop', retention: { kind: 'session' } });
+    expect(st.retention.erase_on_session_close).toBe(true);
+    // Times are shown from the earliest engine time memory holds: the
+    // utterance started (audio frame 0) before memory's own start.
+    expect(m.origin).toBe(Math.min(st.coverage.from, ...m.timeline!.rows.map((r) => r.time)));
+    expect(m.origin).toBe(st.sync[0].segments[0].anchor_time);
+    // The whole timeline, in (event time, journal) order, without payloads.
+    const rows = m.timeline!.rows;
+    expect(rows).toHaveLength(st.records);
+    expect(rows.every((r, i) => i === 0 || r.time > rows[i - 1].time || (r.time === rows[i - 1].time && r.seq > rows[i - 1].seq))).toBe(true);
+    expect(new Set(rows.map((r) => r.kind))).toEqual(expect.objectContaining({}));
+    for (const k of ['speech.transcript', 'conversation.segment', 'conversation.turn', 'audio.stream_state_changed']) expect(rows.some((r) => r.kind === k)).toBe(true);
+    expect(rows.find((r) => r.kind === 'speech.transcript')).toMatchObject({ cls: 'transcript', dataClass: 'content', utterance: 0 });
+    expect(m.timeline!.gaps.map((g) => g.reason)).toEqual(['not_recorded', 'not_recorded']);
+    // The last cursor replayed "as it happened" to its end. It asked for
+    // transcripts only, so its spans carry no speaker links.
+    expect(m.cursor).toMatchObject({ revisions: 'as_recorded', classes: ['transcript'], state: 'ended' });
+    expect(m.replayed).toEqual([expect.objectContaining({ utterance: 0, status: 'final', text: 'hello world again', speakers: [] })]);
+    expect(m.window!.policy.purpose).toBe('rewind');
+    // The final-text cursor (all classes) linked the span to Alice.
+    const latest = replay(MEMORY_A.slice(0, memoryAt((x) => x.type === 'memory' && x.op === 'rewind-seek')), initialLabState, true);
+    const alice = latest.conversation!.speakers.find((x) => x.label === 'Alice')!.id;
+    expect(latest.memory!.cursor).toMatchObject({ revisions: 'latest', state: 'ended', steps: 4 });
+    expect(latest.memory!.replayed).toEqual([expect.objectContaining({ utterance: 0, status: 'final', revision: 3, chain: 4, text: 'hello world again', speakers: [alice] })]);
+    // Memory events carry counts only.
+    const ev = s.events.filter((e) => e.topic === 'memory');
+    expect(ev.map((e) => e.kind).sort()).toEqual(['started', 'stopped']);
+    expect(ev.every((e) => e.privacy === 'operational')).toBe(true);
+    expect(ev.find((e) => e.kind === 'started')!.summary).toMatch(/^generation 1 · transcript, conversation, lifecycle · retention session · policy [0-9a-f]{16}$/);
+    expect(ev.map((e) => e.summary).join(' ')).not.toMatch(/hello/);
+  });
+
+  it('replays the text as it grew, window by window', () => {
+    let s = labReducer(initialLabState, { type: 'session-start', memory: true });
+    const seen: [string, string][] = [];
+    MEMORY_A.slice(0, erasedAt).forEach((msg, i) => {
+      s = labReducer(s, { type: 'message', msg, at: i });
+      if (msg.type === 'memory' && msg.op === 'rewind-step' && msg.result.cursor.revisions === 'as_recorded' && msg.result.transcripts.length) {
+        seen.push([s.memory!.replayed[0].text, s.memory!.replayed[0].status]);
+      }
+    });
+    expect(seen.map(([t]) => t)).toEqual(['hello', 'hello world', 'hello world again', 'hello world again']);
+    expect(seen.at(-1)![1]).toBe('final');
+    // A media reference says the audio was not kept.
+    expect(s.memory!.window!.media[0].availability).toEqual({ state: 'unavailable', reason: 'not_retained' });
+  });
+
+  it('erases on request, and on withdrawn consent at once', () => {
+    let s = replay(MEMORY_A, initialLabState, true);
+    expect(s.memory).toMatchObject({ state: 'erased', reason: 'requested', timeline: null, cursor: null, replayed: [] });
+    expect(s.memory!.erasure).toMatchObject({ verified: true, remaining: 0 });
+    expect(s.error).toMatch(/^memory\.not_found/);
+    expect(s.events.find((e) => e.topic === 'memory' && e.kind === 'erased')!.summary).toMatch(/^requested · \d+ record\(s\), verified$/);
+    s = replay(MEMORY_B, s, true);
+    expect(s.memory).toMatchObject({ state: 'revoked', reason: 'revoked' });
+    expect(s.memory!.erasure.verified).toBe(true);
+    expect(s.error).toMatch(/^memory\.revoked/);
+    expect(s.running).toBe(false);
+    // Without the opt-in there is no memory slice, and stray replies are ignored.
+    const off = replay(RECORDED_CONVERSATION);
+    expect(off.memory).toBeNull();
+    expect(labReducer(off, { type: 'message', msg: MEMORY_A[memoryAt((x) => x.type === 'memory' && x.op === 'status')], at: 0 }).memory).toBeNull();
+  });
+
+  it('marks kept memory erased when the connection closes, and folds limits and expiry', () => {
+    const ev = (kind: string, data: object) => ({ type: 'ce-event', sequence: 1, topic: 'memory', kind, privacy: 'operational', data });
+    let s = replay([ev('started', { generation: 2, classes: ['transcript'], retention: { kind: 'bounded', max_ms: 60000 }, policy_fingerprint: 'ab' }), ev('limit_reached', { kind: 'records', capacity: 4096, on_full: 'drop_oldest' }), ev('expired', { records: 3 }), ev('expired', { records: 2 }), ev('quarantined', { seq: 7, failure: 'digest_mismatch' })], initialLabState, true);
+    expect(s.memory).toMatchObject({ state: 'recording', generation: 2, limits: ['records'], expired: 5, quarantined: 1 });
+    expect(s.events[0].summary).toBe('record 7: digest mismatch');
+    expect(s.events.at(-1)!.summary).toMatch(/retention 60000 ms/);
+    s = labReducer(s, { type: 'disconnected' });
+    expect(s.memory!.state).toBe('closed');
+    expect(labReducer(s, { type: 'session-start' }).memory).toBeNull();
   });
 });
 
@@ -285,6 +387,97 @@ describe('Engine Lab page', () => {
     expect(screen.getByText('ended (stopped)')).toBeTruthy();
     expect(within(screen.getByRole('list', { name: 'Turns' })).getAllByText(/ended \(confirmed\)/)).toHaveLength(2);
     expect((screen.getByRole('button', { name: 'Nobody known' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('opts in to memory, rewinds the kept session and erases it', async () => {
+    const sock = new FakeSocket();
+    const capture = { sampleRate: 16000, stop: vi.fn() };
+    render(<EnginePage language={{ code: 'en', bcp47: 'en-US' }} deps={{ openSocket: () => sock, startCapture: async () => capture }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    act(() => {
+      sock.readyState = 1;
+      sock.onopen?.();
+      sock.push(INFO);
+    });
+    // Off by default: memory is an opt-in.
+    const sw = screen.getByRole('switch', { name: /Keep this session’s memory/ });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText(/Turn on “Keep this session’s memory”/)).toBeTruthy();
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole('radio', { name: '1 minute' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'For the session' }));
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold to talk' }));
+    });
+    const sent = () => sock.sent.filter((m): m is string => typeof m === 'string').map((m) => JSON.parse(m));
+    expect(sent().find((m) => m.type === 'start').memory).toEqual({
+      purpose: 'rewind',
+      classes: ['transcript', 'lifecycle', 'conversation', 'semantic'],
+      retention: { kind: 'session' },
+      on_full: 'stop',
+    });
+    const push = (from: number, to: number) => act(() => MEMORY_A.slice(from, to).forEach((m) => sock.push(m)));
+    const op = (name: string, nth = 0) => MEMORY_A.map((m, i) => [m, i] as const).filter(([m]) => m.type === 'memory' && m.op === name)[nth][1];
+    const end = memoryAt((m) => m.type === 'end');
+    // From `ready` (the fixture starts with two refused requests).
+    push(memoryAt((m) => m.type === 'ready'), end + 1);
+    // After a graceful end the lab asks what was kept.
+    expect(sent().at(-1)).toEqual({ type: 'memory-status' });
+    fireEvent.click(screen.getByRole('button', { name: 'Load timeline' }));
+    expect(sent().at(-1)).toEqual({ type: 'timeline', query: { limit: 50 } });
+    push(end + 1, op('rewind-open'));
+    expect(screen.getByRole('heading', { name: /^Phase 11 ·/ })).toBeTruthy();
+    expect(screen.getByText('stopped, kept')).toBeTruthy();
+    expect(screen.getByText('requested')).toBeTruthy();
+    expect(screen.getByText('until the session ends')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Stop recording' }) as HTMLButtonElement).disabled).toBe(true);
+    const timeline = screen.getByRole('list', { name: 'Timeline' });
+    expect(within(timeline).getAllByText('speech.transcript').length).toBeGreaterThan(0);
+    expect(within(timeline).getAllByText('[content]').length).toBeGreaterThan(0);
+    expect(within(screen.getByRole('list', { name: 'Clock maps' })).getByText(/16000 Hz · 1 segment\(s\), max residual 0 ns · 0 discontinuities · absolute time unknown/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Step' })!.hasAttribute('disabled')).toBe(true);
+
+    // Final text: the span is linked to Alice.
+    fireEvent.click(screen.getByRole('radio', { name: 'Final text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open cursor' }));
+    expect(sent().at(-1)).toEqual({ type: 'rewind-open', request: { revisions: 'latest' } });
+    push(op('rewind-open'), op('rewind-open') + 1);
+    fireEvent.click(screen.getByRole('button', { name: 'Step' }));
+    expect(sent().at(-1)).toEqual({ type: 'rewind-step', cursor: 0, step: { duration_ms: 250 } });
+    push(op('rewind-open') + 1, op('rewind-seek'));
+    const rewound = screen.getByRole('list', { name: 'Rewound transcript' });
+    expect(within(rewound).getByText('Alice:')).toBeTruthy();
+    expect(within(rewound).getByText('hello world again')).toBeTruthy();
+    expect(within(rewound).getByText(/^#0 · final rev 3 · 4 revision\(s\) recorded/)).toBeTruthy();
+    expect(screen.getByText(/^Cursor 0 · final text · ended/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Step' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to start' }));
+    expect(sent().at(-1)).toEqual({ type: 'rewind-seek', cursor: 0, position: MEMORY_A[op('status')].result.coverage.from });
+    push(op('rewind-seek'), op('rewind-seek') + 1);
+    expect(screen.queryByRole('list', { name: 'Rewound transcript' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close cursor' }));
+    expect(sent().at(-1)).toEqual({ type: 'rewind-close', cursor: 0 });
+    push(op('rewind-close'), op('rewind-close') + 1);
+
+    // As it happened: the text grows window by window.
+    fireEvent.click(screen.getByRole('radio', { name: 'As it happened' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open cursor' }));
+    expect(sent().at(-1)).toEqual({ type: 'rewind-open', request: { revisions: 'as_recorded' } });
+    push(op('rewind-close') + 1, op('rewind-step', 5));
+    expect(within(screen.getByRole('list', { name: 'Rewound transcript' })).getByText('hello')).toBeTruthy();
+    push(op('rewind-step', 5), op('erase'));
+    expect(within(screen.getByRole('list', { name: 'Rewound transcript' })).getByText('hello world again')).toBeTruthy();
+    expect(screen.getByText(/^Cursor 1 · as it happened · ended/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw consent' }));
+    expect(sent().at(-1)).toEqual({ type: 'memory-revoke' });
+    fireEvent.click(screen.getByRole('button', { name: 'Erase memory' }));
+    expect(sent().at(-1)).toEqual({ type: 'memory-erase' });
+    push(op('erase'), MEMORY_A.length);
+    expect(screen.getByText(/^Erased \d+ record\(s\).* · verified empty$/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Erase memory' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('list', { name: 'Timeline' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Rewound transcript' })).toBeNull();
   });
 
   it('explains when the bridge cannot be reached', () => {

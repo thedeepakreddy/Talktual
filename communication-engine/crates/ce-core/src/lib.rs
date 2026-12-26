@@ -43,6 +43,7 @@ pub mod health;
 pub mod ids;
 pub mod intel;
 pub mod lifecycle;
+pub mod memory;
 pub mod module;
 pub mod observability;
 pub mod orchestration;
