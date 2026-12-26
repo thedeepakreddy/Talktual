@@ -18,8 +18,11 @@
 
 #![forbid(unsafe_code)]
 
+mod catalog;
+pub mod phases6_9;
 pub mod protocol;
 pub mod push_backend;
+pub mod speaker;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -122,11 +125,11 @@ impl Bridge {
         // Network audio arrives in bursts (jitter, throttled tabs): give the
         // capture ring CE's maximum (5 s) instead of the 250 ms device default.
         config.audio.capture_ring_ms = 5_000;
-        let engine = Engine::builder()
+        let builder = Engine::builder()
             .config(config)
             .audio_backend(Arc::new(backend.clone()))
-            .asr_adapter(factory)
-            .build()?;
+            .asr_adapter(factory);
+        let engine = phases6_9::register(builder)?.build()?;
         engine.start().await?;
         let log = match &cfg.log_finals {
             Some(p) => Some(std::sync::Mutex::new(
@@ -196,6 +199,7 @@ impl Bridge {
         };
         let (mut tx, mut rx) = ws.split();
         let mut session = Session::default();
+        let mut speech = phases6_9::SpeechPort::default();
         let mut events = match self.engine.subscribe() {
             Ok(s) => s,
             Err(_) => return,
@@ -214,7 +218,7 @@ impl Bridge {
                                 "this connection is already recognizing",
                                 false,
                             )],
-                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, memory, routes }) => {
+                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, translation, pipeline, memory, routes }) => {
                                 match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
                                     Err(e) => vec![error(e.code(), &e.to_string(), true)],
                                     Ok(_) if speaker.is_some() && !conversation => vec![error(
@@ -228,6 +232,8 @@ impl Bridge {
                                         session.semantics = semantics;
                                         session.conversation = conversation;
                                         session.initial_speaker = label;
+                                        session.stages.translation = translation;
+                                        session.stages.pipeline = pipeline;
                                         session.memory = memory.is_some();
                                         session.memory_policy = memory;
                                         session.routes = routes;
@@ -265,6 +271,25 @@ impl Bridge {
                                 _ => vec![error("bridge.no_semantics", "semantics are not running", false)],
                             },
                             Ok(ClientMsg::Speaker { label, unknown }) => self.speaker(&session, label, unknown).await,
+                            Ok(m @ (ClientMsg::ConversationCorrect { .. } | ClientMsg::ConversationReset)) => {
+                                self.conversation(&session, m).await
+                            }
+                            Ok(ClientMsg::Catalog) => self.catalog().await,
+                            Ok(m @ (ClientMsg::TranslationReset
+                            | ClientMsg::TranslationStop
+                            | ClientMsg::PipelineReset
+                            | ClientMsg::PipelineRestart
+                            | ClientMsg::PipelineStop)) => {
+                                if m == ClientMsg::PipelineStop && session.pipeline().is_some() {
+                                    deadline = Some(tokio::time::Instant::now() + self.cfg.stop_timeout);
+                                }
+                                self.phases6_9(&mut session, m).await
+                            }
+                            Ok(m @ (ClientMsg::SpeechOpen { .. }
+                            | ClientMsg::SpeechSay(_)
+                            | ClientMsg::SpeechControl { .. }
+                            | ClientMsg::SpeechStatus
+                            | ClientMsg::SpeechClose)) => self.speech(&mut speech, m).await,
                             Ok(m @ (ClientMsg::MemoryStatus
                             | ClientMsg::MemoryStop
                             | ClientMsg::Timeline { .. }
@@ -313,15 +338,16 @@ impl Bridge {
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => {
                         self.end(&mut session).await;
+                        self.end_speech(&mut speech).await;
                         return;
                     }
                     Some(Ok(_)) => Vec::new(),
                 },
                 // While the session is open: with memory it outlives
                 // recognition, and its memory events still arrive.
-                ev = events.recv(), if session.session.is_some() => match ev {
+                ev = events.recv(), if session.session.is_some() || speech.is_open() => match ev {
                     Ok(env) => {
-                        let mut out = Vec::new();
+                        let mut out = self.speech_event(&mut speech, &env).await;
                         if session.diagnostics && env.session_id.is_some() && env.session_id == session.session {
                             out.push(ce_event(&env));
                         }
@@ -345,8 +371,24 @@ impl Bridge {
                     Err(SubscriptionError::Lagged { .. }) => vec![ServerMsg::Warning { kind: "events_lagged".into() }],
                     Err(SubscriptionError::Closed) => vec![error("bridge.engine_stopped", "the engine stopped", true)],
                 },
-                _ = status_tick.tick(), if session.diagnostics && session.stream.is_some() => {
-                    self.status(&session).await
+                _ = status_tick.tick(), if (session.diagnostics && session.stream.is_some()) || speech.is_open() => {
+                    let mut out = Vec::new();
+                    if session.diagnostics {
+                        out = self.status(&session).await;
+                    }
+                    if speech.is_open() {
+                        out.extend(self.speech(&mut speech, ClientMsg::SpeechStatus).await);
+                    }
+                    out
+                }
+                // Phase 9: only a client that opened a speech output gets audio.
+                frame = speech.frame() => {
+                    if tx.send(Message::Binary(frame.into())).await.is_err() {
+                        self.end(&mut session).await;
+                        self.end_speech(&mut speech).await;
+                        return;
+                    }
+                    Vec::new()
                 }
                 () = async {
                     match deadline {
@@ -364,6 +406,7 @@ impl Bridge {
                 let text = serde_json::to_string(&m).unwrap_or_default();
                 if tx.send(Message::Text(text.into())).await.is_err() {
                     self.end(&mut session).await;
+                    self.end_speech(&mut speech).await;
                     return;
                 }
                 if ended {
@@ -507,6 +550,10 @@ impl Bridge {
         let mut rcfg = self.cfg.recognition.clone();
         // Absorb network bursts (10 s of 10 ms blocks) rather than drop.
         rcfg.budget.queue_blocks = rcfg.budget.queue_blocks.max(1_000);
+        if s.stages.pipeline.is_some() {
+            // Phase 7: the same stages, started as one.
+            return self.open_pipeline(s, id, seg, rcfg).await;
+        }
         match seg {
             Segmentation::Continuous if s.analysis => {
                 rcfg.segmentation = SegmentationMode::Continuous;
@@ -526,6 +573,12 @@ impl Bridge {
             // Phase 5: the in-process rule adapter; context is per session
             // and cleared when the session closes.
             self.engine.start_semantics(id, None).await?;
+        }
+        if let Some(cfg) = &s.stages.translation {
+            // Phase 6: a test adapter, in process.
+            self.engine
+                .start_translation(id, Some(cfg.as_ref().clone()))
+                .await?;
         }
         self.engine.start_recognition(id, Some(rcfg)).await?;
         Ok(())
@@ -624,6 +677,7 @@ impl Bridge {
                 s.route_ended = true;
                 s.finish()
             }
+            other if s.stages.note(stream, other) => s.finish(),
             _ => Vec::new(),
         }
     }
@@ -658,6 +712,14 @@ impl Bridge {
             conversation: match (s.conversation, s.session) {
                 (true, Some(sid)) => to_json(&self.engine.conversation_status(sid).await.ok()),
                 _ => serde_json::Value::Null,
+            },
+            translation: match &s.stages.translation {
+                Some(_) => to_json(&self.engine.translation_status(id).await.ok()),
+                None => serde_json::Value::Null,
+            },
+            pipeline: match &s.stages.pipeline {
+                Some(_) => to_json(&self.engine.pipeline_status(id).await.ok()),
+                None => serde_json::Value::Null,
             },
             memory: match (s.memory, s.session) {
                 (true, Some(sid)) => to_json(&self.engine.memory_status(sid).await.ok()),
@@ -831,6 +893,7 @@ impl Bridge {
         s.semantic_ended = false;
         s.conversation_stopping = false;
         s.conversation_ended = false;
+        s.stages.settle();
     }
 
     async fn end(&self, s: &mut Session) {
@@ -840,6 +903,7 @@ impl Bridge {
         s.semantic_ended = false;
         s.conversation_stopping = false;
         s.conversation_ended = false;
+        s.stages.settle();
         s.route_ended = false;
         if let Some(id) = s.session.take() {
             let _ = self.engine.close_session(id).await;
@@ -859,6 +923,8 @@ struct Session {
     semantics: bool,
     conversation: bool,
     initial_speaker: Option<SpeakerLabel>,
+    /// Phases 6 and 7.
+    stages: phases6_9::Stages,
     /// Phase 11 memory was asked for in `start`.
     memory: bool,
     /// Its policy, until memory starts.
@@ -875,9 +941,18 @@ struct Session {
 }
 
 impl Session {
+    /// The stream of the running pipeline (Phase 7).
+    fn pipeline(&self) -> Option<AudioStreamId> {
+        self.stream.filter(|_| self.stages.pipeline.is_some())
+    }
+
     /// Recognition has ended; with a route policy, once its outcome says
-    /// that no other recognizer follows.
+    /// that no other recognizer follows. A pipeline ends with all its
+    /// stages, and only then: a restart ends each stage without ending it.
     fn recognized(&self) -> bool {
+        if self.stages.pipeline.is_some() {
+            return self.stages.pipeline_ended;
+        }
         self.speech_ended && (self.routes.is_none() || self.route_ended)
     }
 
@@ -885,7 +960,8 @@ impl Session {
     /// assembly (if any) have all finished.
     fn finish(&self) -> Vec<ServerMsg> {
         let done = self.recognized()
-            && (!self.semantics || self.semantic_ended)
+            && (!self.semantics || self.semantic_ended || self.stages.pipeline_ended)
+            && self.stages.finished()
             && (!self.conversation || self.conversation_ended);
         if done {
             vec![ServerMsg::End { aborted: false }]
@@ -912,9 +988,12 @@ fn ce_event(env: &EventEnvelope) -> ServerMsg {
         "analysis_event",
         "speech_event",
         "semantic_event",
+        "translation_event",
+        "delivery_event",
         "conversation_event",
         "memory_event",
         "route_event",
+        "type", // orchestration events
     ]
     .iter()
     .find_map(|k| data.get(*k).and_then(|v| v.as_str()))
