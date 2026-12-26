@@ -362,6 +362,66 @@ pub enum Command {
     /// List the capability descriptors of every registered adapter without
     /// loading any model (Phase 12).
     ListRouteCapabilities,
+    /// Start the session's modalities under an explicit policy (Phase 13).
+    StartModalities {
+        /// Session.
+        session_id: SessionId,
+        /// Policy.
+        policy: Box<crate::modality::ModalityPolicy>,
+    },
+    /// Stop the session's modalities (Phase 13).
+    StopModalities {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Report the session's modalities (Phase 13).
+    QueryModalities {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Register a visual or OCR source (Phase 13).
+    RegisterModalitySource {
+        /// Session.
+        session_id: SessionId,
+        /// What it is.
+        source: Box<crate::modality::SourceSpec>,
+    },
+    /// Report a source's lifecycle (Phase 13).
+    SetModalitySourceState {
+        /// Session.
+        session_id: SessionId,
+        /// Source.
+        source: crate::modality::SourceId,
+        /// State.
+        state: crate::modality::SourceState,
+    },
+    /// Report a permission of a modality that captures, other than audio
+    /// (Phase 13).
+    ReportModalityPermission {
+        /// Session.
+        session_id: SessionId,
+        /// Report.
+        report: crate::modality::PermissionReport,
+    },
+    /// Submit one input from a registered source (Phase 13).
+    SubmitModality {
+        /// Session.
+        session_id: SessionId,
+        /// Input.
+        input: Box<crate::modality::ModalityInput>,
+    },
+    /// Negotiate a capture format for a device in the session's view
+    /// (Phase 13; the Phase 2 negotiation).
+    NegotiateDeviceFormat {
+        /// Session.
+        session_id: SessionId,
+        /// Device.
+        device: crate::modality::ScopedDeviceId,
+        /// Preference.
+        preference: crate::audio::FormatPreference,
+        /// Channel handling.
+        channel_mode: crate::audio::ChannelMode,
+    },
 }
 
 impl Command {
@@ -428,6 +488,14 @@ impl Command {
             Command::SetRoutePolicy { .. } => "set_route_policy",
             Command::QueryRoutes { .. } => "query_routes",
             Command::ListRouteCapabilities => "list_route_capabilities",
+            Command::StartModalities { .. } => "start_modalities",
+            Command::StopModalities { .. } => "stop_modalities",
+            Command::QueryModalities { .. } => "query_modalities",
+            Command::RegisterModalitySource { .. } => "register_modality_source",
+            Command::SetModalitySourceState { .. } => "set_modality_source_state",
+            Command::ReportModalityPermission { .. } => "report_modality_permission",
+            Command::SubmitModality { .. } => "submit_modality",
+            Command::NegotiateDeviceFormat { .. } => "negotiate_device_format",
         }
     }
 
@@ -466,6 +534,12 @@ impl Command {
                 policy: Some(policy),
                 ..
             } => policy.validate(),
+            Command::StartModalities { policy, .. } => policy.validate(),
+            Command::RegisterModalitySource { source, .. } => match &source.capabilities {
+                Some(c) => c.validate(),
+                None => Ok(()),
+            },
+            Command::SetModalitySourceState { state, .. } => state.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -631,6 +705,11 @@ pub enum CommandOutcome {
     RouteCapabilities {
         /// Descriptors.
         descriptors: Vec<crate::route::CapabilityDescriptor>,
+    },
+    /// Result of a modality command (Phase 13).
+    Modality {
+        /// Result.
+        result: Box<crate::modality::ModalityOutcome>,
     },
 }
 

@@ -105,6 +105,30 @@ impl AudioState {
             .map(|s| s.info.format.delivered.sample_rate)
     }
 
+    /// The last device catalog, if any enumeration succeeded (Phase 13).
+    pub(super) fn catalog(&self) -> Option<&DeviceCatalog> {
+        self.catalog.as_ref()
+    }
+
+    /// The platform capture permission last read (Phase 13).
+    pub(super) fn permission(&self) -> PlatformPermission {
+        self.permission
+    }
+
+    /// States of the session's capture streams that are not closed
+    /// (Phase 13).
+    pub(super) fn capture_states(&self, session: SessionId) -> Vec<AudioStreamState> {
+        self.streams
+            .values()
+            .filter(|s| {
+                s.info.session_id == session
+                    && s.info.direction == AudioDirection::Capture
+                    && s.state != AudioStreamState::Closed
+            })
+            .map(|s| s.state)
+            .collect()
+    }
+
     pub(crate) fn new(
         backend: Arc<dyn AudioBackend>,
         signal_tx: mpsc::Sender<AudioSignal>,
@@ -299,7 +323,7 @@ impl Core {
         );
     }
 
-    fn capture_authorization(&self, session: SessionId) -> CaptureAuthorization {
+    pub(super) fn capture_authorization(&self, session: SessionId) -> CaptureAuthorization {
         let permission = self
             .audio
             .as_ref()
@@ -752,6 +776,10 @@ impl Core {
         if self.audio.is_some() && purpose == ConsentPurpose::Capture {
             self.enforce_capture_authorization();
             self.process_deferred_audio().await;
+        }
+        // Phase 13: the audio modality's permission follows `Capture`.
+        if purpose == ConsentPurpose::Capture {
+            self.modality_consent_changed(session_id);
         }
         // Phase 9: withdrawn voice-profile or remote-processing consent
         // revokes queued and current speech deliveries it covered.

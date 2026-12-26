@@ -1,4 +1,4 @@
-// Engine Lab: test the Communication Engine phases (1–5 and 10–12) from the browser.
+// Engine Lab: test the Communication Engine phases (1–5 and 10–13) from the browser.
 // Talks to the local Talktual ↔ CE bridge; the microphone is used only between
 // Start/hold and Stop/release, after the user has read what happens to it.
 
@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Page } from '../components/shell/AppShell';
 import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
 import { CE_BRIDGE_URL } from '../lib/config';
-import { useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
+import { LAB_CAMERA, useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type ModalityControls, type ModalityPolicyInput, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -677,7 +677,226 @@ function Phase12({ s, circuit, setCircuit, onRefresh }: { s: LabState; circuit: 
   );
 }
 
-const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation', 'memory', 'route'] as const;
+const MODALITY_NAMES: Record<string, string> = { audio: 'Audio', visual_frame: 'Visual frames', ocr: 'Text reading (OCR)', captions: 'Captions' };
+const modalityName = (k: string) => MODALITY_NAMES[k] ?? label(k);
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** Phase 13: the modalities of a session that asked for them. */
+function modalityPolicy(partials: boolean, conversation: boolean): ModalityPolicyInput {
+  return { enabled: ['audio', 'visual_frame', 'ocr', 'captions'], captions: { partials, speakers: conversation } };
+}
+
+function Phase13({ s, connected, controls }: { s: LabState; connected: boolean; controls: ModalityControls }) {
+  const m = s.modality;
+  // Sequences of what this page described in this generation (the panel is keyed by it).
+  const [frameSeq, setFrameSeq] = useState(0);
+  const [ocrSeq, setOcrSeq] = useState(0);
+  const [text, setText] = useState('EXIT');
+  const camera = m?.sources.find((x) => x.modality === 'visual_frame');
+  const reader = m?.sources.find((x) => x.modality === 'ocr');
+  const mic = m?.devices.find((d) => d.modality === 'audio');
+  const live = connected && Boolean(m) && !m?.stopped && (m?.generation ?? 0) > 0;
+  const lastFrame = camera && frameSeq > 0 ? { source: camera.id, item: frameSeq - 1 } : null;
+  const nf = m?.negotiated;
+  return (
+    <Section title="Phase 13 · Modalities: devices, permissions, captions, frames">
+      <p className="py-3 text-label text-fg-muted">
+        What each modality is doing, as the engine sees it. Captions come from this session’s own transcript. No camera or text reader ships with the engine: the camera here is simulated, its frames are described (size, format, time) and never sent, and the “read” text is what you type, standing in for a reader. Devices are shown by a session id, never by name. The audio permission comes from your consent and the browser’s, so it cannot be set here.
+      </p>
+      {!m ? (
+        <p className="pb-3 text-body text-fg-subtle">Turn on “Run modalities” and start a test.</p>
+      ) : (
+        <>
+          <p className="py-2 text-body text-fg" role="status" aria-label="Capture indicator">
+            {m.stopped
+              ? `Modalities stopped (${m.stopped}): the engine no longer reports what is capturing.`
+              : m.capturing.length
+                ? `Capturing now: ${m.capturing.map(modalityName).join(', ')}`
+                : 'Nothing is capturing.'}
+          </p>
+          <table className="w-full py-2 text-left text-label text-fg-muted" aria-label="Modalities">
+            <thead className="text-fg-subtle">
+              <tr>
+                <th className="py-1 pr-3 font-[560]">Modality</th>
+                <th className="py-1 pr-3 font-[560]">{m.stopped ? 'Health (last reported)' : 'Health'}</th>
+                <th className="py-1 font-[560]">Permission (you / platform)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.enabled.map((k) => (
+                <tr key={k}>
+                  <td className="py-1 pr-3 text-fg">{modalityName(k)}</td>
+                  <td className="py-1 pr-3">{m.health[k] ?? '—'}</td>
+                  <td className="py-1">{m.permissions[k] ? `${label(m.permissions[k].user)} / ${label(m.permissions[k].platform)}` : 'not needed'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {m.devices.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Devices">
+              {m.devices.map((d) => (
+                <li key={d.id}>
+                  Device {d.id} · {modalityName(d.modality)} · {d.lifecycle} · id {d.stability}
+                  {d.backend ? ` · backend ${d.backend}` : ''} · {d.formats}
+                </li>
+              ))}
+            </ul>
+          )}
+          {m.sources.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Sources">
+              {m.sources.map((x) => (
+                <li key={x.id}>
+                  Source {x.id} · {x.modality ? modalityName(x.modality) : 'source'} · {x.state}
+                  {x.modality === 'visual_frame' ? ` · ${x.framesHeld} frame(s) held` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2 py-2">
+        <Button size="md" disabled={!live || Boolean(camera)} onClick={controls.addCamera}>
+          Describe a camera
+        </Button>
+        <Button size="md" disabled={!live || !camera} onClick={() => controls.permission('user', 'granted')}>
+          You allow the camera
+        </Button>
+        <Button size="md" disabled={!live || !camera} onClick={() => controls.permission('platform', 'granted')}>
+          Platform allows it
+        </Button>
+        <Button size="md" disabled={!live || !camera} onClick={() => controls.permission('user', 'denied')}>
+          You deny it
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-2 py-2">
+        <Button
+          size="md"
+          disabled={!live || !camera}
+          onClick={() => {
+            if (!camera) return;
+            controls.frame(camera.id, frameSeq);
+            setFrameSeq(frameSeq + 1);
+          }}
+        >
+          Describe frame {frameSeq}
+        </Button>
+        <Button size="md" disabled={!live || !lastFrame} onClick={() => camera && controls.frame(camera.id, frameSeq - 1)}>
+          Send it again
+        </Button>
+        <Button size="md" disabled={!live || !camera} onClick={() => camera && controls.sourceState(camera.id, 'disconnected')}>
+          Unplug the camera
+        </Button>
+        <Button size="md" disabled={!live || !camera} onClick={() => camera && controls.sourceState(camera.id, { failed: 'camera_busy' })}>
+          Camera fails
+        </Button>
+        <Button size="md" disabled={!live || !camera} onClick={() => camera && controls.sourceState(camera.id, 'connected')}>
+          Reconnect the camera
+        </Button>
+      </div>
+      <div className="flex flex-col gap-2 py-2 sm:flex-row sm:items-end">
+        <Button size="md" disabled={!live || Boolean(reader)} onClick={controls.addReader}>
+          Add a text reader
+        </Button>
+        <label className="min-w-0 flex-1">
+          <span className="text-label text-fg-subtle">Text the reader “saw”</span>
+          <input
+            value={text}
+            maxLength={200}
+            onChange={(e) => setText(e.target.value)}
+            className="mt-1 h-11 w-full rounded-full bg-[var(--glass-top)] px-4 text-body text-fg outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            aria-label="Text the reader saw"
+          />
+        </label>
+        <Button
+          size="md"
+          disabled={!live || !reader || !lastFrame || text.trim().length === 0}
+          onClick={() => {
+            if (!reader || !lastFrame) return;
+            controls.ocr(reader.id, ocrSeq, lastFrame, text.trim());
+            setOcrSeq(ocrSeq + 1);
+          }}
+        >
+          Read the last frame
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-2 py-2">
+        <Button size="md" variant="ghost" disabled={!live || !mic} onClick={() => mic && controls.negotiate(mic.id, 16000)}>
+          Ask for 16 kHz mono
+        </Button>
+        <Button size="md" variant="ghost" disabled={!connected || !m || (m.generation ?? 0) === 0} onClick={controls.status}>
+          Refresh modalities
+        </Button>
+        <Button size="md" variant="ghost" disabled={!live} onClick={controls.stop}>
+          Stop modalities
+        </Button>
+      </div>
+      {m && (
+        <>
+          {(m.lastSubmit || m.duplicates > 0) && (
+            <p className="py-1 text-label text-fg-muted">
+              Last submission: {m.lastSubmit ?? '—'} · repeats ignored: {m.duplicates}
+            </p>
+          )}
+          {m.refusals.length > 0 && <p className="py-1 text-label text-fg-muted">Refused: {m.refusals.map(label).join(', ')}</p>}
+          {nf && (
+            <p className="py-1 text-label text-fg-muted">
+              Device {mic?.id} would deliver {nf.delivered?.sample_rate} Hz, {nf.delivered?.channels} ch, {nf.delivered?.sample_format} (device side: {nf.device?.sample_rate} Hz {nf.device?.sample_format})
+              {nf.adjustments?.length ? `, adjusted: ${nf.adjustments.map((a: Json) => label(String(a?.field ?? ''))).join(', ')}` : ''}
+            </p>
+          )}
+          {m.frames.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Frames">
+              {m.frames.slice(0, 6).map((f) => (
+                <li key={`${f.source}-${f.item}`}>
+                  Frame {f.item} of source {f.source}: {f.width}×{f.height} {f.format}, integrity {f.integrity} (a reference, no pixels)
+                </li>
+              ))}
+            </ul>
+          )}
+          {m.ocr.length > 0 && (
+            <ul className="py-2 text-body text-fg" aria-label="Text read">
+              {m.ocr.slice(0, 6).map((o) => (
+                <li key={`${o.source}-${o.item}`}>
+                  {o.regions.length === 0
+                    ? `Reader ${o.source} found no text on frame ${o.frame.source}:${o.frame.item}`
+                    : o.regions.map((r, i) => (
+                        <span key={i}>
+                          “{r.text}”{' '}
+                          <span className="text-label text-fg-muted">
+                            · frame {o.frame.source}:{o.frame.item} at {pct(r.x)}, {pct(r.y)} ({pct(r.width)} × {pct(r.height)}) · {r.confidence == null ? 'no confidence given' : `confidence ${r.confidence.toFixed(2)}`}
+                          </span>
+                        </span>
+                      ))}
+                </li>
+              ))}
+            </ul>
+          )}
+          {m.captions.length > 0 && (
+            <ul className="py-2 text-body text-fg" aria-label="Captions">
+              {m.captions.slice(0, 8).map((c) => (
+                <li key={`${c.stream}-${c.utterance}`}>
+                  {c.speaker != null && s.conversation ? <span className="font-[600]">{speakerName(s.conversation, c.speaker)}: </span> : null}
+                  {c.text || '…'} <span className="text-label text-fg-muted">({c.status})</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {m.gaps.length > 0 && <p className="py-1 text-label text-fg-muted">Missing inputs: {m.gaps.slice(0, 4).join('; ')}</p>}
+          <Grid>
+            <Stat label="Generation" value={m.generation || null} />
+            <Stat label="Captions received" value={m.captions.length} hint="Utterances captioned in this session (one line each, latest revision)" />
+            <Stat label="Text results" value={m.ocr.length} />
+            <Stat label="Sources / limit" value={m.limits ? `${m.sources.length} / ${m.limits.max_sources}` : null} />
+            <Stat label="Frames held limit" value={m.limits?.max_frames ?? null} />
+            <Stat label="Camera frame" value={`${LAB_CAMERA.width}×${LAB_CAMERA.height} ${LAB_CAMERA.format}`} hint={`The simulated camera's description: a frame every ${LAB_CAMERA.frameMs} ms`} />
+          </Grid>
+        </>
+      )}
+    </Section>
+  );
+}
+
+const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation', 'memory', 'route', 'modality'] as const;
 type Topic = (typeof TOPICS)[number];
 
 function EventLog({ s }: { s: LabState }) {
@@ -688,9 +907,9 @@ function EventLog({ s }: { s: LabState }) {
   );
   return (
     <Section title="CE event log (this session, newest first)">
-      {/* Eight topics do not fit a phone: the filter scrolls sideways there. */}
+      {/* Ten topics do not fit a phone: the filter scrolls sideways there. */}
       <div className="-mx-1 overflow-x-auto px-1 py-3">
-        <div className="min-w-[44rem]">
+        <div className="min-w-[48rem]">
           <Segmented<Topic> label="Event topic" value={topic} onChange={setTopic} options={TOPICS.map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) }))} />
         </div>
       </div>
@@ -725,6 +944,8 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const [keepFor, setKeepFor] = useState<'session' | '60000'>('session');
   const [routing, setRouting] = useState(false);
   const [circuit, setCircuit] = useState<CircuitInput>({ failures: '', cooldown: '', probes: '' });
+  const [modalities, setModalities] = useState(false);
+  const [partials, setPartials] = useState(false);
   const connected = s.connection === 'connected';
   const english = language.code.toLowerCase().startsWith('en');
   const startOpts = {
@@ -736,10 +957,11 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
     speaker: conversation && validLabel(speaker) ? speaker.trim() : undefined,
     memory: keepMemory ? { onFull, boundedMs: keepFor === 'session' ? null : Number(keepFor) } : undefined,
     routes: routing ? routePolicy(circuit) : undefined,
+    modalities: modalities ? modalityPolicy(partials, conversation) : undefined,
   };
 
   return (
-    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, conversation assembly, memory with rewind, and routing.">
+    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, conversation assembly, memory with rewind, routing, and modalities with captions.">
       <Section title="Bridge">
         <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1">
@@ -847,6 +1069,16 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
           disabled={s.running}
           onChange={setRouting}
         />
+        <Switch
+          label="Run modalities (Phase 13)"
+          description="Health per modality, the capture indicator, devices, permissions and captions from the transcript, plus a simulated camera and text reader. Captions show speakers when the conversation runs."
+          checked={modalities}
+          disabled={s.running}
+          onChange={setModalities}
+        />
+        {modalities && (
+          <Switch label="Show captions while they change" description="Off: a caption appears when its utterance is final." checked={partials} disabled={s.running} onChange={setPartials} />
+        )}
         <p className="py-3 text-label text-fg-muted">
           Your microphone is used only while you hold the button (or between Start and Stop). Audio goes to the bridge on this computer, which transcribes it with an on-device English model. Nothing is stored unless you keep this session’s memory (in the bridge’s memory, erased with the session) or the bridge was started with <code>--log-finals</code>.
         </p>
@@ -885,6 +1117,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
         {s.warnings.length > 0 && <p className="pb-3 text-label text-fg-muted">Warnings: {s.warnings.join(', ')}</p>}
       </Section>
 
+      <Phase13 key={s.modality?.generation ?? 0} s={s} connected={connected} controls={lab.modality} />
       <Phase11 s={s} connected={connected} controls={lab.memory} />
       <Phase10 s={s} name={speaker} setName={setSpeaker} onAssert={lab.assertSpeaker} />
       <Phase12 s={s} circuit={circuit} setCircuit={setCircuit} onRefresh={lab.requestRoutes} />

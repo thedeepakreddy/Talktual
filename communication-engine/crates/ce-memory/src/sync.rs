@@ -61,10 +61,12 @@ struct Segment {
     moments: Moments,
 }
 
-/// The clock map of one stream, being built.
+/// The clock map of one stream, being built. `K` names what is mapped: an
+/// audio stream (memory), or a Phase 13 modality source, whose "frames"
+/// are ticks of its own clock.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SyncTrack {
-    stream: AudioStreamId,
+pub struct SyncTrack<K = AudioStreamId> {
+    key: K,
     rate: Option<u32>,
     segments: VecDeque<Segment>,
     discontinuities: VecDeque<SyncDiscontinuity>,
@@ -90,11 +92,11 @@ fn clamp_u64(v: i128) -> u64 {
     u64::try_from(v.max(0)).unwrap_or(u64::MAX)
 }
 
-impl SyncTrack {
-    /// A track for `stream`, with its nominal rate when known.
-    pub fn new(stream: AudioStreamId, rate: Option<u32>) -> Self {
+impl<K> SyncTrack<K> {
+    /// A track for `key`, with its nominal rate when known.
+    pub fn new(key: K, rate: Option<u32>) -> Self {
         Self {
-            stream,
+            key,
             rate: rate.filter(|r| *r > 0),
             segments: VecDeque::new(),
             discontinuities: VecDeque::new(),
@@ -278,6 +280,11 @@ impl SyncTrack {
     /// Map a frame to monotonic time, with the segment's residual as its
     /// uncertainty. `None` outside every calibrated segment.
     pub fn time_at(&self, frame: u64) -> Option<(MonotonicTime, u64)> {
+        self.locate(frame).map(|(t, r, _)| (t, r))
+    }
+
+    /// [`Self::time_at`], with the index of the segment that maps it.
+    pub fn locate(&self, frame: u64) -> Option<(MonotonicTime, u64, u32)> {
         let rate = self.rate?;
         let s = self
             .segments
@@ -292,7 +299,36 @@ impl SyncTrack {
             -media_ns(u64::try_from(-dx).unwrap_or(u64::MAX), rate)
         };
         let t = i128::from(p.anchor_time.as_nanos()) + nominal;
-        Some((MonotonicTime::from_nanos(clamp_u64(t)), p.max_residual_ns))
+        Some((
+            MonotonicTime::from_nanos(clamp_u64(t)),
+            p.max_residual_ns,
+            p.index,
+        ))
+    }
+
+    /// What is mapped.
+    pub fn key(&self) -> &K {
+        &self.key
+    }
+
+    /// Calibrated segments, oldest anchor first.
+    pub fn segments(&self) -> Vec<SyncSegment> {
+        self.segments.iter().map(|s| s.public).collect()
+    }
+
+    /// Explicit discontinuities held.
+    pub fn discontinuity_list(&self) -> Vec<SyncDiscontinuity> {
+        self.discontinuities.iter().cloned().collect()
+    }
+
+    /// Observations that could not be placed.
+    pub fn uncalibrated(&self) -> u64 {
+        self.uncalibrated
+    }
+
+    /// Segments released by the bound.
+    pub fn released_segments(&self) -> u64 {
+        self.released
     }
 
     /// Release segments whose calibration ended before `t`.
@@ -329,11 +365,13 @@ impl SyncTrack {
             .filter(|d| d.at >= t0 && d.at < t1)
             .count()
     }
+}
 
+impl SyncTrack<AudioStreamId> {
     /// The public map.
     pub fn map(&self) -> SyncMap {
         SyncMap {
-            stream: self.stream,
+            stream: self.key,
             sample_rate: self.rate,
             clock: ClockDomain::Monotonic,
             segments: self.segments.iter().map(|s| s.public).collect(),

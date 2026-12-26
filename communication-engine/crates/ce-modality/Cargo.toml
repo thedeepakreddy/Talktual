@@ -1,0 +1,20 @@
+[package]
+name = "ce-modality"
+description = "Communication Engine modalities, devices, permissions and captions (Phase 13)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+ce-core = { workspace = true }
+ce-memory = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

@@ -51,7 +51,10 @@ pub use ce_audio_intel as audio_intel;
 pub use ce_conversation as conversation;
 pub use ce_core as contracts;
 use ce_core::CeResult;
-use ce_core::audio::{AudioDirection, AudioStreamStatus, DeviceCatalog, StreamRequest};
+use ce_core::audio::{
+    AudioDirection, AudioStreamStatus, ChannelMode, DeviceCatalog, FormatPreference,
+    ResolvedFormat, StreamRequest,
+};
 use ce_core::capability::CapabilityInfo;
 use ce_core::command::{Command, CommandEnvelope, CommandOutcome, ShutdownReport};
 use ce_core::config::EngineConfig;
@@ -73,6 +76,10 @@ use ce_core::memory::{
     CursorId, MemoryErasure, MemoryOutcome, MemoryPolicy, MemoryStatus, ReplayCursor, ReplayWindow,
     RewindRequest, StepRequest, TimelinePage, TimelineQuery,
 };
+use ce_core::modality::{
+    ModalityInput, ModalityOutcome, ModalityPolicy, ModalityStatus, PermissionReport,
+    ScopedDeviceId, SourceId, SourceSpec, SourceState, SourceStatus,
+};
 use ce_core::module::{ModuleDescriptor, ModuleFactory};
 use ce_core::observability::{NoopSink, ObservabilitySink};
 use ce_core::orchestration::{PipelineSpec, PipelineStatus};
@@ -92,6 +99,7 @@ use ce_core::version::VersionReq;
 pub use ce_delivery as delivery;
 use ce_delivery::SynthesisFactory;
 pub use ce_memory as memory;
+pub use ce_modality as modality;
 pub use ce_route as route;
 pub use ce_semantic as semantic;
 use ce_semantic::{RulesFactory, SemanticFactory};
@@ -1249,6 +1257,141 @@ impl Engine {
         }
     }
 
+    async fn modality_command(&self, command: Command) -> CeResult<ModalityOutcome> {
+        match self.execute(command).await? {
+            CommandOutcome::Modality { result } => Ok(*result),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn modality_status_command(&self, command: Command) -> CeResult<ModalityStatus> {
+        match self.modality_command(command).await? {
+            ModalityOutcome::Status(status) => Ok(*status),
+            other => Err(unexpected_modality(&other)),
+        }
+    }
+
+    async fn modality_source_command(&self, command: Command) -> CeResult<SourceStatus> {
+        match self.modality_command(command).await? {
+            ModalityOutcome::Source(status) => Ok(*status),
+            other => Err(unexpected_modality(&other)),
+        }
+    }
+
+    /// Start the session's modalities under an explicit policy (Phase 13,
+    /// ADR-0039). Only the modalities the policy enables run. Audio needs an
+    /// audio backend; its permission is derived from `Capture` consent and
+    /// the platform permission, so it always agrees with the capture gate.
+    /// Visual permissions are reported by the host
+    /// ([`Engine::report_modality_permission`]) and start unknown, so no
+    /// frame is accepted before both sides are granted. Modality events
+    /// arrive as `EventPayload::Modality`; nothing is persisted.
+    pub async fn start_modalities(
+        &self,
+        session_id: SessionId,
+        policy: ModalityPolicy,
+    ) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::StartModalities {
+            session_id,
+            policy: Box::new(policy),
+        })
+        .await
+    }
+
+    /// Stop the session's modalities and release every frame they held.
+    pub async fn stop_modalities(&self, session_id: SessionId) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::StopModalities { session_id })
+            .await
+    }
+
+    /// The session's modalities: health, permissions, devices, sources,
+    /// captions and limits.
+    pub async fn modality_status(&self, session_id: SessionId) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::QueryModalities { session_id })
+            .await
+    }
+
+    /// Register a visual or OCR source the host captures from. The engine
+    /// never opens a camera or a screen itself.
+    pub async fn register_modality_source(
+        &self,
+        session_id: SessionId,
+        source: SourceSpec,
+    ) -> CeResult<SourceStatus> {
+        self.modality_source_command(Command::RegisterModalitySource {
+            session_id,
+            source: Box::new(source),
+        })
+        .await
+    }
+
+    /// Report a source's lifecycle (connected, disconnected or failed).
+    /// A source that is not connected accepts no input and its held frames
+    /// are released.
+    pub async fn set_modality_source_state(
+        &self,
+        session_id: SessionId,
+        source: SourceId,
+        state: SourceState,
+    ) -> CeResult<SourceStatus> {
+        self.modality_source_command(Command::SetModalitySourceState {
+            session_id,
+            source,
+            state,
+        })
+        .await
+    }
+
+    /// Report the user or platform side of a non-audio modality's
+    /// permission, for the session or one source. Audio permission is
+    /// derived and cannot be reported (`modality.derived_permission`).
+    pub async fn report_modality_permission(
+        &self,
+        session_id: SessionId,
+        report: PermissionReport,
+    ) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::ReportModalityPermission { session_id, report })
+            .await
+    }
+
+    /// Submit one frame or OCR result from a registered source:
+    /// `Accepted` with the normalized observation, or `Duplicate` when the
+    /// same source sequence was already applied.
+    pub async fn submit_modality(
+        &self,
+        session_id: SessionId,
+        input: ModalityInput,
+    ) -> CeResult<ModalityOutcome> {
+        self.modality_command(Command::SubmitModality {
+            session_id,
+            input: Box::new(input),
+        })
+        .await
+    }
+
+    /// Negotiate a capture format for a device in the session's modality
+    /// view, with the Phase 2 negotiation; nothing is opened.
+    pub async fn negotiate_device_format(
+        &self,
+        session_id: SessionId,
+        device: ScopedDeviceId,
+        preference: FormatPreference,
+        channel_mode: ChannelMode,
+    ) -> CeResult<ResolvedFormat> {
+        match self
+            .modality_command(Command::NegotiateDeviceFormat {
+                session_id,
+                device,
+                preference,
+                channel_mode,
+            })
+            .await?
+        {
+            ModalityOutcome::Format(format) => Ok(*format),
+            other => Err(unexpected_modality(&other)),
+        }
+    }
+
     /// **Test only** (feature `test-hooks`): from now on, keep a clone of
     /// every translation worker's own signal sender so tests can inject
     /// through a replaced worker's real forwarder (Phase 7 audit AUD-03).
@@ -1422,6 +1565,14 @@ impl Drop for Engine {
             self.root.cancel();
         }
     }
+}
+
+fn unexpected_modality(outcome: &ModalityOutcome) -> CeError {
+    CeError::internal(
+        "runtime.unexpected_outcome",
+        "runtime returned an unexpected modality outcome",
+    )
+    .with_context("outcome", format!("{outcome:?}"))
 }
 
 fn unexpected_memory(outcome: &MemoryOutcome) -> CeError {

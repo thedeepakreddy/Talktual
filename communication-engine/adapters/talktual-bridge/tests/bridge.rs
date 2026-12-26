@@ -913,6 +913,266 @@ impl AsrAdapter for FailsOnceAdapter {
 /// Phase 12: two sessions on one connection. In the first the recognizer
 /// does not load and its circuit opens; in the second it recovers. All
 /// circuit values are local-development values of this test.
+/// The next `modality` reply or error; everything read goes to `seen`.
+async fn modality_reply(ws: &mut Ws, seen: &mut Vec<Value>) -> Value {
+    loop {
+        let v = ready(ws).await;
+        seen.push(v.clone());
+        if v["type"] == "modality" || v["type"] == "error" {
+            return v;
+        }
+    }
+}
+
+fn modality_frame(source: Value, seq: u64) -> Value {
+    use ce_core::modality::{
+        FrameInput, FrameIntegrity, InputPayload, ModalityInput, PixelFormat, SourceId, SourceTime,
+    };
+    use ce_core::time::MonotonicTime;
+    let at = |ms: u64| SourceTime {
+        ticks: None,
+        at: Some(MonotonicTime::from_nanos(ms * 1_000_000)),
+    };
+    let input = ModalityInput {
+        source: SourceId(source.as_u64().unwrap() as u32),
+        sequence: seq,
+        item: seq,
+        revision: 0,
+        discontinuity: None,
+        payload: InputPayload::Frame(FrameInput {
+            interval: (at(seq * 40), at(seq * 40 + 40)),
+            width: 640,
+            height: 480,
+            format: PixelFormat::Rgba8,
+            integrity: FrameIntegrity::NotProvided,
+        }),
+    };
+    serde_json::json!({"type":"modality-submit","input":input})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modalities_report_devices_permissions_captions_and_frames() {
+    use ce_core::intel::ScoreSemantics;
+    use ce_core::modality::{
+        ConfidenceScale, FrameKey, InputPayload, ModalityInput, PixelRect, RawOcr, RawRegion,
+        SourceId,
+    };
+    let (url, _b) = serve(scripted()).await;
+    let mut ws = connect(&url, Some("http://localhost:5173")).await.unwrap();
+    let mut seen = Vec::new();
+    send_json(&mut ws, serde_json::json!({"type":"modality-status"})).await;
+    assert_eq!(
+        modality_reply(&mut ws, &mut seen).await["code"],
+        "bridge.no_modalities"
+    );
+    // A policy that enables nothing refuses the session.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"modalities":{"enabled":[]}}),
+    )
+    .await;
+    let e = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(e["code"], "modality.invalid_policy", "{e}");
+    assert_eq!(e["fatal"], true);
+
+    send_json(
+        &mut ws,
+        serde_json::json!({
+            "type":"start","lang":"en","sampleRate":16000,"diagnostics":true,
+            "modalities":{
+                "enabled":["audio","visual_frame","ocr","captions"],
+                "captions":{"partials":false,"speakers":false}
+            }
+        }),
+    )
+    .await;
+    assert_eq!(ready(&mut ws).await["type"], "ready");
+
+    // The browser microphone: one scoped device, permission from the
+    // consent `start` recorded, capturing once the stream runs.
+    send_json(&mut ws, serde_json::json!({"type":"modality-status"})).await;
+    let st = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(st["op"], "status", "{st}");
+    let st = &st["result"];
+    assert_eq!(st["generation"], 1);
+    assert_eq!(st["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(st["devices"][0]["id"], 1);
+    assert!(!st.to_string().contains("Talktual browser microphone"));
+    let audio = st["modalities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["kind"] == "audio")
+        .unwrap();
+    assert_ne!(audio["health"]["health"], "blocked", "{audio}");
+    // Audio permission is derived; the client cannot set it.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"modality-permission","report":{"modality":"audio","status":"granted","source":"user","scope":{"scope":"session"}}}),
+    )
+    .await;
+    assert_eq!(
+        modality_reply(&mut ws, &mut seen).await["code"],
+        "modality.derived_permission"
+    );
+
+    // A camera the client describes; frames wait for both permissions.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"modality-source","spec":{
+            "modality":"visual_frame","clock":{"clock":"monotonic"},
+            "capabilities":{"formats":["rgba8"],"max_width":640,"max_height":480}
+        }}),
+    )
+    .await;
+    let cam = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(cam["op"], "source", "{cam}");
+    let cam_id = cam["result"]["id"].clone();
+    send_json(&mut ws, modality_frame(cam_id.clone(), 0)).await;
+    assert_eq!(
+        modality_reply(&mut ws, &mut seen).await["code"],
+        "modality.permission_not_granted"
+    );
+    for side in ["user", "platform"] {
+        send_json(
+            &mut ws,
+            serde_json::json!({"type":"modality-permission","report":{"modality":"visual_frame","status":"granted","source":side,"scope":{"scope":"session"}}}),
+        )
+        .await;
+        assert_eq!(modality_reply(&mut ws, &mut seen).await["op"], "permission");
+    }
+    send_json(&mut ws, modality_frame(cam_id.clone(), 0)).await;
+    let r = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(r["result"]["outcome"], "accepted", "{r}");
+    send_json(&mut ws, modality_frame(cam_id.clone(), 0)).await;
+    assert_eq!(
+        modality_reply(&mut ws, &mut seen).await["result"]["outcome"],
+        "duplicate"
+    );
+
+    // OCR output a client adapter produced, about the frame just sent.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"modality-source","spec":{"modality":"ocr"}}),
+    )
+    .await;
+    let reader = modality_reply(&mut ws, &mut seen).await["result"]["id"].clone();
+    let ocr = ModalityInput {
+        source: SourceId(reader.as_u64().unwrap() as u32),
+        sequence: 0,
+        item: 0,
+        revision: 0,
+        discontinuity: None,
+        payload: InputPayload::Ocr(RawOcr {
+            frame: FrameKey {
+                source: SourceId(cam_id.as_u64().unwrap() as u32),
+                item: 0,
+            },
+            regions: vec![RawRegion {
+                text: "EXIT".into(),
+                bounds: PixelRect {
+                    x: 320,
+                    y: 0,
+                    width: 320,
+                    height: 240,
+                },
+                confidence: Some(0.5),
+                language: None,
+            }],
+            scale: ConfidenceScale::Unit,
+            semantics: ScoreSemantics::HeuristicConfidence,
+            confidence: None,
+            language: None,
+        }),
+    };
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"modality-submit","input":ocr}),
+    )
+    .await;
+    let r = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(r["result"]["outcome"], "accepted", "{r}");
+    assert_eq!(r["result"]["payload"]["kind"], "ocr");
+    assert_eq!(r["result"]["payload"]["regions"][0]["bounds"]["x"], 0.5);
+    // The Engine Lab's simulated reader, exactly as the page sends it: it
+    // claims no confidence, and none is made up.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"modality-submit","input":{
+            "source":reader,"sequence":1,"item":1,"revision":0,"discontinuity":null,
+            "payload":{"kind":"ocr","frame":{"source":cam_id,"item":0},
+                "regions":[{"text":"EXIT","bounds":{"x":320,"y":0,"width":320,"height":240},"confidence":null,"language":null}],
+                "scale":"unit","semantics":"heuristic_confidence","confidence":null,"language":null}
+        }}),
+    )
+    .await;
+    let r = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(r["result"]["outcome"], "accepted", "{r}");
+    assert!(
+        r["result"]["payload"]["regions"][0]["confidence"].is_null(),
+        "{r}"
+    );
+    assert!(r["result"]["payload"]["confidence"].is_null(), "{r}");
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"modality-negotiate","device":1,"preference":{"sample_rate":16000,"channels":1}}),
+    )
+    .await;
+    let f = modality_reply(&mut ws, &mut seen).await;
+    assert_eq!(f["op"], "negotiate", "{f}");
+
+    // Speech: captions from the session's own transcript.
+    let sig = ce_audio_intel::synth::speechlike(5, 16_000, 0.3, 24_000);
+    send_pcm_paced(&mut ws, &sig, 16_000, true).await;
+    send_json(&mut ws, serde_json::json!({"type":"stop"})).await;
+    seen.extend(collect(&mut ws).await);
+    assert_eq!(seen.last().unwrap()["type"], "end");
+    if let Ok(path) = std::env::var("BRIDGE_MODALITY_SAMPLE_OUT") {
+        let lines: Vec<String> = seen.iter().map(|m| m.to_string()).collect();
+        std::fs::write(path, lines.join("\n")).unwrap();
+    }
+
+    let modality: Vec<&Value> = seen
+        .iter()
+        .filter(|m| m["type"] == "ce-event" && m["topic"] == "modality")
+        .collect();
+    let observation = |kind: &str| {
+        modality
+            .iter()
+            .filter(|m| m["kind"] == "observation" && m["data"]["payload"]["kind"] == kind)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let captions = observation("caption");
+    assert_eq!(captions.len(), 1, "finals only: {captions:?}");
+    assert_eq!(captions[0]["privacy"], "content");
+    assert_eq!(captions[0]["data"]["payload"]["status"], "final");
+    assert_eq!(captions[0]["data"]["payload"]["text"], "hello world again");
+    let ocr = observation("ocr");
+    assert_eq!(ocr.len(), 2, "{ocr:?}");
+    assert!(ocr.iter().all(|m| m["privacy"] == "content"));
+    let frames = observation("frame");
+    assert_eq!(frames.len(), 1, "the duplicate is not published again");
+    assert_eq!(frames[0]["privacy"], "operational");
+    assert!(
+        modality.iter().any(|m| m["kind"] == "capturing"
+            && m["data"]["modalities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|k| k == "audio")),
+        "the capture indicator shows the microphone"
+    );
+    let status = seen.iter().rev().find(|m| m["type"] == "status").unwrap();
+    assert_eq!(status["modality"]["generation"], 1, "{status}");
+    for m in &seen {
+        assert!(
+            !m.to_string().contains("Talktual browser microphone"),
+            "{m}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn routes_are_decided_reported_and_enforced() {
     let factory = FailsOnce(scripted(), Arc::new(AtomicBool::new(false)));

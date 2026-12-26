@@ -192,6 +192,8 @@ pub enum EventPayload {
     Memory(crate::memory::MemoryEvent),
     /// A routing or resilience event (Phase 12). Operational only.
     Route(crate::route::RouteEvent),
+    /// A modality, device, permission or caption event (Phase 13).
+    Modality(crate::modality::ModalityEvent),
 }
 
 impl EventPayload {
@@ -223,6 +225,7 @@ impl EventPayload {
             EventPayload::Conversation(_) => "conversation",
             EventPayload::Memory(_) => "memory",
             EventPayload::Route(_) => "route",
+            EventPayload::Modality(_) => "modality",
         }
     }
 
@@ -256,6 +259,7 @@ impl EventPayload {
             EventPayload::Conversation(_) => EventTopic::Conversation,
             EventPayload::Memory(_) => EventTopic::Memory,
             EventPayload::Route(_) => EventTopic::Route,
+            EventPayload::Modality(_) => EventTopic::Modality,
         }
     }
 }
@@ -296,6 +300,8 @@ pub enum EventTopic {
     Memory,
     /// Route decisions, circuits and fallbacks (Phase 12).
     Route,
+    /// Modalities, devices, permissions and captions (Phase 13).
+    Modality,
 }
 
 /// The envelope every event travels in.

@@ -68,6 +68,7 @@ the engine:
 
 | Panel | What you can check |
 |---|---|
+| Phase 13 · Modalities: devices, permissions, captions, frames | only if you turn on "Run modalities" (off by default; "Show captions while they change" adds partial captions). The capture indicator says what is capturing now and ends when the test ends. Each modality's health and permission: the microphone's permission comes from your consent and the browser and cannot be set here. Devices appear by a session id and the backend family, never by name. Captions come from this session's transcript (with speaker names when "Assemble the conversation" is on). No camera or text reader ships with the engine, so the camera is **simulated**: **Describe a camera**, then **You allow the camera** and **Platform allows it** (frames are refused until both have answered), **Describe frame N** sends a frame's size, format and time (never pixels), **Send it again** is ignored as a repeat, **Unplug the camera**, **Camera fails** and **Reconnect the camera** change its health alone, and **You deny it** blocks it. **Add a text reader**, type what it "saw" and **Read the last frame** to see the text placed on the frame. **Ask for 16 kHz mono** shows what the microphone would deliver. **Stop modalities** ends the indicator while your microphone keeps running |
 | Phase 11 · Memory, REWIND & sync | only if you turn on "Keep this session's memory" (off by default; choose what happens when it is full and how long records are kept). The engine keeps the session's transcripts, speakers and lifecycle events in the bridge's process memory (never on disk, never audio). When the test ends the session stays open so you can rewind it. The panel shows memory's state and counters; **Load timeline** lists every record in time order with its class and privacy class (no payloads); **Open cursor** then **Step** replays the session window by window, either as it happened (the text grows revision by revision) or as final text, with speaker names, the audio's media reference (`unavailable: not retained`), the clock map and gaps; **Back to start**, **Close cursor**. **Erase memory** or **Withdraw consent** erases it at once with a verified report; starting again or disconnecting erases it too |
 | Phase 10 · Conversation | who spoke when (switch "Assemble the conversation"). One microphone gives the engine no way to tell voices apart, and it does not analyse voices, so you say who is speaking: type a name before you start (it applies from the first audio), then type another and press **Speaking now** when someone else takes the microphone (or a name button to switch back, **Nobody known**, **Clear**). The panel shows the turns (speaker, start/end, regular/interruption/backchannel, open → paused → ended, provisional → confirmed boundaries), overlaps, the speaker segments with how each was attributed, and the counters. Names are what you type, not identities, and live only for this test session |
 | Phase 12 · Routing | which recognizer the engine chose and why (switch "Choose the recognizer by policy", off by default): the latest decision with the reasons per candidate, circuits, outcomes and counters. Type all three circuit numbers to use a circuit; they come from you as the host, the engine has none of its own. The bridge has one recognizer, so there is no fallback to see |
@@ -91,7 +92,10 @@ Things worth trying:
 * two people sharing the microphone: type "Alice", hold to talk, then
   type "Bob" and press **Speaking now** while still holding (two turns,
   the second starting where you switched); or start without a name
-  (segments stay unknown until you name someone).
+  (segments stay unknown until you name someone);
+* with "Run modalities" on: speak while the simulated camera is unplugged
+  or failing (audio and captions carry on; only visual frames degrade),
+  then deny the camera and try to describe a frame (refused).
 
 **5. Measure (optional).** To score the test, run the bridge yourself with
 the transcript log, read the sentences in
@@ -177,6 +181,24 @@ See [`src/protocol.rs`](src/protocol.rs):
   a policy that permits no registered recognizer refuses the start with
   `route.no_eligible_route`; `end` follows the outcome. The bridge
   registers one recognizer, so there is no other route to fall back to.
+* optional modalities (Phase 13, ADR-0039): `"modalities": <ModalityPolicy>`
+  in `start` (`enabled` from `audio`, `visual_frame`, `ocr`, `captions`;
+  `captions` `{partials, speakers}`; optional `limits`; unknown fields
+  are refused) starts them before capture opens; an invalid policy
+  refuses the start (`modality.invalid_policy`). Requests
+  `modality-status`, `modality-stop`, `modality-source` (`spec`),
+  `modality-source-state` (`source`, `state`), `modality-permission`
+  (`report`, visual frames only: the audio permission comes from consent
+  and the platform), `modality-submit` (`input`: frame metadata or an OCR
+  result, never pixels) and `modality-negotiate` (`device`, `preference`,
+  `channels`) answer `{"type":"modality","op":…,"result":…}` or a
+  non-fatal `error` (`bridge.no_modalities` when not asked for). Events
+  arrive as `ce-event`s with topic `modality` (OCR text and captions are
+  `content`); `status` gains `modality`. The audio device is shown by a
+  session id and the backend family `talktual-push`, never by name.
+  Without memory the session, and its modalities, close after `end` (and
+  on `abort`, the next `start` or socket close); their final events are
+  not forwarded, so a client ends its capture indicator there.
 
 ## Verify
 
