@@ -30,6 +30,7 @@ use ce_core::event::EventPayload;
 use ce_core::ids::{AudioStreamId, SessionId};
 use ce_core::intel::AnalysisEvent;
 use ce_core::observability::{Level, Observation};
+use ce_core::route::RouteDomain;
 use ce_core::speech::{
     AsrCapabilities, RecognitionConfig, RecognitionEndReason, RecognitionStatus, SegmentationMode,
     SpeechEvent,
@@ -42,6 +43,7 @@ use tokio::time::Instant;
 
 use super::Core;
 use super::pipeline::{Tagged, recognition_end, tagged_sender};
+use super::route::Observed;
 use crate::runtime::metrics::Metrics;
 use ce_core::orchestration::{StageEnd, StageKind};
 
@@ -169,6 +171,10 @@ impl Core {
         &self,
         cfg: &RecognitionConfig,
     ) -> CeResult<(Arc<dyn AsrFactory>, AsrCapabilities)> {
+        // Phase 12: under a route policy the router chooses.
+        if let Some(routed) = self.routed_recognizer(cfg) {
+            return routed;
+        }
         let found = match &cfg.adapter {
             Some(id) => self
                 .providers
@@ -201,6 +207,9 @@ impl Core {
         id: AudioStreamId,
         config: Option<RecognitionConfig>,
     ) -> CeResult<CommandOutcome> {
+        if let Some(routed) = self.route_recognition(id, config.as_ref()) {
+            return routed;
+        }
         let cfg = config.unwrap_or_else(|| self.config.speech.recognition.clone());
         cfg.validate()?;
         self.admit_worker_start(StageKind::Recognition)?;
@@ -316,6 +325,7 @@ impl Core {
     /// Stop recognizing a stream (the open utterance is finalized); waits
     /// (bounded) for the final status.
     pub(super) async fn stop_recognition(&mut self, id: AudioStreamId) -> CeResult<CommandOutcome> {
+        self.route_stopping(RouteDomain::Recognition, id);
         {
             let speech = self.speech_mut()?;
             match speech.running.get(&id) {
@@ -411,6 +421,7 @@ impl Core {
                         Observation::log(Level::Warn, "speech.failed").field("stream", stream),
                     );
                 }
+                let observed = Observed::speech(&event);
                 // Phase 5: transcripts are handed to the stream's semantic
                 // worker (non-blocking) before publication; when the
                 // recognition stops, the worker drains and ends.
@@ -420,6 +431,10 @@ impl Core {
                         self.forward_transcript(rev);
                         self.forward_transcript_to_translation(rev);
                     }
+                    // Phase 12: another recognizer takes over, so the
+                    // downstream workers go on.
+                    SpeechEvent::Stopped { .. }
+                        if self.route_continues(RouteDomain::Recognition, stream, generation) => {}
                     SpeechEvent::Stopped { .. } => {
                         self.transcripts_ended(stream);
                         self.transcripts_ended_for_translation(stream);
@@ -447,6 +462,7 @@ impl Core {
                     self.conversation_stream_ended(session, stream, id);
                 }
                 self.report_findings(stream, findings);
+                self.route_observed(RouteDomain::Recognition, stream, generation, observed, id);
             }
             SpeechSignal::Ended { stream, status } => {
                 let Some(speech) = self.speech.as_mut() else {
@@ -470,6 +486,12 @@ impl Core {
                         generation,
                         recognition_end(reason),
                         false,
+                    );
+                    self.route_worker_ended(
+                        RouteDomain::Recognition,
+                        stream,
+                        generation,
+                        reason.into(),
                     );
                 }
             }
@@ -524,6 +546,7 @@ impl Core {
             StageEnd::Stalled,
             false,
         );
+        self.route_worker_given_up(RouteDomain::Recognition, stream, generation, code);
     }
 
     /// Housekeeping: reap exited threads, detect load timeouts and stalls.

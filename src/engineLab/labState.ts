@@ -13,6 +13,8 @@
 //   Phase 11 — memory (opt-in): its status, the timeline, REWIND windows
 //             (transcripts rebuilt from memory, media references, clock
 //             maps, gaps) and erasure; memory events carry counts only
+//   Phase 12 — routing: which adapter was chosen and why, circuits,
+//             fallbacks and outcomes (no transcript text)
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -174,6 +176,55 @@ export interface MemorySlice {
   replayed: SpanLine[];
 }
 
+/** One routing decision (Phase 12). */
+export interface RouteDecisionLine {
+  id: number;
+  revision: number;
+  domain: string;
+  selected: string | null;
+  candidates: { adapter: string; eligible: boolean; reasons: string[] }[];
+  fallbackChain: string[];
+  snapshotAgeMs: number | null;
+  telemetryUnknown: boolean;
+}
+
+/** An adapter's circuit (latest state). */
+export interface CircuitLine {
+  domain: string;
+  adapter: string;
+  state: string;
+  /** Failures counted, the failure that opened it, or the probes left. */
+  detail: string;
+}
+
+export interface RouteOutcomeLine {
+  id: number;
+  domain: string;
+  result: string;
+  /** Failure class or what is missing, if anything. */
+  failure: string | null;
+  attempts: number;
+  history: string[];
+}
+
+export interface RouteSlice {
+  decisions: RouteDecisionLine[];
+  circuits: CircuitLine[];
+  outcomes: RouteOutcomeLine[];
+  fallbacks: { domain: string; from: string; to: string; reason: string }[];
+  limits: string[];
+  /** Counted from this session's events, and as the engine last reported. */
+  counted: Record<string, number>;
+  reported: Record<string, number>;
+  /**
+   * The larger of the two: events and snapshots count the same things, and
+   * either can be ahead of the other.
+   */
+  counters: Record<string, number>;
+  /** The engine's last `RouteStatus`. */
+  status: Json | null;
+}
+
 export interface LabState {
   connection: 'idle' | 'connecting' | 'connected' | 'error';
   error: string | null;
@@ -213,6 +264,8 @@ export interface LabState {
   conversationStatus: Json | null;
   // Phase 11
   memory: MemorySlice | null;
+  // Phase 12
+  routes: RouteSlice | null;
 }
 
 export const MAX_EVENTS = 200;
@@ -250,6 +303,7 @@ export const initialLabState: LabState = {
   conversation: null,
   conversationStatus: null,
   memory: null,
+  routes: null,
 };
 
 export const emptyConversation: ConversationSlice = {
@@ -496,6 +550,65 @@ function summarizeMemory(kind: string, d: Json): string {
   }
 }
 
+const emptyRoutes: RouteSlice = { decisions: [], circuits: [], outcomes: [], fallbacks: [], limits: [], counted: {}, reported: {}, counters: {}, status: null };
+
+const words = (v: unknown) => String(v ?? '').replace(/_/g, ' ');
+const wordList = (v: unknown) => (Array.isArray(v) ? v.map(words).join(', ') : '');
+
+function withCounts(r: RouteSlice, counted: Record<string, number>, reported: Record<string, number>): RouteSlice {
+  const counters = { ...reported };
+  for (const [name, n] of Object.entries(counted)) counters[name] = Math.max(n, counters[name] ?? 0);
+  return { ...r, counted, reported, counters };
+}
+
+function circuitLine(d: Json, circuit: Json): CircuitLine {
+  const c = circuit ?? {};
+  const detail = c.state === 'open' ? words(c.class) : c.state === 'half_open' ? `${c.probes_left} probe(s) left` : `${c.failures ?? 0} failure(s) in a row`;
+  return { domain: d.domain, adapter: d.adapter, state: words(c.state), detail };
+}
+
+function decisionLine(d: Json): RouteDecisionLine {
+  return {
+    id: d.id,
+    revision: d.revision ?? 0,
+    domain: d.domain,
+    selected: d.selected ?? null,
+    candidates: d.candidates ?? [],
+    fallbackChain: d.fallback_chain ?? [],
+    snapshotAgeMs: d.snapshot_age_ms ?? null,
+    telemetryUnknown: Boolean(d.telemetry_unknown),
+  };
+}
+
+function withDecisions(known: RouteDecisionLine[], more: RouteDecisionLine[]): RouteDecisionLine[] {
+  const fresh = more.filter((d) => !known.some((k) => k.id === d.id && k.revision === d.revision));
+  return [...fresh, ...known].sort((x, y) => y.id - x.id || y.revision - x.revision).slice(0, MAX_LINES);
+}
+
+const outcomeCounter: Record<string, string> = { success: 'succeeded', failure: 'failed' };
+
+/** Content-free summary of a route event. */
+function summarizeRoute(kind: string, d: Json): string {
+  switch (kind) {
+    case 'decided':
+      return `${d.domain} ${d.id}.${d.revision} → ${d.selected ?? 'no route'}`;
+    case 'fallback_used':
+      return `${d.domain}: ${d.from} → ${d.to} (${words(d.reason)})`;
+    case 'circuit_changed':
+      return `${d.domain} ${d.adapter}: ${words(d.from?.state)} → ${words(d.to?.state)}${d.class ? ` (${words(d.class)})` : ''}`;
+    case 'saturated':
+      return `${d.domain}: ${words(d.limit)} (${d.max})`;
+    case 'recovered':
+      return `${d.domain} ${d.adapter}`;
+    case 'rejected':
+      return `${d.domain}: ${wordList(d.reasons)}`;
+    case 'outcome':
+      return `${d.domain} ${d.id}: ${words(d.outcome?.result)} after ${d.attempts} attempt(s)`;
+    default:
+      return '';
+  }
+}
+
 /** The earliest of the slice's origin and the given engine times. */
 function originOf(m: MemorySlice, ...times: (number | null | undefined)[]): number | null {
   return times.reduce<number | null>((o, t) => earliest(o, t), m.origin);
@@ -593,10 +706,53 @@ export function memoryReplyReducer(m: MemorySlice, op: string, r: Json): MemoryS
   }
 }
 
+/** Fold one route event into the slice. */
+function routeReducer(r: RouteSlice, kind: string, d: Json): RouteSlice {
+  const count = (name: string) => withCounts(r, { ...r.counted, [name]: (r.counted[name] ?? 0) + 1 }, r.reported);
+  switch (kind) {
+    case 'decided':
+      return { ...count(d.selected ? 'decided' : 'rejected'), decisions: withDecisions(r.decisions, [decisionLine(d)]) };
+    case 'circuit_changed': {
+      const line = circuitLine(d, d.to);
+      const rest = r.circuits.filter((c) => c.domain !== line.domain || c.adapter !== line.adapter);
+      return { ...(d.to?.state === 'open' ? count('circuits_opened') : r), circuits: [...rest, line] };
+    }
+    case 'recovered':
+      return count('recovered');
+    case 'fallback_used':
+      return { ...count('fallbacks'), fallbacks: [{ domain: d.domain, from: d.from, to: d.to, reason: d.reason }, ...r.fallbacks].slice(0, MAX_LINES) };
+    case 'saturated':
+      return { ...count('saturated'), limits: Array.from(new Set([...r.limits, `${d.domain}: ${words(d.limit)} (${d.max})`])) };
+    case 'outcome': {
+      const o = d.outcome ?? {};
+      const line: RouteOutcomeLine = { id: d.id, domain: d.domain, result: o.result, failure: o.class ?? o.reason ?? null, attempts: d.attempts, history: d.route_history ?? [] };
+      return { ...count(outcomeCounter[o.result] ?? o.result), outcomes: [line, ...r.outcomes].slice(0, MAX_LINES) };
+    }
+    default:
+      return r;
+  }
+}
+
+/** Take over the engine's `RouteStatus`. */
+function withRouteStatus(s: LabState, status: Json): LabState {
+  if (!status) return s;
+  const r = s.routes ?? emptyRoutes;
+  return {
+    ...s,
+    routes: {
+      ...withCounts(r, r.counted, status.counters ?? {}),
+      decisions: withDecisions(r.decisions, (status.recent_decisions ?? []).map(decisionLine)),
+      circuits: (status.circuits ?? []).map((c: Json) => circuitLine(c, c.circuit)),
+      status: { policy: status.policy ?? null, governor: status.governor ?? null, descriptors: status.descriptors ?? [] },
+    },
+  };
+}
+
 /** One-line, content-free summary for the event log (no transcript text). */
 export function summarize(topic: string, kind: string, d: Json): string {
   if (topic === 'conversation') return summarizeConversation(kind, d);
   if (topic === 'memory') return summarizeMemory(kind, d);
+  if (topic === 'route') return summarizeRoute(kind, d);
   switch (kind) {
     case 'session_state_changed':
       return `${d.from} → ${d.to}`;
@@ -673,6 +829,10 @@ function ceEvent(s: LabState, m: Json, at: number): LabState {
   }
   if (m.topic === 'memory') {
     next.memory = memoryEventReducer(s.memory ?? emptyMemory, m.kind, d);
+    return next;
+  }
+  if (m.topic === 'route') {
+    next.routes = routeReducer(s.routes ?? emptyRoutes, m.kind, d);
     return next;
   }
   switch (m.kind) {
@@ -786,6 +946,7 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         conversation: null,
         conversationStatus: null,
         memory: a.memory ? emptyMemory : null,
+        routes: null,
       };
     case 'message': {
       const m = a.msg;
@@ -800,7 +961,7 @@ export function labReducer(s: LabState, a: LabAction): LabState {
           return ceEvent(s, m, a.at);
         case 'status':
           return {
-            ...s,
+            ...withRouteStatus(s, m.routes),
             audio: m.audio ?? s.audio,
             analysis: m.analysis ?? s.analysis,
             recognition: m.recognition ?? s.recognition,
@@ -811,6 +972,8 @@ export function labReducer(s: LabState, a: LabAction): LabState {
           };
         case 'memory':
           return s.memory ? { ...s, memory: memoryReplyReducer(s.memory, m.op, m.result) } : s;
+        case 'routes':
+          return withRouteStatus(s, m);
         case 'warning':
           return { ...s, warnings: [m.kind, ...s.warnings].slice(0, 10) };
         case 'error':

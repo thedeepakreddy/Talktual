@@ -190,6 +190,8 @@ pub enum EventPayload {
     Conversation(crate::conversation::ConversationEvent),
     /// A communication-memory event (Phase 11). Operational only.
     Memory(crate::memory::MemoryEvent),
+    /// A routing or resilience event (Phase 12). Operational only.
+    Route(crate::route::RouteEvent),
 }
 
 impl EventPayload {
@@ -220,6 +222,7 @@ impl EventPayload {
             EventPayload::Delivery(_) => "delivery",
             EventPayload::Conversation(_) => "conversation",
             EventPayload::Memory(_) => "memory",
+            EventPayload::Route(_) => "route",
         }
     }
 
@@ -252,6 +255,7 @@ impl EventPayload {
             EventPayload::Delivery(_) => EventTopic::Delivery,
             EventPayload::Conversation(_) => EventTopic::Conversation,
             EventPayload::Memory(_) => EventTopic::Memory,
+            EventPayload::Route(_) => EventTopic::Route,
         }
     }
 }
@@ -290,6 +294,8 @@ pub enum EventTopic {
     Conversation,
     /// Communication memory and REWIND (Phase 11).
     Memory,
+    /// Route decisions, circuits and fallbacks (Phase 12).
+    Route,
 }
 
 /// The envelope every event travels in.

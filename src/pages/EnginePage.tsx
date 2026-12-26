@@ -1,4 +1,4 @@
-// Engine Lab: test the Communication Engine phases (1–5, 10 and 11) from the browser.
+// Engine Lab: test the Communication Engine phases (1–5 and 10–12) from the browser.
 // Talks to the local Talktual ↔ CE bridge; the microphone is used only between
 // Start/hold and Stop/release, after the user has read what happens to it.
 
@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Page } from '../components/shell/AppShell';
 import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
 import { CE_BRIDGE_URL } from '../lib/config';
-import { useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type RevisionPolicy, type SpeakerChoice } from '../engineLab/useEngineLab';
+import { useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -546,7 +546,138 @@ function Phase11({ s, connected, controls }: { s: LabState; connected: boolean; 
   );
 }
 
-const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation', 'memory'] as const;
+/** Circuit numbers as typed; empty until the user, who is the host here, gives them. */
+interface CircuitInput {
+  failures: string;
+  cooldown: string;
+  probes: string;
+}
+
+/** A policy with the circuit only when all of its numbers were given. */
+function routePolicy(c: CircuitInput): RoutePolicyInput {
+  const [failure_threshold, cooldown_ms, half_open_probes] = [c.failures, c.cooldown, c.probes].map(Number);
+  const given = [failure_threshold, cooldown_ms, half_open_probes].every((n) => Number.isInteger(n) && n > 0);
+  return given ? { circuit: { failure_threshold, cooldown_ms, half_open_probes } } : {};
+}
+
+function Phase12({ s, circuit, setCircuit, onRefresh }: { s: LabState; circuit: CircuitInput; setCircuit: (c: CircuitInput) => void; onRefresh: () => void }) {
+  const r = s.routes;
+  const latest = r?.decisions[0];
+  const n = r?.counters ?? {};
+  const speech = r?.status?.governor?.domains?.find((d: Json) => d.domain === 'recognition');
+  const fields: [keyof CircuitInput, string][] = [
+    ['failures', 'Failures that open a circuit'],
+    ['cooldown', 'Cooldown (ms)'],
+    ['probes', 'Half-open probes'],
+  ];
+  return (
+    <Section title="Phase 12 · Routing: decisions, circuits, fallback">
+      <p className="py-3 text-label text-fg-muted">
+        Which recognizer the engine chose and why. Privacy and consent come before any preference. After repeated failures an adapter’s circuit opens: it is left out until a cooldown has passed, then tried again. The circuit numbers come from the host (here: what you type), not from the engine; without them there is no circuit. This bridge registers one recognizer, so there is nothing to fall back to.
+      </p>
+      <div className="grid gap-2 pb-3 sm:grid-cols-3">
+        {fields.map(([key, name]) => (
+          <label key={key} className="min-w-0">
+            <span className="text-label text-fg-subtle">{name}</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={circuit[key]}
+              disabled={s.running}
+              onChange={(e) => setCircuit({ ...circuit, [key]: e.target.value })}
+              placeholder="not set"
+              className="mt-1 h-11 w-full rounded-full bg-[var(--glass-top)] px-4 text-body text-fg outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-40"
+              aria-label={name}
+            />
+          </label>
+        ))}
+      </div>
+      {!r ? (
+        <p className="pb-3 text-body text-fg-subtle">Turn on “Choose the recognizer by policy” and start a test. Fill in all three numbers to use a circuit.</p>
+      ) : (
+        <>
+          {latest && (
+            <div className="py-2">
+              <p className="text-body text-fg">
+                <span className="font-[600]">{latest.selected ?? 'No route'}</span>
+                <span className="text-fg-muted">
+                  {' '}
+                  · {latest.domain}, decision {latest.id}.{latest.revision} · fallback: {latest.fallbackChain.length ? latest.fallbackChain.join(', ') : 'none'} · telemetry{' '}
+                  {latest.telemetryUnknown ? 'unknown or stale' : latest.snapshotAgeMs != null ? `${latest.snapshotAgeMs} ms old` : 'none'}
+                </span>
+              </p>
+              <ul className="pt-1 text-label text-fg-muted" aria-label="Latest decision">
+                {latest.candidates.map((c) => (
+                  <li key={c.adapter}>
+                    {c.adapter}: {c.eligible ? 'eligible' : 'left out'} ({c.reasons.map(label).join(', ')})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {r.circuits.length > 0 && (
+            <table className="w-full py-2 text-left text-label text-fg-muted" aria-label="Circuits">
+              <thead className="text-fg-subtle">
+                <tr>
+                  <th className="py-1 pr-3 font-[560]">Adapter</th>
+                  <th className="py-1 pr-3 font-[560]">Circuit</th>
+                  <th className="py-1 font-[560]">Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.circuits.map((c) => (
+                  <tr key={`${c.domain}-${c.adapter}`}>
+                    <td className="py-1 pr-3 text-fg">
+                      {c.adapter} ({c.domain})
+                    </td>
+                    <td className="py-1 pr-3">{c.state}</td>
+                    <td className="py-1">{c.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {r.fallbacks.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Fallbacks">
+              {r.fallbacks.slice(0, 6).map((f, i) => (
+                <li key={`${r.fallbacks.length - i}`}>
+                  {f.from} → {f.to} ({f.domain}, {label(f.reason)})
+                </li>
+              ))}
+            </ul>
+          )}
+          {r.outcomes.length > 0 && (
+            <ul className="py-2 text-label text-fg-muted" aria-label="Route outcomes">
+              {r.outcomes.slice(0, 6).map((o) => (
+                <li key={o.id}>
+                  Decision {o.id}: {label(o.result)}
+                  {o.failure ? ` (${label(o.failure)})` : ''} · {o.attempts} attempt(s) · {o.history.join(' → ')}
+                </li>
+              ))}
+            </ul>
+          )}
+          {r.limits.length > 0 && <p className="pb-2 text-label text-fg-muted">Limits reached: {r.limits.join(', ')}</p>}
+        </>
+      )}
+      <Grid>
+        <Stat label="Decided / refused" value={r ? `${n.decided ?? 0} / ${n.rejected ?? 0}` : null} />
+        <Stat label="Fallbacks" value={r ? (n.fallbacks ?? 0) : null} />
+        <Stat label="Circuits opened / recovered" value={r ? `${n.circuits_opened ?? 0} / ${n.recovered ?? 0}` : null} />
+        <Stat label="Succeeded / partial / failed" value={r ? `${n.succeeded ?? 0} / ${n.partial ?? 0} / ${n.failed ?? 0}` : null} />
+        <Stat label="Cancelled / past deadline" value={r ? `${n.cancelled ?? 0} / ${n.deadline_exceeded ?? 0}` : null} />
+        <Stat label="Recognizer workers / limit" value={speech ? `${speech.workers} / ${speech.worker_limit}` : null} />
+      </Grid>
+      <div className="flex flex-wrap gap-2 pb-4">
+        <Button size="md" variant="ghost" disabled={!s.running} onClick={onRefresh}>
+          Refresh routing
+        </Button>
+      </div>
+    </Section>
+  );
+}
+
+const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation', 'memory', 'route'] as const;
 type Topic = (typeof TOPICS)[number];
 
 function EventLog({ s }: { s: LabState }) {
@@ -592,6 +723,8 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const [keepMemory, setKeepMemory] = useState(false);
   const [onFull, setOnFull] = useState<MemoryOptions['onFull']>('stop');
   const [keepFor, setKeepFor] = useState<'session' | '60000'>('session');
+  const [routing, setRouting] = useState(false);
+  const [circuit, setCircuit] = useState<CircuitInput>({ failures: '', cooldown: '', probes: '' });
   const connected = s.connection === 'connected';
   const english = language.code.toLowerCase().startsWith('en');
   const startOpts = {
@@ -602,10 +735,11 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
     conversation,
     speaker: conversation && validLabel(speaker) ? speaker.trim() : undefined,
     memory: keepMemory ? { onFull, boundedMs: keepFor === 'session' ? null : Number(keepFor) } : undefined,
+    routes: routing ? routePolicy(circuit) : undefined,
   };
 
   return (
-    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, conversation assembly, and memory with rewind.">
+    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, conversation assembly, memory with rewind, and routing.">
       <Section title="Bridge">
         <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1">
@@ -706,6 +840,13 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
             />
           </div>
         )}
+        <Switch
+          label="Choose the recognizer by policy (Phase 12)"
+          description="Shows each routing decision, circuits and outcomes. Off: the engine takes the first registered recognizer, as before."
+          checked={routing}
+          disabled={s.running}
+          onChange={setRouting}
+        />
         <p className="py-3 text-label text-fg-muted">
           Your microphone is used only while you hold the button (or between Start and Stop). Audio goes to the bridge on this computer, which transcribes it with an on-device English model. Nothing is stored unless you keep this session’s memory (in the bridge’s memory, erased with the session) or the bridge was started with <code>--log-finals</code>.
         </p>
@@ -746,6 +887,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
 
       <Phase11 s={s} connected={connected} controls={lab.memory} />
       <Phase10 s={s} name={speaker} setName={setSpeaker} onAssert={lab.assertSpeaker} />
+      <Phase12 s={s} circuit={circuit} setCircuit={setCircuit} onRefresh={lab.requestRoutes} />
       <Phase5 s={s} onConfirm={lab.confirm} onResetContext={lab.resetContext} />
       <Phase4 s={s} />
       <Phase3 s={s} />

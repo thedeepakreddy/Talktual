@@ -29,6 +29,7 @@ use ce_core::ErrorCategory;
 use ce_core::conversation::{AssertionSource, SpeakerAssertion};
 use ce_core::memory::MemoryPolicy;
 use ce_core::privacy::RetentionPolicy;
+use ce_core::route::{RouteDomain, RouteEvent, RoutePolicy};
 use ce_core::semantic::SemanticEvent;
 use ce_core::speech::{
     LanguageDecision, RecognitionConfig, RevisionStatus, SegmentationMode, SpeechEvent,
@@ -213,7 +214,7 @@ impl Bridge {
                                 "this connection is already recognizing",
                                 false,
                             )],
-                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, memory }) => {
+                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, memory, routes }) => {
                                 match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
                                     Err(e) => vec![error(e.code(), &e.to_string(), true)],
                                     Ok(_) if speaker.is_some() && !conversation => vec![error(
@@ -229,6 +230,7 @@ impl Bridge {
                                         session.initial_speaker = label;
                                         session.memory = memory.is_some();
                                         session.memory_policy = memory;
+                                        session.routes = routes;
                                         self.begin(&mut session, &lang, sample_rate, segmentation).await
                                     }
                                 }
@@ -272,6 +274,13 @@ impl Bridge {
                             | ClientMsg::RewindClose { .. }
                             | ClientMsg::MemoryErase
                             | ClientMsg::MemoryRevoke)) => self.memory(&session, m).await,
+                            Ok(ClientMsg::Routes) => match session.session {
+                                Some(id) => match self.engine.route_status(id).await {
+                                    Ok(status) => vec![ServerMsg::Routes(Box::new(status))],
+                                    Err(e) => vec![error(e.code(), &e.to_string(), false)],
+                                },
+                                None => vec![error("bridge.not_started", "no session is running", false)],
+                            },
                             Ok(ClientMsg::Stop) => {
                                 if let Some(id) = session.stream {
                                     session.stop_at = Some(std::time::Instant::now());
@@ -320,7 +329,7 @@ impl Bridge {
                         // Recognition has ended: everything it published is
                         // assembled, so stop the conversation; its final
                         // events precede `end`.
-                        if session.speech_ended && session.conversation && !session.conversation_stopping {
+                        if session.recognized() && session.conversation && !session.conversation_stopping {
                             session.conversation_stopping = true;
                             let stopped = match session.session {
                                 Some(sid) => self.engine.stop_conversation(sid).await.is_ok(),
@@ -447,6 +456,12 @@ impl Bridge {
                 )
                 .await?;
             self.engine.start_memory(info.id, *policy).await?;
+        }
+        if let Some(policy) = &s.routes {
+            // Phase 12: in force before the recognizer is chosen.
+            self.engine
+                .set_route_policy(Some(info.id), Some(policy.as_ref().clone()))
+                .await?;
         }
         let request = StreamRequest {
             format: FormatPreference {
@@ -603,6 +618,12 @@ impl Bridge {
                 s.conversation_ended = true;
                 s.finish()
             }
+            EventPayload::Route(RouteEvent::Outcome(o))
+                if o.stream == stream && o.domain == RouteDomain::Recognition =>
+            {
+                s.route_ended = true;
+                s.finish()
+            }
             _ => Vec::new(),
         }
     }
@@ -640,6 +661,10 @@ impl Bridge {
             },
             memory: match (s.memory, s.session) {
                 (true, Some(sid)) => to_json(&self.engine.memory_status(sid).await.ok()),
+                _ => serde_json::Value::Null,
+            },
+            routes: match (&s.routes, s.session) {
+                (Some(_), Some(sid)) => to_json(&self.engine.route_status(sid).await.ok()),
                 _ => serde_json::Value::Null,
             },
             metrics: to_json(&self.engine.metrics()),
@@ -815,6 +840,7 @@ impl Bridge {
         s.semantic_ended = false;
         s.conversation_stopping = false;
         s.conversation_ended = false;
+        s.route_ended = false;
         if let Some(id) = s.session.take() {
             let _ = self.engine.close_session(id).await;
         }
@@ -841,16 +867,24 @@ struct Session {
     semantic_ended: bool,
     conversation_stopping: bool,
     conversation_ended: bool,
+    routes: Option<Box<RoutePolicy>>,
+    route_ended: bool,
     utterance_at: Option<std::time::Instant>,
     first_partial_ms: Option<u64>,
     stop_at: Option<std::time::Instant>,
 }
 
 impl Session {
+    /// Recognition has ended; with a route policy, once its outcome says
+    /// that no other recognizer follows.
+    fn recognized(&self) -> bool {
+        self.speech_ended && (self.routes.is_none() || self.route_ended)
+    }
+
     /// `end` once recognition, interpretation (if any) and conversation
     /// assembly (if any) have all finished.
     fn finish(&self) -> Vec<ServerMsg> {
-        let done = self.speech_ended
+        let done = self.recognized()
             && (!self.semantics || self.semantic_ended)
             && (!self.conversation || self.conversation_ended);
         if done {
@@ -880,6 +914,7 @@ fn ce_event(env: &EventEnvelope) -> ServerMsg {
         "semantic_event",
         "conversation_event",
         "memory_event",
+        "route_event",
     ]
     .iter()
     .find_map(|k| data.get(*k).and_then(|v| v.as_str()))

@@ -26,6 +26,13 @@ export interface StartOptions {
   speaker?: string;
   /** Phase 11: keep this session's memory (the user's opt-in). */
   memory?: MemoryOptions;
+  /** Phase 12: route policy of the session (the engine's `RoutePolicy`). Absent: no routing. */
+  routes?: RoutePolicyInput;
+}
+
+/** Phase 12: the part of the engine's `RoutePolicy` this page can fill in. */
+export interface RoutePolicyInput {
+  circuit?: { failure_threshold: number; cooldown_ms: number; half_open_probes: number };
 }
 
 /** Phase 11: the host's memory decisions. */
@@ -78,6 +85,8 @@ export interface EngineLab {
   start(opts: StartOptions): Promise<void>;
   /** Phase 10: say who speaks on this microphone from now on. */
   assertSpeaker(choice: SpeakerChoice): void;
+  /** Phase 12: ask for the session's routing now. */
+  requestRoutes(): void;
   /** Phase 5: clear the semantic context. */
   resetContext(): void;
   /** Phase 5: record that the user confirmed an observation. */
@@ -169,7 +178,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   }, [stopCapture]);
 
   const start = useCallback(
-    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory }: StartOptions) => {
+    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory, routes }: StartOptions) => {
       if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
       memoryAsked.current = Boolean(memory);
       dispatch({ type: 'session-start', memory: Boolean(memory) });
@@ -199,6 +208,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         conversation,
         ...(conversation && speaker ? { speaker } : {}),
         ...(memory ? { memory: memoryPolicy(memory, { semantics, conversation }) } : {}),
+        ...(routes ? { routes } : {}),
       });
       // Flush what was captured while the bridge was getting ready.
       const flush = () => {
@@ -235,6 +245,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
     (c: SpeakerChoice) => send('label' in c ? { type: 'speaker', label: c.label } : 'unknown' in c ? { type: 'speaker', unknown: true } : { type: 'speaker' }),
     [send]
   );
+  const requestRoutes = useCallback(() => send({ type: 'routes' }), [send]);
 
   const memory = useMemo<MemoryControls>(
     () => ({
@@ -259,5 +270,5 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
     ws.current?.close();
   }, []);
 
-  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory };
+  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory, requestRoutes };
 }

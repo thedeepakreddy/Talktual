@@ -194,7 +194,7 @@ Phase 15 traceability matrix.
 | 9 | verified, closure proposed (owner acceptance pending) | `PHASE9_AUDIT.md`, `PHASE9_CLOSURE.md` |
 | 10 | implemented, verified (not certified; owner acceptance pending) | `phase-10-report.md`, ADR-0036; `verify.sh` exit 0 (1 623 / 0 / 14), MSRV 1.85 ok |
 | 11 | implemented, verified (not certified; owner acceptance pending) | `phase-11-report.md`, ADR-0037; `verify.sh` exit 0 (1 730 / 0 / 14), MSRV 1.85 ok; the Rewind page part of R013 is deferred to D-14 |
-| 12 | not-started; brief for an optional parallel session in `PHASE12_HANDOFF.md` (integration and the ledger stay with the main session) | |
+| 12 | implemented by the parallel session from `PHASE12_HANDOFF.md`, integrated and re-verified on the merged tree (not certified; owner acceptance pending; owner unknowns U-1..U-10) | `phase-12-report.md`, ADR-0038; merged-tree `verify.sh` exit 0 (1 972 / 0 / 14), cross-target checks run, MSRV 1.85 ok |
 | 13 | not-started | |
 | 14 | not-started | |
 | 15 | not-started | |

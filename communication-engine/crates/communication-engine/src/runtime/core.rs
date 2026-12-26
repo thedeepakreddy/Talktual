@@ -40,6 +40,7 @@ mod delivery;
 mod intel;
 mod memory;
 mod pipeline;
+mod route;
 mod semantic;
 mod speech;
 mod translation;
@@ -63,6 +64,7 @@ use memory::MemoryState;
 #[cfg(feature = "test-hooks")]
 pub(crate) use pipeline::TestHook;
 use pipeline::{Pipelines, Tagged};
+use route::RouteState;
 pub(crate) use semantic::SemanticProviders;
 use semantic::{SEMANTIC_SIGNAL_CAPACITY, SemanticState};
 pub(crate) use speech::SpeechProviders;
@@ -208,6 +210,7 @@ pub(crate) struct Core {
     delivery_providers: DeliveryProviders,
     conversations: ConversationState,
     memory: MemoryState,
+    routes: RouteState,
 }
 
 pub(super) async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -313,6 +316,7 @@ impl Core {
         Self {
             conversations: ConversationState::default(),
             memory: MemoryState::default(),
+            routes: RouteState::default(),
             delivery,
             delivery_rx,
             delivery_providers: deps.delivery,
@@ -428,6 +432,7 @@ impl Core {
                 self.translation_housekeeping();
                 self.intel_housekeeping();
                 self.memory_housekeeping();
+                self.route_housekeeping();
                 self.audio_housekeeping().await;
             }
         }
@@ -946,6 +951,7 @@ impl Core {
                         .field("command_id", envelope.id),
                 );
                 let is_shutdown = matches!(envelope.command, Command::Shutdown);
+                self.routes.begin_command(&envelope.command);
                 let result = match envelope.command.validate() {
                     Err(e) => Err(e),
                     Ok(()) => match envelope.command {
@@ -1102,6 +1108,11 @@ impl Core {
                             self.close_rewind(session_id, cursor)
                         }
                         Command::EraseMemory { session_id } => self.erase_memory(session_id),
+                        Command::SetRoutePolicy { session_id, policy } => {
+                            self.set_route_policy(session_id, policy.map(|p| *p))
+                        }
+                        Command::QueryRoutes { session_id } => self.query_routes(session_id),
+                        Command::ListRouteCapabilities => Ok(self.list_route_capabilities()),
                         _ => Err(CeError::invalid_input(
                             "command.unsupported",
                             "command not supported by this runtime",
@@ -1109,6 +1120,7 @@ impl Core {
                     },
                 };
                 self.current_correlation = None;
+                self.routes.end_command();
                 let _ = reply.send(result);
                 is_shutdown
             }
@@ -1418,6 +1430,7 @@ impl Core {
 
     async fn close_session(&mut self, id: SessionId) -> CeResult<CommandOutcome> {
         self.set_session_state(id, SessionState::Closing)?;
+        self.routes_stopping(Some(id));
         // End the session's recognitions (final transcripts), then its
         // analyses (their final events belong to the session), then release
         // its audio devices.
@@ -1446,6 +1459,7 @@ impl Core {
             Some(id),
             ce_core::conversation::ConversationEndReason::SessionClosed,
         );
+        self.routes_ended(Some(id));
         // Speech outputs stop before their playback streams close: live
         // deliveries are cancelled, never left playing.
         self.stop_all_speech_outputs(
@@ -1572,6 +1586,7 @@ impl Core {
         let _ = self.set_runtime_state(RuntimeState::Stopping);
         self.emit(EventPayload::RuntimeStopping { reason }, None);
 
+        self.routes_stopping(None);
         // Recognitions end first (final transcripts), then analyses, with an
         // explicit Shutdown reason.
         self.pipelines_teardown_begin(None);
@@ -1590,6 +1605,7 @@ impl Core {
         self.stop_all_translations(None, TranslationEndReason::Shutdown, deadline)
             .await;
         self.stop_conversations(None, ce_core::conversation::ConversationEndReason::Shutdown);
+        self.routes_ended(None);
         self.stop_all_speech_outputs(None, ce_core::delivery::OutputEndReason::Shutdown, deadline)
             .await;
         self.stop_analyses(None, ce_core::intel::AnalysisEndReason::Shutdown, deadline)

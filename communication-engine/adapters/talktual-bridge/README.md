@@ -70,6 +70,7 @@ the engine:
 |---|---|
 | Phase 11 · Memory, REWIND & sync | only if you turn on "Keep this session's memory" (off by default; choose what happens when it is full and how long records are kept). The engine keeps the session's transcripts, speakers and lifecycle events in the bridge's process memory (never on disk, never audio). When the test ends the session stays open so you can rewind it. The panel shows memory's state and counters; **Load timeline** lists every record in time order with its class and privacy class (no payloads); **Open cursor** then **Step** replays the session window by window, either as it happened (the text grows revision by revision) or as final text, with speaker names, the audio's media reference (`unavailable: not retained`), the clock map and gaps; **Back to start**, **Close cursor**. **Erase memory** or **Withdraw consent** erases it at once with a verified report; starting again or disconnecting erases it too |
 | Phase 10 · Conversation | who spoke when (switch "Assemble the conversation"). One microphone gives the engine no way to tell voices apart, and it does not analyse voices, so you say who is speaking: type a name before you start (it applies from the first audio), then type another and press **Speaking now** when someone else takes the microphone (or a name button to switch back, **Nobody known**, **Clear**). The panel shows the turns (speaker, start/end, regular/interruption/backchannel, open → paused → ended, provisional → confirmed boundaries), overlaps, the speaker segments with how each was attributed, and the counters. Names are what you type, not identities, and live only for this test session |
+| Phase 12 · Routing | which recognizer the engine chose and why (switch "Choose the recognizer by policy", off by default): the latest decision with the reasons per candidate, circuits, outcomes and counters. Type all three circuit numbers to use a circuit; they come from you as the host, the engine has none of its own. The bridge has one recognizer, so there is no fallback to see |
 | Phase 5 · Semantic & contextual interpretation | observations from the on-device rule adapter (switch "Interpret meaning"): numbers, quantities, money, times, dates, durations, digit sequences; references such as "it" or "then" resolved against this session's context, or left ambiguous/unresolved; the utterance's act (question, request, …) or an abstention. Each shows its status (provisional → stable → final, or retracted), epistemic kind, certainty, version and source revision. **Confirm** marks an entity as user-confirmed; **Clear context** empties the session context |
 | Phase 4 · Speech recognition & language | the live transcript (committed text in bold, provisional tail muted); finals with reason, revision count, audio length and utterance language; latency percentiles, mode, drops; stream language; recognizer capabilities. **Reset recognizer** and **Abort** exercise cancellation |
 | Phase 3 · Audio intelligence | voice activity, level, SNR, noise floor, usability and reasons, active conditions, closed segments (toggle with "Run audio intelligence") |
@@ -166,6 +167,16 @@ See [`src/protocol.rs`](src/protocol.rs):
   `memory-revoke` answer `{"type":"memory","op":…,"result":…}` or a
   non-fatal `error`; memory events arrive as `ce-event`s with topic
   `memory` (counts only, never content); `status` gains `memory`.
+* optional routing (Phase 12): `"routes": {…}` in `start` is a CE
+  `RoutePolicy` for the session, in force before the recognizer starts,
+  e.g. `{"prefer":["ce.asr.sherpa-zipformer"],"circuit":{"failure_threshold":3,"cooldown_ms":5000,"half_open_probes":1}}`
+  (example numbers are *local-development values*; the engine and the
+  bridge have no defaults for them). Decisions, circuit changes and the
+  outcome arrive as `ce-event`s with topic `route`; `status` gains
+  `routes`; `{"type":"routes"}` replies with the session's `RouteStatus`;
+  a policy that permits no registered recognizer refuses the start with
+  `route.no_eligible_route`; `end` follows the outcome. The bridge
+  registers one recognizer, so there is no other route to fall back to.
 
 ## Verify
 

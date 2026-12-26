@@ -19,6 +19,11 @@ with synthetic events, the fake audio backend and the bridge's scripted
 recognizer only. Memory is in-process (no disk persistence, no audio
 retained; see ADR-0037 and
 [the Phase 11 report](docs/phases/phase-11-report.md)).
+Phase 12 routing, circuits and fallback is implemented and verified with
+scripted and failing test adapters and the bridge's scripted recognizer
+only. It is off without a `RoutePolicy`, and every threshold comes from
+the host (see ADR-0038 and
+[the Phase 12 report](docs/phases/phase-12-report.md)).
 See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),
@@ -145,6 +150,24 @@ Phase 11 adds `ce-memory` and an inline memory stage in the runtime core
   mismatch, index rebuild, revocation and verified erasure (the engine
   implements `DataErasure`). Memory lives in the engine process only.
 
+Phase 12 adds `ce-route` and an inline routing stage in the runtime core
+(see ADR-0038):
+* off by default: without a `RoutePolicy` adapter selection, events and
+  errors are those of the earlier phases;
+* a host default and per-session policies that may tighten but never
+  loosen privacy rules and bounds;
+* a deterministic router: privacy, consent, capability, circuit and budget
+  filter (every broken rule is reported); an explicit choice, preference
+  and registration order only order what is left. Load never reorders;
+* a governor that reads existing telemetry only (no CPU, GPU, memory or
+  thermal estimates); stale or missing telemetry never widens admission;
+* engine-wide circuits per adapter and domain, and fallback between
+  workers only before anything was published. All numbers come from the
+  host; the engine has none;
+* route events, status and refusals carry no content (`Operational`);
+  `redact_providers` hides adapter ids in them. Memory does not record
+  them.
+
 ## 1. Crates and dependency direction
 
 ```
@@ -154,7 +177,12 @@ Phase 11 adds `ce-memory` and an inline memory stage in the runtime core
   SDKs,     │  EventSubscription         │  feature `tracing`: TracingSink
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
-                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`, `memory`
+                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`, `memory`, `route`
+            ┌─────────────▼──────────────┐
+            │ ce-route (Phase 12)        │  policy merge, router, governor,
+            │                            │  circuits, retry schedule (pure,
+            │                            │  injected time; deps: ce-core only)
+            └────────────────────────────┘
             ┌─────────────▼──────────────┐
             │ ce-memory (Phase 11)       │  journal, timeline index, transcript
             │                            │  revision store, sync map, REWIND,
@@ -292,6 +320,9 @@ engine.start_memory(session, policy).await?;            // Phase 11: needs Reten
 engine.query_timeline(session, query).await?;           // Phase 11: records in (event time, sequence) order
 engine.open_rewind(session, request).await?;            // Phase 11: then step_rewind / seek_rewind / close_rewind
 engine.erase_memory(session).await?;                    // Phase 11: verified erasure (also on revoke and session close)
+engine.set_route_policy(Some(session), Some(policy)).await?; // Phase 12: `None` session = host default; `None` policy clears
+engine.route_status(session).await?;                    // Phase 12: decisions, circuits, counters, telemetry age
+engine.capability_descriptors().await?;                 // Phase 12: what each registered adapter declares
 engine.execute(Command::…).await?;                      // typed, serializable commands
 engine.shutdown().await?;                               // bounded, reports per module
 ```

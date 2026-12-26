@@ -15,7 +15,7 @@ use ce_core::translation::TranslationEvent;
 /// The memory class of an event, or `None` when memory never records it.
 ///
 /// Memory's own events, runtime, module, health, diagnostics, analysis,
-/// orchestration and delivery events are never recorded. Speech queue
+/// orchestration, routing and delivery events are never recorded. Speech queue
 /// pressure is diagnostic and is not recorded either.
 pub fn classify(payload: &EventPayload) -> Option<MemoryClass> {
     match payload {

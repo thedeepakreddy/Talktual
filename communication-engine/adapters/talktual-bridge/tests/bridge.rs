@@ -5,11 +5,13 @@
 //!   synthetic TTS fixtures; run with `cargo test -- --ignored`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use ce_core::speech::{LanguageSupport, LanguageTag};
-use ce_speech::AsrFactory;
+use ce_core::error::{CeError, ErrorCategory};
+use ce_core::speech::{AsrCapabilities, LanguageHint, LanguageSupport, LanguageTag};
 use ce_speech::fake::{ScriptedFactory, UtteranceScript};
+use ce_speech::{AdapterHypothesis, AsrAdapter, AsrFactory, LoadOutcome};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use talktual_bridge::{Bridge, BridgeConfig};
@@ -866,6 +868,152 @@ async fn memory_records_the_session_and_rewinds_it_after_the_end() {
     if let Ok(path) = std::env::var("BRIDGE_MEMORY_SAMPLE_OUT") {
         let lines: Vec<String> = part1.iter().chain(&seen).map(|m| m.to_string()).collect();
         std::fs::write(path, lines.join("\n")).unwrap();
+    }
+}
+
+/// The scripted recognizer; its first model load fails.
+struct FailsOnce(ScriptedFactory, Arc<AtomicBool>);
+
+struct FailsOnceAdapter(Box<dyn AsrAdapter>, Arc<AtomicBool>);
+
+impl AsrFactory for FailsOnce {
+    fn capabilities(&self) -> AsrCapabilities {
+        self.0.capabilities()
+    }
+    fn create(&self) -> Result<Box<dyn AsrAdapter>, CeError> {
+        Ok(Box::new(FailsOnceAdapter(self.0.create()?, self.1.clone())))
+    }
+}
+
+impl AsrAdapter for FailsOnceAdapter {
+    fn load(&mut self) -> Result<LoadOutcome, CeError> {
+        if !self.1.swap(true, Ordering::SeqCst) {
+            return Err(CeError::new(
+                ErrorCategory::Provider,
+                "speech.scripted_load",
+                "scripted load failure",
+            ));
+        }
+        self.0.load()
+    }
+    fn begin(&mut self, utterance: u64, language: &LanguageHint) -> Result<(), CeError> {
+        self.0.begin(utterance, language)
+    }
+    fn accept(&mut self, samples: &[f32]) -> Result<Option<AdapterHypothesis>, CeError> {
+        self.0.accept(samples)
+    }
+    fn finalize(&mut self) -> Result<AdapterHypothesis, CeError> {
+        self.0.finalize()
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+}
+
+/// Phase 12: two sessions on one connection. In the first the recognizer
+/// does not load and its circuit opens; in the second it recovers. All
+/// circuit values are local-development values of this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn routes_are_decided_reported_and_enforced() {
+    let factory = FailsOnce(scripted(), Arc::new(AtomicBool::new(false)));
+    let (url, _b) = serve(factory).await;
+    let mut ws = connect(&url, Some("http://localhost:5173")).await.unwrap();
+    send_json(&mut ws, serde_json::json!({"type":"routes"})).await;
+    assert_eq!(ready(&mut ws).await["code"], "bridge.not_started");
+    // A policy that permits nothing refuses the session.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"routes":{"permitted":[]}}),
+    )
+    .await;
+    let e = ready(&mut ws).await;
+    assert_eq!(e["code"], "route.no_eligible_route", "{e}");
+    assert_eq!(e["fatal"], true);
+    // A policy the engine does not know is not guessed at.
+    send_json(
+        &mut ws,
+        serde_json::json!({"type":"start","lang":"en","sampleRate":16000,"routes":{"cheapest":true}}),
+    )
+    .await;
+    assert_eq!(ready(&mut ws).await["code"], "bridge.bad_message");
+
+    let start = serde_json::json!({
+        "type":"start","lang":"en","sampleRate":16000,"diagnostics":true,
+        "routes":{
+            "prefer":["ce.asr.scripted"],
+            "circuit":{"failure_threshold":1,"cooldown_ms":10,"half_open_probes":1}
+        }
+    });
+    send_json(&mut ws, start.clone()).await;
+    let failed = collect(&mut ws).await;
+    // Longer than the cooldown: the next start may probe the recognizer.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    send_json(&mut ws, start).await;
+    let sig = ce_audio_intel::synth::speechlike(5, 16_000, 0.3, 24_000);
+    send_pcm_paced(&mut ws, &sig, 16_000, true).await;
+    send_json(&mut ws, serde_json::json!({"type":"routes"})).await;
+    send_json(&mut ws, serde_json::json!({"type":"stop"})).await;
+    let recovered = collect(&mut ws).await;
+    if let Ok(path) = std::env::var("BRIDGE_ROUTE_SAMPLE_OUT") {
+        let lines: Vec<String> = failed
+            .iter()
+            .chain(&recovered)
+            .map(|m| m.to_string())
+            .collect();
+        std::fs::write(path, lines.join("\n")).unwrap();
+    }
+
+    let route_kinds = |msgs: &[Value]| -> Vec<String> {
+        msgs.iter()
+            .filter(|m| m["type"] == "ce-event" && m["topic"] == "route")
+            .inspect(|m| assert_eq!(m["privacy"], "operational"))
+            .map(|m| m["kind"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // The outcome precedes `end`.
+    assert_eq!(
+        route_kinds(&failed),
+        ["decided", "circuit_changed", "outcome"]
+    );
+    assert_eq!(failed.last().unwrap()["type"], "end");
+    assert_eq!(
+        route_kinds(&recovered),
+        [
+            "decided",
+            "circuit_changed",
+            "circuit_changed",
+            "recovered",
+            "outcome"
+        ]
+    );
+    assert_eq!(recovered.last().unwrap()["type"], "end");
+    let outcome = |msgs: &[Value]| {
+        msgs.iter()
+            .find(|m| m["kind"] == "outcome")
+            .map(|m| m["data"]["outcome"]["result"].clone())
+            .unwrap()
+    };
+    assert_eq!(outcome(&failed), "failure");
+    assert_eq!(outcome(&recovered), "success");
+
+    let reply = recovered.iter().find(|m| m["type"] == "routes").unwrap();
+    assert_eq!(reply["policy"]["prefer"][0], "ce.asr.scripted");
+    assert_eq!(reply["recent_decisions"][0]["selected"], "ce.asr.scripted");
+    assert_eq!(reply["counters"]["recovered"], 1);
+    let status = recovered
+        .iter()
+        .rev()
+        .find(|m| m["type"] == "status")
+        .unwrap();
+    assert_eq!(
+        status["routes"]["circuits"][0]["adapter"],
+        "ce.asr.scripted"
+    );
+    // What was said is never part of routing.
+    for m in failed.iter().chain(&recovered) {
+        if m["topic"] == "route" || m["type"] == "routes" {
+            assert!(!m.to_string().contains("hello"), "{m}");
+        }
     }
 }
 

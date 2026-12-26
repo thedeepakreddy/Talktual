@@ -53,11 +53,20 @@
 //! `{"type":"memory-revoke"}` withdraws the consent: memory is erased at
 //! once and stays unavailable for the session. Memory events arrive as
 //! `ce-event`s with topic `memory`; `status` gains `memory`.
+//! Phase 12 (optional): `"routes": {…}` in `start` is a CE `RoutePolicy`
+//! (snake_case fields, unknown ones refused), applied to the session before
+//! the recognizer starts. Its events arrive as `ce-event`s with topic
+//! `route` when diagnostics are on, `status` gains `routes`, and `end`
+//! follows the route's outcome. `{"type":"routes"}` replies
+//! `{"type":"routes", …RouteStatus}` for a running session. The bridge adds
+//! no circuit, retry or budget values of its own: what `routes` does not
+//! set does not apply.
 //!
 //! Text is the recognizer's own output (the sherpa-onnx model emits
 //! upper-case words without punctuation); presentation is the client's job.
 
 use ce_core::memory::{CursorId, MemoryPolicy, RewindRequest, StepRequest, TimelineQuery};
+use ce_core::route::{RoutePolicy, RouteStatus};
 use ce_core::time::MonotonicTime;
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +119,9 @@ pub enum ClientMsg {
         /// 11). Its presence is the user's `Retention` consent.
         #[serde(default)]
         memory: Option<Box<MemoryPolicy>>,
+        /// Route policy of the session (Phase 12).
+        #[serde(default)]
+        routes: Option<Box<RoutePolicy>>,
     },
     /// Graceful end.
     Stop,
@@ -176,6 +188,8 @@ pub enum ClientMsg {
     MemoryErase,
     /// Withdraw `Retention` consent: memory is erased at once (Phase 11).
     MemoryRevoke,
+    /// The session's routing now (Phase 12).
+    Routes,
 }
 
 /// Bridge → client messages.
@@ -306,9 +320,13 @@ pub enum ServerMsg {
         conversation: serde_json::Value,
         /// `MemoryStatus`, if memory was asked for (Phase 11).
         memory: serde_json::Value,
+        /// `RouteStatus`, if `start` gave a route policy (Phase 12).
+        routes: serde_json::Value,
         /// Engine-wide `MetricsSnapshot`.
         metrics: serde_json::Value,
     },
+    /// The session's routing (reply to `routes`, Phase 12).
+    Routes(Box<RouteStatus>),
 }
 
 /// Decode little-endian i16 PCM (an odd trailing byte is ignored).
@@ -341,6 +359,7 @@ mod tests {
                 conversation: false,
                 speaker: None,
                 memory: None,
+                routes: None,
             }
         );
         let m: ClientMsg =
@@ -476,6 +495,19 @@ mod tests {
         .unwrap();
         assert_eq!(r["type"], "memory");
         assert_eq!(r["op"], "erase");
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"type":"start","lang":"en","sampleRate":16000,"routes":{"prefer":["ce.asr.scripted"]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            m,
+            ClientMsg::Start { routes: Some(ref p), .. }
+                if p.prefer == ["ce.asr.scripted"] && p.circuit.is_none() && p.retry.is_none()
+        ));
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"routes"}"#).unwrap(),
+            ClientMsg::Routes
+        );
         let e = serde_json::to_value(ServerMsg::CeEvent {
             sequence: 3,
             topic: "speech".into(),

@@ -347,6 +347,21 @@ pub enum Command {
         /// Session.
         session_id: SessionId,
     },
+    /// Set or clear a route policy (Phase 12).
+    SetRoutePolicy {
+        /// Session (`None`: the host default for every session).
+        session_id: Option<SessionId>,
+        /// Policy (`None`: clear it).
+        policy: Option<Box<crate::route::RoutePolicy>>,
+    },
+    /// Report a session's routing (Phase 12).
+    QueryRoutes {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// List the capability descriptors of every registered adapter without
+    /// loading any model (Phase 12).
+    ListRouteCapabilities,
 }
 
 impl Command {
@@ -410,6 +425,9 @@ impl Command {
             Command::StepRewind { .. } => "step_rewind",
             Command::CloseRewind { .. } => "close_rewind",
             Command::EraseMemory { .. } => "erase_memory",
+            Command::SetRoutePolicy { .. } => "set_route_policy",
+            Command::QueryRoutes { .. } => "query_routes",
+            Command::ListRouteCapabilities => "list_route_capabilities",
         }
     }
 
@@ -444,6 +462,10 @@ impl Command {
             } => config.validate(),
             Command::SubmitSpeakerEvidence { evidence, .. } => evidence.validate(),
             Command::StartMemory { policy, .. } => policy.validate(),
+            Command::SetRoutePolicy {
+                policy: Some(policy),
+                ..
+            } => policy.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -594,6 +616,21 @@ pub enum CommandOutcome {
     Memory {
         /// Result.
         result: Box<crate::memory::MemoryOutcome>,
+    },
+    /// The route policy now in force (Phase 12).
+    RoutePolicy {
+        /// Policy (`None`: routing is off).
+        policy: Option<Box<crate::route::RoutePolicy>>,
+    },
+    /// A session's routing (Phase 12).
+    Routes {
+        /// Status.
+        status: Box<crate::route::RouteStatus>,
+    },
+    /// Capability descriptors (Phase 12).
+    RouteCapabilities {
+        /// Descriptors.
+        descriptors: Vec<crate::route::CapabilityDescriptor>,
     },
 }
 

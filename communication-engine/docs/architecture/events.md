@@ -50,7 +50,13 @@ started (generation, classes, retention, policy fingerprint), limit
 reached, expired (a count), quarantined (a journal sequence and the
 failure), stopped (reason and counters) and erased (reason and the
 erasure report); never content, and memory never records its own
-events) and `Module(ModuleEvent)`.
+events), `Route(RouteEvent)` (Phase 12, topic `Route`, see ADR-0038; tag
+`route_event`; always `Operational`: decided (or refused), fallback used,
+circuit changed, saturated, recovered, rejected and exactly one outcome
+per execution that reached an adapter; never content; adapter ids are
+replaced by `adapter-<index>` under `redact_providers`; published only
+while a route policy applies, and not recorded by memory) and
+`Module(ModuleEvent)`.
 
 **Phase 7 ordering notes**:
 * Stage events of a stream's current worker are published in that
