@@ -22,6 +22,11 @@ pub enum WriteOutcome {
 pub trait OutputPort: Send + std::fmt::Debug {
     /// Device-side progress.
     fn progress(&self) -> PlaybackProgress;
+    /// Frames queued on the stream since it was created, including any the
+    /// host wrote before the output took it over. With
+    /// `progress().played_frames` it gives the position the output starts
+    /// from.
+    fn written_frames(&self) -> u64;
     /// Queue interleaved samples (at most [`OutputPort::max_write_frames`]
     /// frames). `Err` means the stream is gone (closed, failed, revoked).
     fn write(&mut self, samples: Vec<f32>) -> Result<WriteOutcome, CeError>;
@@ -34,6 +39,10 @@ pub trait OutputPort: Send + std::fmt::Debug {
 impl OutputPort for PlaybackWriter {
     fn progress(&self) -> PlaybackProgress {
         PlaybackWriter::progress(self)
+    }
+
+    fn written_frames(&self) -> u64 {
+        PlaybackWriter::written_frames(self)
     }
 
     fn write(&mut self, samples: Vec<f32>) -> Result<WriteOutcome, CeError> {
@@ -63,6 +72,7 @@ struct MemoryInner {
     closed: bool,
     full: bool,
     writes: u64,
+    written_frames: u64,
 }
 
 /// A deterministic output double. Its "device" consumes frames only when a
@@ -112,6 +122,10 @@ impl OutputPort for MemoryOutput {
         }
     }
 
+    fn written_frames(&self) -> u64 {
+        lock(&self.inner).written_frames
+    }
+
     fn write(&mut self, samples: Vec<f32>) -> Result<WriteOutcome, CeError> {
         let mut i = lock(&self.inner);
         if i.closed {
@@ -125,6 +139,7 @@ impl OutputPort for MemoryOutput {
             return Ok(WriteOutcome::Full);
         }
         i.writes += 1;
+        i.written_frames += (samples.len() / usize::from(self.channels.max(1))) as u64;
         i.queued.extend(samples);
         Ok(WriteOutcome::Written)
     }

@@ -43,8 +43,19 @@ fn rig_with(
     synth: ScriptedSynthesizer,
     auth: Option<Arc<dyn VoiceUseAuthorizer>>,
 ) -> Rig {
+    rig_events(config, synth, auth, 4096)
+}
+
+/// `events`: capacity of the event channel (1 lets a test hold the driver
+/// inside a send until it drains).
+fn rig_events(
+    config: SpeechOutputConfig,
+    synth: ScriptedSynthesizer,
+    auth: Option<Arc<dyn VoiceUseAuthorizer>>,
+    events: usize,
+) -> Rig {
     let (port, dev) = MemoryOutput::new(RATE, 1, 160);
-    let (tx, rx) = mpsc::channel(4096);
+    let (tx, rx) = mpsc::channel(events);
     let out = spawn_output(OutputSpec {
         stream: AudioStreamId::from_uuid(uuid::Uuid::from_u128(1)),
         session: SessionId::from_uuid(uuid::Uuid::from_u128(2)),
@@ -452,4 +463,46 @@ fn stop_cancels_everything_and_status_reports_real_capabilities() {
     assert_eq!(r.outcome(id(1)).unwrap().0, DeliveryState::Cancelled);
     let _ = MonotonicTime::from_nanos(0);
     let _ = SystemClock::new().monotonic();
+}
+
+#[test]
+fn a_revocation_covers_a_request_waiting_in_the_same_batch() {
+    // Audit F9-3. A profile request authorized before consent was
+    // withdrawn can still be waiting in the inbox when the revocation
+    // arrives (the driver was busy). It must not outlive the revocation.
+    let auth = Arc::new(Switch(std::sync::atomic::AtomicBool::new(true)));
+    let mut r = rig_events(
+        SpeechOutputConfig {
+            progress_interval_ms: 0,
+            ..SpeechOutputConfig::default()
+        },
+        ScriptedSynthesizer::new(),
+        Some(auth),
+        1,
+    );
+    // `OutputStarted` fills the channel; the next event holds the driver
+    // in its send until the test drains.
+    r.deliver(intake(1, "busy")).unwrap();
+    let binding = VoicePolicyBinding {
+        context: ctx(),
+        profile: None,
+        mode: CreationMode::ProfileBased,
+    };
+    let mut b = intake(2, "a personal voice");
+    b.references_profile = true;
+    let reply = r.out.deliver(b, Some(binding)).unwrap();
+    r.out.revoke(
+        RevocationScope::ProfileVoices,
+        RevocationCause::VoiceProfileConsent,
+    );
+    r.until(true, ended(id(2)));
+    assert!(reply.blocking_recv().expect("reply").is_ok());
+    assert_eq!(r.outcome(id(2)).unwrap().0, DeliveryState::Revoked);
+    assert!(!r.events.iter().any(
+        |e| matches!(e, DeliveryEvent::PlaybackStarted { delivery, .. } if *delivery == id(2))
+    ));
+    r.until(true, ended(id(1)));
+    assert_eq!(r.outcome(id(1)).unwrap().0, DeliveryState::Completed);
+    r.out.stop(OutputEndReason::Stopped);
+    r.until(false, output_ended);
 }

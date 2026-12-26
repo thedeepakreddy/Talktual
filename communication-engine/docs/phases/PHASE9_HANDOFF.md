@@ -1,10 +1,12 @@
 # Phase 9 handoff — Speech Delivery & Playback Intelligence
 
 Status: **implemented and verified with a scripted synthesizer and the
-fake audio backend; committed and pushed to `main` with owner approval**.
-Evidence: `PHASE9_VERIFICATION_REPORT.md`. Design and as-built record:
-`PHASE9_ARCHITECTURE.md` (§16), ADR-0034, ADR-0035,
-`docs/architecture/delivery.md`.
+fake audio backend; committed and pushed to `main` with owner approval;
+audited**. The audit (`PHASE9_AUDIT.md`) found four defects (F9-1 to
+F9-4) and fixed them, with tests. Closure record: `PHASE9_CLOSURE.md`.
+Evidence: `PHASE9_VERIFICATION_REPORT.md`, `PHASE9_AUDIT.md` §5. Design
+and as-built record: `PHASE9_ARCHITECTURE.md` (§16), ADR-0034, ADR-0035
+(both amended by the audit), `docs/architecture/delivery.md`.
 
 ## What exists
 
@@ -32,10 +34,14 @@ Evidence: `PHASE9_VERIFICATION_REPORT.md`. Design and as-built record:
    Without one, profile voices are denied. `VoiceLifecycle` denies them
    too, as `restricted`, until `create` is served.
 3. `open_playback` → `start_audio` → `start_speech_output(writer, cfg)`.
-   On refusal, `StartSpeechOutputError.writer` hands the writer back.
+   On refusal, `StartSpeechOutputError.writer` hands the writer back,
+   including on `queue.saturated`. The writer may already have played
+   audio; the output starts where the stream is.
 4. `deliver_speech(stream, SpeechDeliveryRequest { text, voice, … })`
    returns a `DeliveryReceipt`. Follow `EventPayload::Delivery`: exactly
-   one `ended` per accepted delivery.
+   one `ended` per accepted delivery, also when the driver stalls. A
+   request answered with `delivery.reply_timed_out` is cancelled and never
+   plays.
 5. Controls via `control_delivery`. Corrections via `utterance { key,
    revision }` or `replaces`.
 
@@ -77,9 +83,10 @@ Evidence: `PHASE9_VERIFICATION_REPORT.md`. Design and as-built record:
   * Detached synthesis threads are not counted in the abandoned-worker
     gauge.
 * **Stalled driver.**
-  * The core publishes `OutputEnded` on the driver's behalf, using the
-    last status the core obtained.
-  * This path has no engine-level test.
+  * The core ends the driver's accepted deliveries (`failed`,
+    `delivery.internal`) and publishes `OutputEnded` on its behalf, using
+    the last status the core obtained.
+  * Tested at engine level since the audit (F9-2).
 * **Stale delivery events.** They are counted and logged, but no
   orchestration `StaleOutputRejected` event is published, because
   delivery is not a pipeline stage. Engine-level stale admission has no
@@ -89,6 +96,11 @@ Evidence: `PHASE9_VERIFICATION_REPORT.md`. Design and as-built record:
   cross-platform runtime test (only compile checks).
 * **Scope of the authorizer.** It is called on the core task and by the
   driver every 250 ms, so it must be fast and must not block.
+  `VoiceLifecycle` takes `ce-voice`'s state lock there (audit O-1).
+* **Synthesizer start-up.** `create()` plus `start()` taking more than
+  2 × `chunk_timeout_ms` fails the output as `provider_hung` (audit O-2).
+  A real engine that loads a model needs a load budget (B-1).
+* **Further audit observations** O-3 to O-7 are in `PHASE9_AUDIT.md` §4.
 
 ## Next recommended phase
 
@@ -99,8 +111,9 @@ Pick one, by owner decision:
   for latency, first-chunk time, underruns on real devices, and licence.
   This is the step that turns Phase 9 from "verified plumbing" into
   speech.
-* **Independent audit of Phase 9**, the same practice as Phases 6–8:
-  races, revocation timing, thread lifecycle and the residual bound,
-  before personalized speech is ever considered.
+* **Independent re-check of the audit fixes** F9-1 to F9-4 in a fresh
+  session, the same practice as Phases 6 to 8, before personalized
+  speech is ever considered. The audit itself is done
+  (`PHASE9_AUDIT.md`).
 * **Hardware validation** of playback pacing on the cpal backend with a
   real output device (needs a machine with audio hardware).

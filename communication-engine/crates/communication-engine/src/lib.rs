@@ -403,6 +403,12 @@ impl Engine {
     }
 
     async fn submit(&self, msg: CoreMsg) -> CeResult<()> {
+        self.submit_or_return(msg).await.map_err(|(e, _)| e)
+    }
+
+    /// `submit`, handing the message back when it was not queued (it may
+    /// own something the caller must get back, such as a writer).
+    async fn submit_or_return(&self, msg: CoreMsg) -> Result<(), (CeError, Box<CoreMsg>)> {
         let rejected = |metrics: &Metrics| {
             Metrics::inc(&metrics.commands_rejected, 1);
             metrics.command_saturated.store(true, Ordering::Release);
@@ -417,13 +423,17 @@ impl Engine {
         match self.admission.wait() {
             None => match self.cmd_tx.try_send(msg) {
                 Ok(()) => {}
-                Err(mpsc::error::TrySendError::Full(_)) => return Err(rejected(&self.metrics)),
-                Err(mpsc::error::TrySendError::Closed(_)) => return Err(stopped()),
+                Err(mpsc::error::TrySendError::Full(msg)) => {
+                    return Err((rejected(&self.metrics), Box::new(msg)));
+                }
+                Err(mpsc::error::TrySendError::Closed(msg)) => {
+                    return Err((stopped(), Box::new(msg)));
+                }
             },
             Some(wait) => match tokio::time::timeout(wait, self.cmd_tx.reserve()).await {
                 Ok(Ok(permit)) => permit.send(msg),
-                Ok(Err(_)) => return Err(stopped()),
-                Err(_) => return Err(rejected(&self.metrics)),
+                Ok(Err(_)) => return Err((stopped(), Box::new(msg))),
+                Err(_) => return Err((rejected(&self.metrics), Box::new(msg))),
             },
         }
         Metrics::inc(&self.metrics.commands_accepted, 1);
@@ -995,12 +1005,14 @@ impl Engine {
             config,
             reply,
         };
-        if let Err(error) = self.submit(msg).await {
-            // The message (and the writer in it) was not queued.
-            return Err(StartSpeechOutputError {
-                error,
-                writer: None,
-            });
+        if let Err((error, msg)) = self.submit_or_return(msg).await {
+            // Not queued: the writer is still in the message; hand it back
+            // (audit F9-4: `queue.saturated` is retryable).
+            let writer = match *msg {
+                CoreMsg::StartSpeechOutput { writer, .. } => Some(*writer),
+                _ => None,
+            };
+            return Err(StartSpeechOutputError { error, writer });
         }
         match rx.await {
             Ok(Ok(CommandOutcome::SpeechOutput { status })) => Ok(*status),

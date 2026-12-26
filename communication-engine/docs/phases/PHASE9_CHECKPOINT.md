@@ -25,15 +25,19 @@ or person. It does not imply that work continues outside an active session.
 | P9.6 Phase 8 integration | runtime `core/delivery.rs`, consent hooks, `impl VoiceUseAuthorizer for VoiceLifecycle`. `ce-voice --test lifecycle_voice_use` → 1 passed; `communication-engine --test speech_delivery` → 8 passed, 15 out of 15 repeat runs |
 | P9.7 diagnostics | metrics, health `speech_outputs`, latency metrics, `delivery_bench` |
 | P9.8 verification | `scripts/verify.sh` → exit 0, 10m36s, 1513 / 0 / 14 across all steps. MSRV 1.85 check ok. `PHASE9_VERIFICATION_REPORT.md`, `PHASE9_HANDOFF.md` |
+| P9.9 audit (2026-12-26) | `PHASE9_AUDIT.md`: F9-1 to F9-4 fixed with tests that fail without the fix; observations O-1 to O-7. Re-verification in `PHASE9_AUDIT.md` §5. Closure record `PHASE9_CLOSURE.md` |
 
 Gate command:
 `cd communication-engine && (time scripts/verify.sh) > <scratchpad>/p9-verify.txt 2>&1`
 
 ## Next action
 
-Phase 9 is complete for the approved scope. Next, by owner decision:
-* choose a next phase from `PHASE9_HANDOFF.md`: a real TTS adapter
-  (B-1), an independent audit, or hardware validation.
+Phase 9 is complete for the approved scope and audited. Next, by owner
+decision:
+* accept or reject `PHASE9_CLOSURE.md`;
+* optionally, an independent re-check of the audit fixes;
+* choose a next phase from `PHASE9_HANDOFF.md`: a real TTS adapter (B-1)
+  or hardware validation.
 
 ## Blockers and approval gates
 
@@ -41,4 +45,7 @@ Phase 9 is complete for the approved scope. Next, by owner decision:
   engine, models or a remote API, and possibly credentials.
 * **B-2:** profile-based delivery is blocked by Phase 8 policy, because
   `create` is not served.
-* Commit and push to `main`: approved by the owner after verification.
+* Commit and push to `main`: approved by the owner after verification
+  (the original Phase 9 commit `95e2840`). The audit commits are on
+  branch `claude/wizardly-galileo-5tgys8`; merging them into `main`
+  needs a separate owner approval.
