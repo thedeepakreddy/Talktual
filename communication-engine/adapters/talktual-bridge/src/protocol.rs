@@ -37,9 +37,19 @@
 //! `{"type":"speaker"}` (clear the assertion). Labels are names the user
 //! chose, never identities.
 //!
+//! Phase 12 (optional): `"routes": {…}` in `start` is a CE `RoutePolicy`
+//! (snake_case fields, unknown ones refused), applied to the session before
+//! the recognizer starts. Its events arrive as `ce-event`s with topic
+//! `route` when diagnostics are on, `status` gains `routes`, and `end`
+//! follows the route's outcome. `{"type":"routes"}` replies
+//! `{"type":"routes", …RouteStatus}` for a running session. The bridge adds
+//! no circuit, retry or budget values of its own: what `routes` does not
+//! set does not apply.
+//!
 //! Text is the recognizer's own output (the sherpa-onnx model emits
 //! upper-case words without punctuation); presentation is the client's job.
 
+use ce_core::route::{RoutePolicy, RouteStatus};
 use serde::{Deserialize, Serialize};
 
 /// Protocol version.
@@ -87,6 +97,9 @@ pub enum ClientMsg {
         /// needs `conversation`).
         #[serde(default)]
         speaker: Option<String>,
+        /// Route policy of the session (Phase 12).
+        #[serde(default)]
+        routes: Option<Box<RoutePolicy>>,
     },
     /// Graceful end.
     Stop,
@@ -115,6 +128,8 @@ pub enum ClientMsg {
         #[serde(default)]
         unknown: bool,
     },
+    /// The session's routing now (Phase 12).
+    Routes,
 }
 
 /// Bridge → client messages.
@@ -233,9 +248,13 @@ pub enum ServerMsg {
         semantic: serde_json::Value,
         /// `ConversationStatus`, if a conversation runs (Phase 10).
         conversation: serde_json::Value,
+        /// `RouteStatus`, if `start` gave a route policy (Phase 12).
+        routes: serde_json::Value,
         /// Engine-wide `MetricsSnapshot`.
         metrics: serde_json::Value,
     },
+    /// The session's routing (reply to `routes`, Phase 12).
+    Routes(Box<RouteStatus>),
 }
 
 /// Decode little-endian i16 PCM (an odd trailing byte is ignored).
@@ -267,6 +286,7 @@ mod tests {
                 semantics: false,
                 conversation: false,
                 speaker: None,
+                routes: None,
             }
         );
         let m: ClientMsg =
@@ -346,6 +366,19 @@ mod tests {
                 label: None,
                 unknown: false
             }
+        );
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"type":"start","lang":"en","sampleRate":16000,"routes":{"prefer":["ce.asr.scripted"]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            m,
+            ClientMsg::Start { routes: Some(ref p), .. }
+                if p.prefer == ["ce.asr.scripted"] && p.circuit.is_none() && p.retry.is_none()
+        ));
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"routes"}"#).unwrap(),
+            ClientMsg::Routes
         );
         let e = serde_json::to_value(ServerMsg::CeEvent {
             sequence: 3,

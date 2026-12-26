@@ -24,6 +24,13 @@ export interface StartOptions {
   conversation?: boolean;
   /** Phase 10: who speaks on this microphone from the first audio. */
   speaker?: string;
+  /** Phase 12: route policy of the session (the engine's `RoutePolicy`). Absent: no routing. */
+  routes?: RoutePolicyInput;
+}
+
+/** Phase 12: the part of the engine's `RoutePolicy` this page can fill in. */
+export interface RoutePolicyInput {
+  circuit?: { failure_threshold: number; cooldown_ms: number; half_open_probes: number };
 }
 
 /** Phase 10: who speaks from now on. */
@@ -37,6 +44,8 @@ export interface EngineLab {
   start(opts: StartOptions): Promise<void>;
   /** Phase 10: say who speaks on this microphone from now on. */
   assertSpeaker(choice: SpeakerChoice): void;
+  /** Phase 12: ask for the session's routing now. */
+  requestRoutes(): void;
   /** Phase 5: clear the semantic context. */
   resetContext(): void;
   /** Phase 5: record that the user confirmed an observation. */
@@ -122,7 +131,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   }, [stopCapture]);
 
   const start = useCallback(
-    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker }: StartOptions) => {
+    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, routes }: StartOptions) => {
       if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
       dispatch({ type: 'session-start' });
       ready.current = false;
@@ -150,6 +159,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         semantics,
         conversation,
         ...(conversation && speaker ? { speaker } : {}),
+        ...(routes ? { routes } : {}),
       });
       // Flush what was captured while the bridge was getting ready.
       const flush = () => {
@@ -186,11 +196,12 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
     (c: SpeakerChoice) => send('label' in c ? { type: 'speaker', label: c.label } : 'unknown' in c ? { type: 'speaker', unknown: true } : { type: 'speaker' }),
     [send]
   );
+  const requestRoutes = useCallback(() => send({ type: 'routes' }), [send]);
 
   useEffect(() => () => {
     capture.current?.stop();
     ws.current?.close();
   }, []);
 
-  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker };
+  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, requestRoutes };
 }

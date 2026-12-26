@@ -29,6 +29,7 @@ ce-translate = { workspace = true }
 ce-orchestrate = { workspace = true }
 ce-delivery = { workspace = true }
 ce-conversation = { workspace = true }
+ce-route = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }

@@ -119,6 +119,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-route"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "uuid",
+]
+
+[[package]]
 name = "ce-semantic"
 version = "0.1.0"
 dependencies = [
@@ -201,6 +209,7 @@ dependencies = [
  "ce-core",
  "ce-delivery",
  "ce-orchestrate",
+ "ce-route",
  "ce-semantic",
  "ce-speech",
  "ce-testkit",

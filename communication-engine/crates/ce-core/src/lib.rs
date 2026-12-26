@@ -49,6 +49,7 @@ pub mod orchestration;
 pub mod privacy;
 pub mod provider;
 pub mod resource;
+pub mod route;
 pub mod semantic;
 pub mod session;
 pub mod speech;

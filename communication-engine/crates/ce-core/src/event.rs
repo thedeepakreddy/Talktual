@@ -188,6 +188,8 @@ pub enum EventPayload {
     Delivery(crate::delivery::DeliveryEvent),
     /// A multi-speaker conversation event (Phase 10).
     Conversation(crate::conversation::ConversationEvent),
+    /// A routing or resilience event (Phase 12). Operational only.
+    Route(crate::route::RouteEvent),
 }
 
 impl EventPayload {
@@ -217,6 +219,7 @@ impl EventPayload {
             EventPayload::Orchestration(_) => "orchestration",
             EventPayload::Delivery(_) => "delivery",
             EventPayload::Conversation(_) => "conversation",
+            EventPayload::Route(_) => "route",
         }
     }
 
@@ -248,6 +251,7 @@ impl EventPayload {
             EventPayload::Orchestration(_) => EventTopic::Orchestration,
             EventPayload::Delivery(_) => EventTopic::Delivery,
             EventPayload::Conversation(_) => EventTopic::Conversation,
+            EventPayload::Route(_) => EventTopic::Route,
         }
     }
 }
@@ -284,6 +288,8 @@ pub enum EventTopic {
     Delivery,
     /// Speakers, turns and overlaps (Phase 10).
     Conversation,
+    /// Route decisions, circuits and fallbacks (Phase 12).
+    Route,
 }
 
 /// The envelope every event travels in.

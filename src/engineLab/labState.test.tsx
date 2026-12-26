@@ -24,6 +24,16 @@ const RECORDED_CONVERSATION = readFileSync(join(__dirname, '__fixtures__/bridge-
   .split('\n')
   .map((l) => JSON.parse(l));
 
+/**
+ * Two real bridge sessions on one connection with a Phase 12 route policy, recorded from the bridge test
+ * `routes_are_decided_reported_and_enforced`: the scripted recognizer fails to load and its circuit opens,
+ * then it recovers. Its circuit numbers are local-development values of that test.
+ */
+const RECORDED_ROUTE = readFileSync(join(__dirname, '__fixtures__/bridge-route-session.jsonl'), 'utf8')
+  .trim()
+  .split('\n')
+  .map((l) => JSON.parse(l));
+
 /** A real bridge session with Phase 5 semantics (scripted ASR: "set a timer for twenty five minutes"). */
 const RECORDED_SEMANTIC = readFileSync(join(__dirname, '__fixtures__/bridge-semantic-session.jsonl'), 'utf8')
   .trim()
@@ -160,6 +170,81 @@ describe('Engine Lab state (Phase 10, recorded bridge session)', () => {
   });
 });
 
+describe('Engine Lab state (Phase 12, recorded bridge sessions)', () => {
+  it('folds decisions, circuits and outcomes, newest first', () => {
+    const r = replay(RECORDED_ROUTE).routes!;
+    expect(r.decisions.map((d) => [d.id, d.domain, d.selected])).toEqual([
+      [2, 'recognition', 'ce.asr.scripted'],
+      [1, 'recognition', 'ce.asr.scripted'],
+    ]);
+    expect(r.decisions[0].candidates).toEqual([{ adapter: 'ce.asr.scripted', eligible: true, reasons: ['preferred'] }]);
+    expect(r.circuits).toEqual([{ domain: 'recognition', adapter: 'ce.asr.scripted', state: 'closed', detail: '0 failure(s) in a row' }]);
+    expect(r.outcomes.map((o) => [o.id, o.result, o.failure, o.attempts])).toEqual([
+      [2, 'success', null, 1],
+      [1, 'failure', 'unavailable', 1],
+    ]);
+    expect(r.counters).toMatchObject({ decided: 2, circuits_opened: 1, recovered: 1, succeeded: 1, failed: 1, fallbacks: 0 });
+    expect(r.status.policy.prefer).toEqual(['ce.asr.scripted']);
+  });
+
+  it('shows the circuit as it changes and says why in the log, without content', () => {
+    const until = (kind: string, nth: number) => {
+      const at = RECORDED_ROUTE.map((m, i) => (m.topic === 'route' && m.kind === kind ? i : -1)).filter((i) => i >= 0)[nth];
+      return replay(RECORDED_ROUTE.slice(0, at + 1));
+    };
+    const open = until('circuit_changed', 0);
+    expect(open.routes!.circuits[0]).toMatchObject({ state: 'open', detail: 'unavailable' });
+    expect(open.events[0].summary).toBe('recognition ce.asr.scripted: closed → open (unavailable)');
+    expect(until('circuit_changed', 1).routes!.circuits[0]).toMatchObject({ state: 'half open', detail: '0 probe(s) left' });
+    const log = replay(RECORDED_ROUTE).events.filter((e) => e.topic === 'route');
+    expect(log.every((e) => e.privacy === 'operational')).toBe(true);
+    expect(log.map((e) => e.summary).join(' ')).not.toContain('hello');
+    expect(log.find((e) => e.kind === 'decided')?.summary).toBe('recognition 2.0 → ce.asr.scripted');
+  });
+
+  it('merges snapshots with events, keeps refusals and fallbacks, and starts empty', () => {
+    const ev = (kind: string, data: object, sequence = 1) => ({ type: 'ce-event', sequence, topic: 'route', kind, privacy: 'operational', data });
+    const decided = (id: number, revision: number, selected: string | null) => ({
+      id,
+      revision,
+      domain: 'recognition',
+      selected,
+      candidates: [{ adapter: 'a', eligible: false, reasons: ['denied', 'locality'] }],
+      fallback_chain: ['c'],
+      snapshot_age_ms: null,
+      telemetry_unknown: true,
+    });
+    const msgs = [
+      ev('decided', decided(7, 0, 'b')),
+      ev('fallback_used', { domain: 'recognition', from: 'b', to: 'c', reason: 'load_timeout' }),
+      ev('decided', decided(7, 1, 'c')),
+      ev('saturated', { domain: 'recognition', limit: 'engine_workers', max: 4 }),
+      ev('decided', decided(8, 0, null)),
+      ev('rejected', { domain: 'recognition', reasons: ['denied', 'locality'] }),
+    ];
+    const s = replay(msgs);
+    expect(s.events[0].summary).toBe('recognition: denied, locality');
+    expect(s.routes!.decisions.map((d) => [d.id, d.revision, d.selected])).toEqual([
+      [8, 0, null],
+      [7, 1, 'c'],
+      [7, 0, 'b'],
+    ]);
+    expect(s.routes!.decisions[0]).toMatchObject({ telemetryUnknown: true, snapshotAgeMs: null, fallbackChain: ['c'] });
+    expect(s.routes!.fallbacks).toEqual([{ domain: 'recognition', from: 'b', to: 'c', reason: 'load_timeout' }]);
+    expect(s.routes!.limits).toEqual(['recognition: engine workers (4)']);
+    expect(s.routes!.counters).toMatchObject({ decided: 2, rejected: 1, fallbacks: 1, saturated: 1 });
+    // A snapshot that already counts what the events said does not count it twice.
+    const status = { policy: {}, circuits: [], recent_decisions: [decided(7, 0, 'b'), decided(7, 1, 'c'), decided(8, 0, null), decided(9, 0, 'b')], counters: { decided: 3, rejected: 1, decisions_dropped: 2 } };
+    const merged = labReducer(s, { type: 'message', at: 9, msg: { type: 'routes', ...status } });
+    expect(merged.routes!.decisions.map((d) => d.id)).toEqual([9, 8, 7, 7]);
+    expect(merged.routes!.counters).toMatchObject({ decided: 3, rejected: 1, fallbacks: 1, decisions_dropped: 2 });
+    expect(labReducer(s, { type: 'message', at: 9, msg: { type: 'status', routes: status } }).routes).toEqual(merged.routes);
+    // Sessions without a policy never get a slice.
+    expect(replay(RECORDED).routes).toBeNull();
+    expect(labReducer(merged, { type: 'session-start' }).routes).toBeNull();
+  });
+});
+
 class FakeSocket implements WebSocketLike {
   binaryType = 'blob';
   readyState = 0;
@@ -285,6 +370,58 @@ describe('Engine Lab page', () => {
     expect(screen.getByText('ended (stopped)')).toBeTruthy();
     expect(within(screen.getByRole('list', { name: 'Turns' })).getAllByText(/ended \(confirmed\)/)).toHaveLength(2);
     expect((screen.getByRole('button', { name: 'Nobody known' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends a route policy when asked and shows decisions, circuits and counters', async () => {
+    const sock = new FakeSocket();
+    const capture = { sampleRate: 16000, stop: vi.fn() };
+    render(<EnginePage language={{ code: 'en', bcp47: 'en-US' }} deps={{ openSocket: () => sock, startCapture: async () => capture }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    act(() => {
+      sock.readyState = 1;
+      sock.onopen?.();
+      sock.push(INFO);
+    });
+    expect(screen.getByRole('heading', { name: /^Phase 12 ·/ })).toBeTruthy();
+    expect(screen.getByText(/circuit numbers come from the host/i).textContent).toMatch(/not from the engine/);
+    const sent = () => sock.sent.filter((m): m is string => typeof m === 'string').map((m) => JSON.parse(m));
+    const hold = async () => {
+      await act(async () => {
+        fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold to talk' }));
+      });
+    };
+    const failed = RECORDED_ROUTE.findIndex((m) => m.type === 'end') + 1;
+
+    // Off unless asked for: the engine then behaves as without Phase 12.
+    await hold();
+    expect(sent().at(-1)).not.toHaveProperty('routes');
+    act(() => sock.push({ type: 'end', aborted: false }));
+
+    // A policy without circuit numbers has none; a half-filled circuit is not completed by the page.
+    fireEvent.click(screen.getByRole('switch', { name: 'Choose the recognizer by policy (Phase 12)' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Failures that open a circuit' }), { target: { value: '1' } });
+    await hold();
+    expect(sent().at(-1).routes).toEqual({});
+    act(() => sock.push({ type: 'end', aborted: false }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Cooldown (ms)' }), { target: { value: '10' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Half-open probes' }), { target: { value: '1' } });
+    await hold();
+    expect(sent().at(-1).routes).toEqual({ circuit: { failure_threshold: 1, cooldown_ms: 10, half_open_probes: 1 } });
+
+    act(() => RECORDED_ROUTE.slice(0, failed).forEach((m) => sock.push(m)));
+    const circuits = () => screen.getByRole('table', { name: 'Circuits' });
+    expect(within(circuits()).getByText('open')).toBeTruthy();
+    expect(within(circuits()).getByText('unavailable')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Route outcomes' })).getByText(/failure \(unavailable\)/)).toBeTruthy();
+
+    await hold();
+    act(() => RECORDED_ROUTE.slice(failed, -1).forEach((m) => sock.push(m)));
+    expect(within(screen.getByRole('list', { name: 'Latest decision' })).getByText(/preferred/)).toBeTruthy();
+    expect(within(circuits()).getByText('closed')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh routing' }));
+    expect(sent().at(-1)).toEqual({ type: 'routes' });
+    act(() => sock.push(RECORDED_ROUTE.at(-1)));
+    expect((screen.getByRole('button', { name: 'Refresh routing' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('explains when the bridge cannot be reached', () => {

@@ -71,16 +71,20 @@ cargo test --release -p ce-conversation
 cargo test --release -p communication-engine --test conversation_runtime
 cargo run --release -p ce-conversation --example evaluate_conversation > /dev/null
 
+step "routing (Phase 12): policy, router (determinism property), governor, circuits, retry budget and engine integration (scripted adapters), optimized"
+cargo test --release -p ce-route
+cargo test --release -p communication-engine --test route_runtime
+
 step "cross-target check (compile only; targets installed via rustup only)"
 for target in aarch64-apple-ios aarch64-linux-android x86_64-pc-windows-msvc aarch64-apple-darwin; do
   if rustup target list --installed 2>/dev/null | grep -qx "$target"; then
-    cargo check -p ce-core -p ce-audio -p ce-audio-intel -p ce-speech -p ce-semantic -p ce-translate -p ce-orchestrate -p ce-voice -p ce-delivery -p ce-conversation -p communication-engine --all-features --target "$target"
+    cargo check -p ce-core -p ce-audio -p ce-audio-intel -p ce-speech -p ce-semantic -p ce-translate -p ce-orchestrate -p ce-voice -p ce-delivery -p ce-conversation -p ce-route -p communication-engine --all-features --target "$target"
   else
     echo "skip $target (not installed: rustup target add $target)"
   fi
 done
 if rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then
-  cargo check -p ce-core -p ce-audio -p ce-audio-intel -p ce-speech -p ce-semantic -p ce-translate -p ce-orchestrate -p ce-voice -p ce-delivery -p ce-conversation --target wasm32-unknown-unknown
+  cargo check -p ce-core -p ce-audio -p ce-audio-intel -p ce-speech -p ce-semantic -p ce-translate -p ce-orchestrate -p ce-voice -p ce-delivery -p ce-conversation -p ce-route --target wasm32-unknown-unknown
 fi
 
 if [[ "${CE_SKIP_DENY:-0}" != "1" ]]; then

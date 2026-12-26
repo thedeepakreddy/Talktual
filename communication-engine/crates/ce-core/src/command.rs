@@ -284,6 +284,21 @@ pub enum Command {
         /// Correction.
         correction: crate::conversation::ConversationCorrection,
     },
+    /// Set or clear a route policy (Phase 12).
+    SetRoutePolicy {
+        /// Session (`None`: the host default for every session).
+        session_id: Option<SessionId>,
+        /// Policy (`None`: clear it).
+        policy: Option<Box<crate::route::RoutePolicy>>,
+    },
+    /// Report a session's routing (Phase 12).
+    QueryRoutes {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// List the capability descriptors of every registered adapter without
+    /// loading any model (Phase 12).
+    ListRouteCapabilities,
 }
 
 impl Command {
@@ -338,6 +353,9 @@ impl Command {
             Command::AssertSpeaker { .. } => "assert_speaker",
             Command::SubmitSpeakerEvidence { .. } => "submit_speaker_evidence",
             Command::CorrectConversation { .. } => "correct_conversation",
+            Command::SetRoutePolicy { .. } => "set_route_policy",
+            Command::QueryRoutes { .. } => "query_routes",
+            Command::ListRouteCapabilities => "list_route_capabilities",
         }
     }
 
@@ -371,6 +389,10 @@ impl Command {
                 ..
             } => config.validate(),
             Command::SubmitSpeakerEvidence { evidence, .. } => evidence.validate(),
+            Command::SetRoutePolicy {
+                policy: Some(policy),
+                ..
+            } => policy.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -516,6 +538,21 @@ pub enum CommandOutcome {
     Conversation {
         /// Status.
         status: Box<crate::conversation::ConversationStatus>,
+    },
+    /// The route policy now in force (Phase 12).
+    RoutePolicy {
+        /// Policy (`None`: routing is off).
+        policy: Option<Box<crate::route::RoutePolicy>>,
+    },
+    /// A session's routing (Phase 12).
+    Routes {
+        /// Status.
+        status: Box<crate::route::RouteStatus>,
+    },
+    /// Capability descriptors (Phase 12).
+    RouteCapabilities {
+        /// Descriptors.
+        descriptors: Vec<crate::route::CapabilityDescriptor>,
     },
 }
 

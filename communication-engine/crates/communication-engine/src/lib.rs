@@ -74,6 +74,7 @@ use ce_core::observability::{NoopSink, ObservabilitySink};
 use ce_core::orchestration::{PipelineSpec, PipelineStatus};
 use ce_core::privacy::{ConsentPurpose, ConsentState};
 use ce_core::resource::{AdmissionPolicy, QueueKind};
+use ce_core::route::{RoutePolicy, RouteStatus};
 use ce_core::semantic::{ObservationId, SemanticCapabilities, SemanticConfig, SemanticStatus};
 use ce_core::session::{SessionConfig, SessionInfo};
 use ce_core::speech::{AsrCapabilities, RecognitionConfig, RecognitionStatus};
@@ -84,6 +85,7 @@ use ce_core::translation::{
 use ce_core::version::VersionReq;
 pub use ce_delivery as delivery;
 use ce_delivery::SynthesisFactory;
+pub use ce_route as route;
 pub use ce_semantic as semantic;
 use ce_semantic::{RulesFactory, SemanticFactory};
 pub use ce_speech as speech;
@@ -144,6 +146,7 @@ pub mod prelude {
     };
     pub use ce_core::privacy::DataClass;
     pub use ce_core::privacy::{ConsentPurpose, ConsentState};
+    pub use ce_core::route::{RouteDomain, RouteEvent, RoutePolicy, RouteStatus};
     pub use ce_core::semantic::{
         ObservationChange, ObservationId, ObservationPayload, SemanticConfig, SemanticEvent,
         SemanticObservation, SemanticStatus,
@@ -1040,6 +1043,52 @@ impl Engine {
             correction,
         })
         .await
+    }
+
+    /// Set (or, with `None`, clear) the route policy of one session, or
+    /// the default for every session (`session_id: None`), and return the
+    /// policy now in force (Phase 12, ADR-0038). A session's policy can
+    /// tighten the default's privacy rules and bounds, never loosen them.
+    ///
+    /// Without a policy the engine selects adapters as before Phase 12.
+    /// With one, every later start of a recognition or translation is
+    /// decided by the router (`EventPayload::Route`); workers that already
+    /// run are not changed. Circuit, retry and budget values have no
+    /// default: what the policy leaves out is not applied.
+    pub async fn set_route_policy(
+        &self,
+        session_id: Option<SessionId>,
+        policy: Option<RoutePolicy>,
+    ) -> CeResult<Option<RoutePolicy>> {
+        let command = Command::SetRoutePolicy {
+            session_id,
+            policy: policy.map(Box::new),
+        };
+        match self.execute(command).await? {
+            CommandOutcome::RoutePolicy { policy } => Ok(policy.map(|p| *p)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// A session's routing: policy in force, adapters, circuits, recent
+    /// decisions, resource snapshot and counters.
+    pub async fn route_status(&self, session_id: SessionId) -> CeResult<RouteStatus> {
+        match self.execute(Command::QueryRoutes { session_id }).await? {
+            CommandOutcome::Routes { status } => Ok(*status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Every registered recognizer, translation adapter, semantic adapter
+    /// and synthesizer as the router describes it, from the adapters' own
+    /// declarations; no model is loaded.
+    pub async fn capability_descriptors(
+        &self,
+    ) -> CeResult<Vec<ce_core::route::CapabilityDescriptor>> {
+        match self.execute(Command::ListRouteCapabilities).await? {
+            CommandOutcome::RouteCapabilities { descriptors } => Ok(descriptors),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// **Test only** (feature `test-hooks`): from now on, keep a clone of
