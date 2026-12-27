@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! CE_SHERPA_MODEL_DIR=… talktual-bridge [--listen 127.0.0.1:8091] [--allow-origin http://localhost:5173]…
+//! talktual-bridge [--allow-origin …]… --print-config   # the effective settings, then exit
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -11,22 +12,24 @@ use std::process::ExitCode;
 
 use ce_asr_sherpa::{SherpaConfig, SherpaFactory, model_dir_from_env};
 use ce_speech::AsrFactory;
-use talktual_bridge::{Bridge, BridgeConfig};
+use talktual_bridge::{Bridge, BridgeConfig, config_text};
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut listen = "127.0.0.1:8091".to_owned();
     let mut cfg = BridgeConfig::default();
     let mut extra_origins = Vec::new();
+    let mut print_config = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--listen" => listen = args.next().unwrap_or(listen),
             "--allow-origin" => extra_origins.extend(args.next()),
             "--log-finals" => cfg.log_finals = args.next().map(Into::into),
+            "--print-config" => print_config = true,
             "-h" | "--help" => {
                 println!(
-                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--log-finals FILE.jsonl]\nenv: CE_SHERPA_MODEL_DIR"
+                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--log-finals FILE.jsonl] [--print-config]\nenv: CE_SHERPA_MODEL_DIR"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -37,6 +40,10 @@ async fn main() -> ExitCode {
         }
     }
     cfg.allowed_origins.extend(extra_origins);
+    if print_config {
+        print!("{}", config_text(&cfg));
+        return ExitCode::SUCCESS;
+    }
     let Some(dir) = model_dir_from_env() else {
         eprintln!("set CE_SHERPA_MODEL_DIR (see adapters/ce-asr-sherpa/scripts/fetch-model.sh)");
         return ExitCode::FAILURE;

@@ -20,46 +20,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
-import { loadChromium, root } from './harness.mjs';
+import { loadChromium, root, startWeb, startScriptedBridge, SCRIPTED_BRIDGE } from './harness.mjs';
 
-const BRIDGE = path.join(root, 'communication-engine/adapters/talktual-bridge/target/debug/examples/scripted_bridge');
 const WEB_PORT = 4232;
 const BRIDGE_PORT = 8192;
 const SHOTS = path.join(root, 'e2e/.ce-api');
 
-if (!fs.existsSync(BRIDGE)) {
-  console.log(`scripted bridge missing: ${BRIDGE} (cargo build --example scripted_bridge there first)`);
+if (!fs.existsSync(SCRIPTED_BRIDGE)) {
+  console.log(`scripted bridge missing: ${SCRIPTED_BRIDGE} (cargo build --example scripted_bridge there first)`);
   process.exit(2);
-}
-
-/** The production build served by `vite preview` (the Engine Lab needs no signaling server). */
-async function startWeb() {
-  const dist = path.join(root, 'e2e/.dist-ce-api');
-  const build = spawnSync('npx', ['vite', 'build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' });
-  if (build.status !== 0) throw new Error('vite build failed');
-  const web = `http://127.0.0.1:${WEB_PORT}`;
-  try {
-    await fetch(web);
-    throw new Error(`port ${WEB_PORT} is already serving — a previous preview is still running`);
-  } catch (e) {
-    if (String(e?.message).includes('already serving')) throw e;
-  }
-  const preview = spawn(path.join(root, 'node_modules/.bin/vite'), ['preview', '--outDir', dist, '--port', String(WEB_PORT), '--strictPort', '--host', '127.0.0.1'], {
-    cwd: root,
-    stdio: 'ignore',
-  });
-  const end = Date.now() + 20000;
-  for (;;) {
-    try {
-      if ((await fetch(web)).ok) break;
-    } catch {
-      /* starting */
-    }
-    if (Date.now() > end) throw new Error('preview did not start');
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  return { web, stop: () => preview.kill() };
 }
 
 const results = [];
@@ -75,28 +44,15 @@ async function step(name, fn) {
   }
 }
 
-const bridgeLog = [];
-const bridge = spawn(BRIDGE, ['--listen', `127.0.0.1:${BRIDGE_PORT}`, '--allow-origin', `http://127.0.0.1:${WEB_PORT}`], {
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-bridge.stdout.on('data', (d) => bridgeLog.push(String(d)));
-bridge.stderr.on('data', (d) => bridgeLog.push(String(d)));
-const t0 = Date.now();
-while (!bridgeLog.join('').includes('listening')) {
-  if (Date.now() - t0 > 30000 || bridge.exitCode !== null) {
-    console.log(bridgeLog.join(''));
-    throw new Error('bridge did not start');
-  }
-  await new Promise((r) => setTimeout(r, 100));
-}
+const bridge = await startScriptedBridge({ port: BRIDGE_PORT, origin: `http://127.0.0.1:${WEB_PORT}` });
 
 const chromium = await loadChromium();
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-const stack = await startWeb();
+const stack = await startWeb({ webPort: WEB_PORT, outDir: path.join(root, 'e2e/.dist-ce-api') });
 let exitCode = 0;
 try {
   console.log(`Chromium ${browser.version()} — Engine Lab and the public API (scripted recognizer)`);
-  console.log(`  ${bridgeLog.join('').trim().split('\n')[0]}`);
+  console.log(`  ${bridge.banner}`);
   const errors = [];
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on('pageerror', (e) => errors.push(e.message));
@@ -105,7 +61,7 @@ try {
   await step('the Lab connects to the bridge; the API panel connects as the local principal', async () => {
     await page.goto(`${stack.web}/#/engine`);
     await page.getByRole('heading', { name: 'Engine Lab' }).waitFor();
-    await page.getByLabel('Bridge address').fill(`ws://127.0.0.1:${BRIDGE_PORT}`);
+    await page.getByLabel('Bridge address').fill(bridge.url);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByText(/Connected · 1 recognizer/).waitFor({ timeout: 15000 });
     await panel.getByRole('button', { name: 'Connect to the API' }).click();
@@ -167,7 +123,7 @@ try {
 } finally {
   await browser.close();
   stack.stop();
-  bridge.kill('SIGINT');
+  bridge.stop();
 }
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed`);
 process.exit(exitCode);

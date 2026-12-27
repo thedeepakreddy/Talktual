@@ -84,7 +84,7 @@ for the Phase 15 performance method (CE-P15-R004).
 
 | Check | Result |
 |---|---|
-| `scripts/verify.sh` (full gate) | exit 0, "all gates passed": 2 195 passed / 0 failed / 14 ignored across 253 result lines (Phase 13: 2 090; the difference is the 35 `ce-api` tests, which run in three gates); fmt, clippy `-D warnings`, docs, every per-phase release gate including the new Phase 14 gate, the cross-target compile checks (`ce-api` on iOS, Android, Windows and macOS targets) and `cargo deny` all passed. The first run stopped when the disk filled up (a linker bus error, not a code failure); the build cache was cleared and the run repeated from the start |
+| `scripts/verify.sh` (full gate) | exit 0, "all gates passed": 2 195 passed / 0 failed / 14 ignored across 259 result lines (corrected in Phase 15 from a miscounted 253) (Phase 13: 2 090; the difference is the 35 `ce-api` tests, which run in three gates); fmt, clippy `-D warnings`, docs, every per-phase release gate including the new Phase 14 gate, the cross-target compile checks (`ce-api` on iOS, Android, Windows and macOS targets) and `cargo deny` all passed. The first run stopped when the disk filled up (a linker bus error, not a code failure); the build cache was cleared and the run repeated from the start |
 | MSRV `cargo +1.85.0 check --workspace --all-targets --all-features` | exit 0 |
 | `cargo deny check` (workspace) | part of `verify.sh` |
 | `ce-api` alone | 23 unit + 12 integration tests; three repeat runs of the integration tests, all passed |

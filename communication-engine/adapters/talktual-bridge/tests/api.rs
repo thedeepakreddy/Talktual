@@ -12,7 +12,7 @@ use ce_core::speech::{LanguageSupport, LanguageTag};
 use ce_speech::fake::{ScriptedFactory, UtteranceScript};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use talktual_bridge::{API_PATH, Bridge, BridgeConfig};
+use talktual_bridge::{API_PATH, Bridge, BridgeConfig, config_text};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -324,4 +324,24 @@ async fn other_api_paths_and_foreign_origins_are_refused() {
     let m = ws.next().await.unwrap().unwrap();
     let v: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
     assert_eq!(v["error"]["code"], "credentials.unavailable");
+}
+
+#[test]
+fn the_config_text_is_stable_and_names_no_path() {
+    let mut cfg = BridgeConfig::default();
+    let a = config_text(&cfg);
+    assert_eq!(a, config_text(&cfg), "same settings, same text");
+    assert!(a.starts_with("engine {\"config_version\":"));
+    assert!(a.contains("\nbridge origins=[\"http://localhost:5173\""));
+    assert!(a.contains("log_finals=off"));
+    assert!(a.contains("\napi GatewayConfig { local: Some("));
+    assert!(a.contains("credentials: None"), "no API keys without A-5");
+    cfg.log_finals = Some("/private/finals.jsonl".into());
+    cfg.allowed_origins.push("http://example.test:5173".into());
+    let b = config_text(&cfg);
+    assert!(
+        b.contains("log_finals=set") && !b.contains("/private"),
+        "the path is never part of it"
+    );
+    assert_ne!(a, b, "a changed setting changes the text");
 }

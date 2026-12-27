@@ -60,6 +60,37 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use protocol::{ClientMsg, PROTOCOL, Segmentation, ServerMsg, decode_pcm};
 use push_backend::PushBackend;
 
+/// The engine settings the bridge runs with.
+pub fn engine_config() -> communication_engine::contracts::config::EngineConfig {
+    let mut config = communication_engine::contracts::config::EngineConfig::default();
+    config.speech.max_concurrent_recognitions = 8;
+    // Network audio arrives in bursts (jitter, throttled tabs): give the
+    // capture ring CE's maximum (5 s) instead of the 250 ms device default.
+    config.audio.capture_ring_ms = 5_000;
+    config
+}
+
+/// The bridge's effective settings as canonical text (`--print-config`):
+/// the engine, bridge and API settings, in a fixed order, with the
+/// finals-log path reduced to whether it is set. A release candidate's
+/// configuration fingerprint is the SHA-256 of this text (Phase 15,
+/// `scripts/candidate-identity.sh`).
+pub fn config_text(cfg: &BridgeConfig) -> String {
+    let engine = serde_json::to_string(&engine_config()).unwrap_or_default();
+    format!(
+        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\napi {:?}\n",
+        cfg.allowed_origins,
+        cfg.stop_timeout.as_millis(),
+        cfg.recognition,
+        if cfg.log_finals.is_some() {
+            "set"
+        } else {
+            "off"
+        },
+        api_config(),
+    )
+}
+
 /// Bridge settings.
 #[derive(Clone, Debug)]
 pub struct BridgeConfig {
@@ -163,13 +194,8 @@ impl Bridge {
             ce_core::speech::LanguageSupport::Unknown => None,
         };
         let backend = PushBackend::new();
-        let mut config = communication_engine::contracts::config::EngineConfig::default();
-        config.speech.max_concurrent_recognitions = 8;
-        // Network audio arrives in bursts (jitter, throttled tabs): give the
-        // capture ring CE's maximum (5 s) instead of the 250 ms device default.
-        config.audio.capture_ring_ms = 5_000;
         let builder = Engine::builder()
-            .config(config)
+            .config(engine_config())
             .audio_backend(Arc::new(backend.clone()))
             .asr_adapter(factory);
         let engine = phases6_9::register(builder)?.build()?;
