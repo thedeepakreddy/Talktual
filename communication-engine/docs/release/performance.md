@@ -113,6 +113,29 @@ with the release build rebuilt at C1:
 A, B and D agree with the first run. In run 3 of C the median moved to
 12.2 ms: see O-2.
 
+### Rerun at C2
+
+The same probe on candidate C2 (`417dcde`, `README.md` §Candidate), with
+the release build rebuilt at C2:
+
+| Block · run | n | mean | p50 | p95 | p99 | max |
+|---|---|---|---|---|---|---|
+| A · API `system.health` round trip · 1 | 2000 | 0.090 | 0.076 | 0.174 | 0.410 | 0.674 |
+| A · API `system.health` round trip · 2 | 2000 | 0.078 | 0.071 | 0.127 | 0.293 | 0.652 |
+| A · API `system.health` round trip · 3 | 2000 | 0.070 | 0.064 | 0.099 | 0.257 | 0.768 |
+| B · Lab socket open → `ready` · 1 | 20 | 3.04 | 2.81 | 4.39 | 4.39 | 4.39 |
+| B · Lab socket open → `ready` · 2 | 20 | 2.33 | 2.33 | 3.16 | 3.16 | 3.16 |
+| B · Lab socket open → `ready` · 3 | 20 | 2.39 | 2.31 | 3.05 | 3.05 | 3.05 |
+| C · `stop` → `final`, paced audio (scripted) · 1 | 20 | 3.93 | 1.09 | 13.03 | 13.03 | 13.03 |
+| C · `stop` → `final`, paced audio (scripted) · 2 | 20 | 4.84 | 1.01 | 12.75 | 12.75 | 12.75 |
+| C · `stop` → `final`, paced audio (scripted) · 3 | 20 | 2.57 | 0.937 | 12.05 | 12.05 | 12.05 |
+| D · `stop` → `final`, burst at `ready` (scripted) · 1 | 20 | 300.18 | 300.86 | 304.75 | 304.75 | 304.75 |
+| D · `stop` → `final`, burst at `ready` (scripted) · 2 | 20 | 300.57 | 300.71 | 304.01 | 304.01 | 304.01 |
+| D · `stop` → `final`, burst at `ready` (scripted) · 3 | 20 | 300.09 | 300.78 | 304.73 | 304.73 | 304.73 |
+
+All four blocks agree with C1. C2 changed the phrasebook list and test
+data, not a measured path. The ~12 ms values of O-2 appear again at p95.
+
 ### Observation O-2 — paced `stop` → `final` takes one of two values
 
 * **What was seen.** The C samples fall in two groups: about 0.7–1.2 ms,

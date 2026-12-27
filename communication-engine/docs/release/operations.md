@@ -92,7 +92,8 @@ The API settings are `api_config()`:
 
 | `main` at | What it contains |
 |---|---|
-| C1, this candidate (`README.md`) | Phases 1–15 |
+| C2, this candidate (`README.md`) | Phases 1–15 and the fixes after C1 |
+| `2cea3f6` (C1 `5261ffb` and its identity record) | Phases 1–15 |
 | `a3d2ce7` | Phases 1–14 (Phase 14 public API) |
 | `038f75d` | Phases 1–13 and the Phases 1–10 connection work |
 

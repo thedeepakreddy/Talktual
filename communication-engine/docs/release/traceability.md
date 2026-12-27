@@ -138,7 +138,7 @@ gateway); the bridge `/api/v1`; `src/sdk/`; the Lab Phase 14 panel.
 | CE-P15-R003 | Full regression and cross-phase end-to-end | G, M, B, F, E; `e2e/ce-lab.mjs` 11 steps | closed, limited: scripted recognizer; Phase 8 has no engine call (D5); the consumer call flow needs the signaling server, whose packages are not installed here | |
 | CE-P15-R004 | Reproducible performance, no invented targets | `performance.md`; `e2e/ce-perf.mjs` and the phase benchmarks | closed (values only; no thresholds are approved, A-6) | |
 | CE-P15-R005 | Fault matrix | `reliability.md` | closed, limited: soak is the measured runs only | |
-| CE-P15-R006 | Security and privacy review; `cargo deny` | `security-privacy.md`; G (`cargo deny`) | closed, limited: `npm audit` not run (it sends the lockfile to an external service; owner item O-4) | |
+| CE-P15-R006 | Security and privacy review; `cargo deny` | `security-privacy.md`; G (`cargo deny`) | closed, limited: `npm audit` ran at C2; three dev-only findings remain (S-6) | |
 | CE-P15-R007 | Compatibility matrix | `compatibility.md` | closed | |
 | CE-P15-R008 | Operational docs | `operations.md`, `release-notes.md` | closed | |
 | CE-P15-R009 | Decision record left for reviewer and owner | `decision.md` | closed (recommendation only) | |

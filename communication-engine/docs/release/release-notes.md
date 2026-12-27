@@ -1,4 +1,4 @@
-# Release notes — Communication Engine, Phases 10–15 (candidate C1)
+# Release notes — Communication Engine, Phases 10–15 (candidate C2)
 
 These notes describe the candidate. They are not a release. A release
 needs the owner's authorization (A-7) after the decision in `decision.md`.
@@ -73,6 +73,21 @@ needs the owner's authorization (A-7) after the decision in `decision.md`.
   signaling server.
 * **The evidence package.** `docs/release/`.
 
+### Candidate C2 — fixes since C1
+
+* **Translation data.** Three English–Spanish sentence pairs of the Phase 6
+  fixtures had Spanish with another meaning. They are corrected, the
+  Phase 6 evaluation was rerun, and the bridge's phrasebook now answers
+  them (connection report finding 1, R-7).
+* **Signaling server.** `ws` 8.23.4 instead of 8.21.0 in its lockfile, for
+  a denial-of-service advisory (GHSA-37g9-w4hg-h9qr).
+* **Real recognizer adapter.** Its lockfile now lists the engine's
+  Phase 10–14 crates and the same `serde_json`, `serde` and
+  `pin-project-lite` versions as the workspace: its `cargo deny` advisories
+  and yanked crates are cleared.
+* **Tests and tooling.** A selector fix in `e2e/ce-bridge.mjs`, and the
+  fingerprint label in `candidate-identity.sh`.
+
 ## Compatibility
 
 * **Existing interfaces.** The Engine Lab protocol and the engine's
@@ -86,8 +101,8 @@ needs the owner's authorization (A-7) after the decision in `decision.md`.
 
 ## Known limitations
 
-* **The real speech model was not exercised at this candidate.** No model
-  is in this environment.
+* **The real speech model ran at C2 on synthetic speech only.** It was
+  not tried with a human voice or a real microphone (`risks.md` R-1).
 * **Scripted pieces.** Phases 6 and 9 run with scripted translation and
   speech in the Lab.
 * **Phase 8 voice.** It has no engine call in the web app (D5).

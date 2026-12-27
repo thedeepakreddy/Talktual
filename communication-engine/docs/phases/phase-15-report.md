@@ -187,3 +187,7 @@ unchanged.
   1. rerun the gates and the browser tests;
   2. run `scripts/candidate-identity.sh` on the new commit;
   3. update `../release/README.md` §Candidate.
+* **C2 (2026-12-27).** The first new candidate, `417dcde`: the fixes after
+  C1 (translation data, two lockfiles, a test selector), with every gate
+  and browser test rerun and the real model exercised for the first time
+  in Phases 10–15. Recorded in `../release/README.md` §Candidate.

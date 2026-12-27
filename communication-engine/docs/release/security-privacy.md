@@ -44,7 +44,7 @@
 | S-3 | No TLS: `ws://` on loopback | low on loopback | A phone or remote use needs `wss://` and HTTPS; untested |
 | S-4 | `--log-finals` writes transcript text to a file in clear | low (opt-in, documented) | Unchanged; off by default |
 | S-5 | Memory integrity uses `fnv1a64`, which detects accidental corruption but not tampering (`cryptographic: false`) | low (in-memory, single process) | D-06; cryptographic integrity waits for A-5 |
-| S-6 | `npm audit` was not run. It sends the dependency list to the npm service, an external transmission that needs the owner's approval | — | Owner item O-4 |
+| S-6 | Web dependency advisories. `npm audit` ran at C2 (it sends the public list of package names and versions to the npm registry, nothing else; it first ran by itself during `npm ci`). Signaling server: `ws` 8.21.0, high, GHSA-37g9-w4hg-h9qr (memory exhaustion through pong responses). Web app, test and build tools only: `jsdom` 26.1.0 → `parse5`, high, GHSA-wp8c-jm64-5g84; `semver` 6.3.1 under Babel, moderate, GHSA-rfgr-cjwv-66j6 | high for `ws` (it is served); low for the rest (never shipped, trusted input) | `ws` fixed at C2 (8.23.4, lockfile only; `npm audit --omit=dev` in `signaling-server`: 0). The other three stay: the `jsdom` fix is a major version (owner's call, R-13) |
 
 No finding is a regression introduced by Phases 10–15 beyond S-1, which
 Phase 14 introduced by design (D-18) and documented in ADR-0040.
@@ -61,6 +61,15 @@ Phase 14 introduced by design (D-18) and documented in ADR-0040.
   model, no dataset, no native library and no cryptographic library.
 * **Lockfile digests.** They are recorded in `README.md` §Candidate. A
   changed lockfile makes a new candidate.
+* **At C2.** Two lockfiles changed, adding no package:
+  * `signaling-server/package-lock.json`: `ws` 8.23.4 (S-6);
+  * `adapters/ce-asr-sherpa/Cargo.lock`: the engine's own Phase 10–14
+    crates were missing (a clean build added them). Its `serde_json`
+    1.0.154 had three advisories, and `serde`, `serde_derive`,
+    `serde_core` 1.0.229 and `pin-project-lite` 0.2.18 were yanked. They
+    now match the workspace (1.0.157, 1.0.230, 0.2.19), and `cargo deny
+    check` with the adapter's own `deny.toml` passes, with the same four
+    duplicate warnings as the bridge.
 
 ## Privacy restrictions re-checked
 
