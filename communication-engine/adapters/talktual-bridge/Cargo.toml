@@ -17,6 +17,7 @@ ce-core = { path = "../../crates/ce-core" }
 ce-audio = { path = "../../crates/ce-audio" }
 ce-speech = { path = "../../crates/ce-speech" }
 communication-engine = { path = "../../crates/communication-engine" }
+ce-api = { path = "../../crates/ce-api" }
 ce-asr-sherpa = { path = "../ce-asr-sherpa" }
 tokio = { version = "1.40", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }

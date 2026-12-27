@@ -87,6 +87,9 @@ change), **blocked** (needs an approval gate), **owner** (open question).
 | D-13 | Each phase is pushed to `main` by fast-forward only after `scripts/verify.sh` passes; no force-push | applied | Owner instruction of 2026-12-26 ("push to main") |
 | D-14 | The consumer Rewind page keeps its "Nothing is kept" promise: Talktual's own AIR and call conversations do not use engine memory. Engine memory is reachable only in the Engine Lab, after the user opts in for that test | owner (open question) | Saving consumer conversations changes a published privacy promise; the spec does not decide it |
 | D-15 | With memory on, the bridge keeps the session open after a graceful `end` (recording stopped) so it can be rewound; the next `start`, `abort` or socket close erases it | applied | Rewinding needs the session after Stop; erasure stays tied to the session (ADR-0037 §Talktual bridge) |
+| D-16 | The v1 catalog is nineteen operations over sessions, streams, usage, quota status, audit and credentials; recognition audio is not an API operation (it stays on the Engine Lab protocol) | applied | Smallest catalog covering CE-P14-R001..R010; adding operations is compatible within v1 (ADR-0040) |
+| D-17 | How long a deprecated v1 operation stays served before a v2 may remove it | owner (open question) | The spec asks for deprecation rules but gives no window; the catalog can mark `deprecated` with `since` and `replacement` |
+| D-18 | The bridge serves the API at `/api/v1` on its existing port. A loopback connection that passed the origin check is the local principal of project `local` with every scope; Engine Lab recognitions are adopted into `local` read-only (`origin: host`, not closable through the API) | applied | CE-P14-R008 ("the bridge's `api` channel; loopback and origin allowlist"); a separate path keeps the Lab protocol unchanged; keys stay off (A-5) |
 
 ## 4. Requirements (traceability IDs)
 
@@ -196,7 +199,7 @@ Phase 15 traceability matrix.
 | 11 | implemented, verified (not certified; owner acceptance pending) | `phase-11-report.md`, ADR-0037; `verify.sh` exit 0 (1 730 / 0 / 14), MSRV 1.85 ok; the Rewind page part of R013 is deferred to D-14 |
 | 12 | implemented by the parallel session from `PHASE12_HANDOFF.md`, integrated and re-verified on the merged tree (not certified; owner acceptance pending; owner unknowns U-1..U-10) | `phase-12-report.md`, ADR-0038; merged-tree `verify.sh` exit 0 (1 972 / 0 / 14), cross-target checks run, MSRV 1.85 ok |
 | 13 | implemented, verified (not certified; owner acceptance pending) | `phase-13-report.md`, ADR-0039; `verify.sh` exit 0 (2 090 / 0 / 14), cross-target checks run, MSRV 1.85 ok; OCR stays a seam (D-08, A-4); device evidence is the fake and push backends only |
-| 14 | not-started | |
+| 14 | implemented, verified (not certified; owner acceptance pending) | `phase-14-report.md`, ADR-0040; `verify.sh` exit 0 (2 195 / 0 / 14), cross-target checks run, MSRV 1.85 ok; browser test `e2e/ce-api.mjs` 4/4 on the scripted recognizer; API keys wait for A-5, quotas for A-6 |
 | 15 | not-started | |
 
 ## 6. Risk register
@@ -237,5 +240,6 @@ transport. Per phase:
   The consumer Rewind page is unchanged (D-14).
 * P12: `routes` message; routing panel.
 * P13: `modalities` message; captions, devices and permissions.
-* P14: an `api` channel carrying versioned requests and a resumable event
-  stream; the TypeScript SDK in `src/sdk/` uses it.
+* P14: the API at `/api/v1` on the bridge's port (D-18), carrying versioned
+  requests and resumable session streams; the TypeScript SDK in `src/sdk/`
+  uses it, and the Engine Lab's Phase 14 panel uses the SDK.

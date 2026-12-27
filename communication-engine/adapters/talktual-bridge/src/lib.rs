@@ -15,6 +15,14 @@
 //! only, until the session closes (ADR-0037). Transcript text crosses the
 //! socket only to the client that sent the audio. By default the server binds to 127.0.0.1 and accepts browser
 //! connections only from the configured origins.
+//!
+//! The same port also serves CE's versioned public API (Phase 14,
+//! ADR-0040) at [`API_PATH`] through a [`ce_api::Gateway`]. A loopback
+//! connection that passed the origin check acts as the local principal in
+//! project `local` (D-18); any other connection must authenticate with a
+//! key, and keys are unavailable until a hashing library is approved (A-5).
+//! Every recognition session of the Engine Lab is adopted into `local`,
+//! read-only to the API, so the Lab can follow it as a stream.
 
 #![forbid(unsafe_code)]
 
@@ -25,9 +33,10 @@ pub mod push_backend;
 pub mod speaker;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ce_api::{Gateway, GatewayConfig, LocalPrincipal, Outbound, ProjectId, QuotaConfig, Scope};
 use ce_core::ErrorCategory;
 use ce_core::conversation::{AssertionSource, SpeakerAssertion};
 use ce_core::memory::MemoryPolicy;
@@ -86,6 +95,38 @@ impl Default for BridgeConfig {
     }
 }
 
+/// Path of the versioned public API (Phase 14). Other paths under `/api`
+/// are refused with 404; every other path is the Engine Lab protocol.
+pub const API_PATH: &str = "/api/v1";
+
+/// The project local connections act in, and Lab sessions are adopted into.
+pub const API_LOCAL_PROJECT: &str = "local";
+
+/// The bridge's gateway settings. **Local-development values**, chosen for
+/// one person testing on one machine; they are not a recommendation for any
+/// deployment. No quota is configured (A-6) and no key digest is installed
+/// (A-5).
+pub fn api_config() -> GatewayConfig {
+    GatewayConfig {
+        local: Some(LocalPrincipal {
+            project: ProjectId::new(API_LOCAL_PROJECT).unwrap_or_else(|_| unreachable!()),
+            scopes: Scope::all(),
+        }),
+        credentials: None,
+        max_frame_bytes: 64 * 1024,
+        max_list: 100,
+        stream_capacity: 256,
+        max_streams: 64,
+        max_sessions: 256,
+        max_credentials_per_project: 16,
+        idempotency_capacity: 1_024,
+        usage_recent: 512,
+        usage_dedupe: 8_192,
+        audit_recent: 512,
+        quotas: QuotaConfig::default(),
+    }
+}
+
 /// A running bridge.
 pub struct Bridge {
     engine: Engine,
@@ -96,6 +137,7 @@ pub struct Bridge {
     model: Option<String>,
     language_ok: Box<dyn Fn(&str) -> bool + Send + Sync>,
     log: Option<std::sync::Mutex<std::fs::File>>,
+    gateway: Arc<Gateway>,
 }
 
 impl std::fmt::Debug for Bridge {
@@ -132,6 +174,20 @@ impl Bridge {
             .asr_adapter(factory);
         let engine = phases6_9::register(builder)?.build()?;
         engine.start().await?;
+        let gateway = Arc::new(
+            Gateway::new(api_config(), Arc::new(SystemClock::new())).map_err(|_| {
+                CeError::new(
+                    ErrorCategory::InvalidConfig,
+                    "bridge.api_config",
+                    "the API gateway settings are invalid",
+                )
+            })?,
+        );
+        let events = engine.subscribe()?;
+        {
+            let gateway = gateway.clone();
+            tokio::spawn(async move { gateway.pump(events).await });
+        }
         let log = match &cfg.log_finals {
             Some(p) => Some(std::sync::Mutex::new(
                 std::fs::OpenOptions::new()
@@ -151,6 +207,7 @@ impl Bridge {
         };
         Ok(Arc::new(Self {
             log,
+            gateway,
             engine,
             backend,
             open_lock: tokio::sync::Mutex::new(()),
@@ -180,24 +237,39 @@ impl Bridge {
         }
     }
 
-    async fn connection(self: Arc<Self>, tcp: TcpStream, _peer: SocketAddr) {
+    async fn connection(self: Arc<Self>, tcp: TcpStream, peer: SocketAddr) {
         let allowed = self.cfg.allowed_origins.clone();
+        let api = Arc::new(Mutex::new(false));
+        let api_cb = api.clone();
         // The callback's signature (and its large error type) is fixed by
         // tungstenite's handshake API.
         #[allow(clippy::result_large_err)]
         let check = move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-            match req.headers().get("origin").and_then(|o| o.to_str().ok()) {
-                Some(o) if !allowed.iter().any(|a| a == o) => {
-                    let mut r = ErrorResponse::new(Some("origin not allowed".into()));
-                    *r.status_mut() = StatusCode::FORBIDDEN;
-                    Err(r)
-                }
-                _ => Ok(resp),
+            if let Some(o) = req.headers().get("origin").and_then(|o| o.to_str().ok())
+                && !allowed.iter().any(|a| a == o)
+            {
+                let mut r = ErrorResponse::new(Some("origin not allowed".into()));
+                *r.status_mut() = StatusCode::FORBIDDEN;
+                return Err(r);
             }
+            let path = req.uri().path();
+            if path == API_PATH {
+                *api_cb.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            } else if path == "/api" || path.starts_with("/api/") {
+                let mut r = ErrorResponse::new(Some("no such API version".into()));
+                *r.status_mut() = StatusCode::NOT_FOUND;
+                return Err(r);
+            }
+            Ok(resp)
         };
         let Ok(ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else {
             return;
         };
+        if *api.lock().unwrap_or_else(|p| p.into_inner()) {
+            // The origin check passed (allowed or absent); only loopback
+            // peers may act as the local principal.
+            return self.api_connection(ws, peer.ip().is_loopback()).await;
+        }
         let (mut tx, mut rx) = ws.split();
         let mut session = Session::default();
         let mut speech = phases6_9::SpeechPort::default();
@@ -476,6 +548,49 @@ impl Bridge {
         }
     }
 
+    /// One connection to the versioned API (Phase 14).
+    async fn api_connection(
+        &self,
+        ws: tokio_tungstenite::WebSocketStream<TcpStream>,
+        trusted: bool,
+    ) {
+        let (mut tx, mut rx) = ws.split();
+        let mut conn = self.gateway.connect(trusted);
+        let wake = conn.notifier();
+        loop {
+            let mut out: Vec<Outbound> = Vec::new();
+            tokio::select! {
+                msg = rx.next() => match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        out.push(self.gateway.handle(&self.engine, &mut conn, &t).await);
+                    }
+                    Some(Ok(Message::Binary(_))) => {
+                        // Frames are JSON text; a binary frame is not a request.
+                        out.push(self.gateway.handle(&self.engine, &mut conn, "<binary frame>").await);
+                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                },
+                () = wake.notified() => {}
+            }
+            out.extend(self.gateway.drain(&mut conn));
+            let mut failed = false;
+            for o in out {
+                let Ok(text) = serde_json::to_string(&o) else {
+                    continue;
+                };
+                if tx.send(Message::Text(text.into())).await.is_err() {
+                    failed = true;
+                    break;
+                }
+            }
+            if failed {
+                break;
+            }
+        }
+        self.gateway.disconnect(&conn);
+    }
+
     async fn open(&self, s: &mut Session, rate: u32, seg: Segmentation) -> Result<(), CeError> {
         let mut config = SessionConfig::default();
         if s.memory {
@@ -484,6 +599,10 @@ impl Bridge {
         }
         let info = self.engine.create_session(config).await?;
         s.session = Some(info.id);
+        // Phase 14: the API can follow (not close) this session.
+        if let Ok(project) = ProjectId::new(API_LOCAL_PROJECT) {
+            self.gateway.adopt(&project, info.id, info.created_at);
+        }
         // The browser user consented to this route in Talktual before the
         // microphone was opened; CE's own gate is satisfied for this session.
         self.engine

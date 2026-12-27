@@ -96,6 +96,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-api"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "communication-engine",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ce-asr-sherpa"
 version = "0.1.0"
 dependencies = [
@@ -1117,6 +1129,7 @@ dependencies = [
 name = "talktual-bridge"
 version = "0.1.0"
 dependencies = [
+ "ce-api",
  "ce-asr-sherpa",
  "ce-audio",
  "ce-audio-intel",

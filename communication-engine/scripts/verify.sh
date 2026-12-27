@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verification gates for the Communication Engine workspace (Phases 1-11).
+# Verification gates for the Communication Engine workspace (Phases 1-14).
 # Usage: scripts/verify.sh            (from anywhere)
 #        CE_SKIP_DENY=1 scripts/verify.sh   (skip cargo-deny if not installed)
 set -euo pipefail
@@ -83,10 +83,13 @@ step "modalities (Phase 13): contracts, audio view (derived permission, scoped d
 cargo test --release -p ce-modality
 cargo test --release -p communication-engine --test modality_runtime
 
+step "public API (Phase 14): contract catalog, errors, credentials (test-only digest), streams (credit, resume, gaps, redaction), metering, quotas, audit, and the gateway through a real engine (isolation, idempotency, revocation, concurrency), optimized"
+cargo test --release -p ce-api
+
 step "cross-target check (compile only; targets installed via rustup only)"
 for target in aarch64-apple-ios aarch64-linux-android x86_64-pc-windows-msvc aarch64-apple-darwin; do
   if rustup target list --installed 2>/dev/null | grep -qx "$target"; then
-    cargo check -p ce-core -p ce-audio -p ce-audio-intel -p ce-speech -p ce-semantic -p ce-translate -p ce-orchestrate -p ce-voice -p ce-delivery -p ce-conversation -p ce-memory -p ce-route -p ce-modality -p communication-engine --all-features --target "$target"
+    cargo check -p ce-core -p ce-audio -p ce-audio-intel -p ce-speech -p ce-semantic -p ce-translate -p ce-orchestrate -p ce-voice -p ce-delivery -p ce-conversation -p ce-memory -p ce-route -p ce-modality -p communication-engine -p ce-api --all-features --target "$target"
   else
     echo "skip $target (not installed: rustup target add $target)"
   fi

@@ -10,6 +10,7 @@ import { LAB_CAMERA, useEngineLab, type LabDeps, type LabMode, type MemoryContro
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
 import type { PhaseOptions } from '../engineLab/phases6to9';
 import { ConversationCorrections, Phases6to9, PhaseSwitches } from './engineLab/Phases6to9';
+import { Phase14Api } from './engineLab/Phase14Api';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -1122,6 +1123,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
         {s.warnings.length > 0 && <p className="pb-3 text-label text-fg-muted">Warnings: {s.warnings.join(', ')}</p>}
       </Section>
 
+      <Phase14Api url={url} openSocket={deps?.openSocket} />
       <Phase13 key={s.modality?.generation ?? 0} s={s} connected={connected} controls={lab.modality} />
       <Phase11 s={s} connected={connected} controls={lab.memory} />
       <Phase10 s={s} name={speaker} setName={setSpeaker} onAssert={lab.assertSpeaker} />

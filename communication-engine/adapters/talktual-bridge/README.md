@@ -107,7 +107,12 @@ Things worth trying:
   a shorter one while it plays: the first ends as "superseded".
 * with "Run modalities" on: speak while the simulated camera is unplugged
   or failing (audio and captions carry on; only visual frames degrade),
-  then deny the camera and try to describe a frame (refused).
+  then deny the camera and try to describe a frame (refused);
+* in **Phase 14 · Public API & SDK**: press **Connect to the API**, start
+  listening, press **Refresh**, then **Follow** the Lab recognition and
+  speak: the same transcript arrives through the versioned API as another
+  application would see it. **Create a session**, then **Send again with
+  the same key** (the server replays the result; nothing runs twice).
 
 **5. Measure (optional).** To score the test, run the bridge yourself with
 the transcript log, read the sentences in
@@ -137,6 +142,22 @@ contains your transcripts: delete it when you are done.
 ```bash
 cargo run --release -- [--listen 127.0.0.1:8091] [--allow-origin http://my-host:5173] [--log-finals FILE]
 VITE_ASR_ENGINE=ce VITE_CE_BRIDGE_URL=ws://127.0.0.1:8091 npm run dev     # in the repository root
+```
+
+Without the speech model, the scripted bridge runs everything else for
+real (the engine, the Engine Lab protocol and the API): every recognition
+returns the scripted sentence "hello world again", whatever you say.
+
+```bash
+cargo run --example scripted_bridge     # instead of the bridge above; same port, origins and --allow-origin
+```
+
+The browser test of the Engine Lab and the API runs on the scripted
+bridge (Chromium's fake microphone; no model):
+
+```bash
+cargo build --example scripted_bridge   # here, once
+node e2e/ce-api.mjs                     # in the repository root
 ```
 
 To use a phone, Talktual needs HTTPS (secure context) and the bridge
@@ -232,6 +253,18 @@ See [`src/protocol.rs`](src/protocol.rs):
   Without memory the session, and its modalities, close after `end` (and
   on `abort`, the next `start` or socket close); their final events are
   not forwarded, so a client ends its capture indicator there.
+
+## Public API (v1, Phase 14)
+
+The same port serves CE's versioned API at `ws://127.0.0.1:8091/api/v1`
+(ADR-0040): JSON request frames `{v: 1, id, op, project, idempotency_key?,
+body}`, response frames and resumable session streams. Other `/api/…`
+paths answer 404; the origin allowlist applies. A loopback connection acts
+as the local principal of project `local`; API keys are off until a hashing
+library is approved, and no quota is configured. Every Engine Lab
+recognition is visible to the API in project `local`, read-only. The
+TypeScript client is `src/sdk/` in the repository root (its README has
+examples).
 
 ## Verify
 
