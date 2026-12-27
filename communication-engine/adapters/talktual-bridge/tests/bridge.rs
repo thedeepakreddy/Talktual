@@ -14,6 +14,7 @@ use ce_speech::fake::{ScriptedFactory, UtteranceScript};
 use ce_speech::{AdapterHypothesis, AsrAdapter, AsrFactory, LoadOutcome};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use talktual_bridge::lead_in::{LeadIn, ZIPFORMER_LEAD_IN_MS};
 use talktual_bridge::{Bridge, BridgeConfig};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
@@ -206,12 +207,16 @@ async fn concurrent_pushes_are_independent_sessions() {
     }
 }
 
-fn real() -> ce_asr_sherpa::SherpaFactory {
+/// The recognizer as the program sets it up.
+fn real() -> impl AsrFactory + 'static {
     let dir =
         ce_asr_sherpa::model_dir_from_env().expect("CE_SHERPA_MODEL_DIR must point at the model");
-    ce_asr_sherpa::SherpaFactory::new(ce_asr_sherpa::SherpaConfig::zipformer_en_2023_06_26_int8(
-        dir,
-    ))
+    LeadIn::new(
+        ce_asr_sherpa::SherpaFactory::new(
+            ce_asr_sherpa::SherpaConfig::zipformer_en_2023_06_26_int8(dir),
+        ),
+        ZIPFORMER_LEAD_IN_MS,
+    )
 }
 
 fn fixture(id: &str) -> Vec<f32> {
@@ -1274,6 +1279,41 @@ async fn routes_are_decided_reported_and_enforced() {
         if m["topic"] == "route" || m["type"] == "routes" {
             assert!(!m.to_string().contains("hello"), "{m}");
         }
+    }
+}
+
+/// People speak the moment they press the button; the model loses the first
+/// words of audio that starts with speech.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the sherpa-onnx model (CE_SHERPA_MODEL_DIR)"]
+async fn the_real_model_hears_the_first_words_of_speech_that_starts_at_once() {
+    let (url, _b) = serve(real()).await;
+    for (name, first) in [
+        ("dev_kal16_station", "GOOD MORNING"),
+        ("test_slt_thanks", "THANK YOU"),
+        ("test_kal16_slowly", "CAN YOU"),
+        ("dev_awb_yes", "YES"),
+    ] {
+        let speech = fixture(name);
+        let start = speech.iter().position(|v| v.abs() > 0.01).unwrap();
+        let mut audio = speech[start..].to_vec();
+        audio.extend(vec![0.0f32; 7_200]);
+        let mut ws = connect(&url, Some("http://localhost:5173")).await.unwrap();
+        send_json(
+            &mut ws,
+            serde_json::json!({"type":"start","lang":"en-US","sampleRate":16000,"segmentation":"continuous"}),
+        )
+        .await;
+        assert_eq!(ready(&mut ws).await["type"], "ready");
+        send_pcm_paced(&mut ws, &audio, 16_000, true).await;
+        send_json(&mut ws, serde_json::json!({"type":"stop"})).await;
+        let msgs = collect(&mut ws).await;
+        let text: Vec<&str> = msgs
+            .iter()
+            .filter(|m| m["type"] == "final")
+            .filter_map(|m| m["text"].as_str())
+            .collect();
+        assert!(text.join(" ").starts_with(first), "{name}: {text:?}");
     }
 }
 

@@ -50,7 +50,7 @@ provider. **n/a** = not applicable, with the reason.
 | 2 | `stop_audio` | — | — | — | n/a: pauses a stream to start it again. A test opens and closes its stream; between tests the browser's microphone is off |
 | 3 | `start_analysis`, `analysis_status` | `start` (`analysis` or hands-free), `status.analysis` | Phase 3 | B `diagnostics_…`; L | real |
 | 3 | `start_analysis_with`, `stop_analysis` | — | — | — | n/a: the first takes an activity detector as code; analysis ends with the stream |
-| 4 | `start_recognition`, `recognition_status` | `start`, `status.recognition` | Phase 4 | B `a_push_…`, `diagnostics_…`; L. Real model: two ignored tests in B | real |
+| 4 | `start_recognition`, `recognition_status` | `start`, `status.recognition` | Phase 4 | B `a_push_…`, `diagnostics_…`; L. Real model: three ignored tests in B | real |
 | 4 | `reset_recognition` | `reset` | Reset recognizer | B `diagnostics_…`; L | real |
 | 4 | `recognizers` | `info` | Phase 4 capabilities | B `diagnostics_…`; L | real |
 | 4 | `stop_recognition` | — | — | — | n/a: recognition ends with the stream, after its last final |
@@ -152,15 +152,18 @@ On Linux x86_64 with Rust 1.97.0, on the last commit that changes code:
 | `npx vitest run` | 604 passed, 0 failed, 0 skipped (36 files) |
 | `npm run build` | passes |
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (bridge) | pass |
-| `cargo test` (bridge) | 37 passed, 0 failed, 2 ignored |
-| `cargo test --release` (bridge) | 37 passed, 0 failed, 2 ignored |
+| `cargo test` (bridge) | 38 passed, 0 failed, 3 ignored |
+| `cargo test --release` (bridge) | 38 passed, 0 failed, 3 ignored |
+| `cargo test --release --test bridge -- --ignored` (real model) | 3 passed, 0 failed |
 | `cargo deny check` (bridge) | passes |
 
 The numbers include Phase 13, merged from `main`, and the hosted test
 service (bridge README, "Test from a phone"). Before that, this work alone
 took vitest from 561 to 583 and the bridge from 9 to 29.
 
-The two ignored tests need the real recognizer model. The engine's own
+The three ignored tests need the real recognizer model; it was downloaded
+later, with the owner's consent, to find out why the first words of a
+sentence were lost (bridge README, "Known limits"). The engine's own
 `scripts/verify.sh` was not run, because this work did not change the engine.
 
 **In a browser.** The buttons and results of §9 were also checked in
@@ -170,7 +173,7 @@ the bridge library that used a scripted recognizer in place of the model
 depends on a person speaking: recognition itself, and phrases separated by
 pauses (step 3). Sound was checked by measuring what the page plays, not by
 ear. The commands under "Prepare" and "Start" were not run as written,
-because the model is not here.
+because the model was not here then.
 
 ## 7. Known limits
 

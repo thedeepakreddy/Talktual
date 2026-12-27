@@ -66,7 +66,7 @@ export function QuickTest({ lab, notice, onShowAll }: { lab: EngineLab; notice: 
             : 'Starting… allow the microphone if the phone asks.'
           : heardNothing && !s.error
             ? 'No words recognized. Tap Start and speak a little louder.'
-            : 'Tap Start and say one short sentence in English.';
+            : 'Tap Start, wait for “Listening”, then say one short sentence in English.';
   return (
     <Page wide eyebrow="Communication Engine" title="Engine test" description="Speak, and see what the engine hears.">
       <Section title="Try it">

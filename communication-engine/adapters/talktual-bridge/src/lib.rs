@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 mod catalog;
+pub mod lead_in;
 pub mod phases6_9;
 pub mod protocol;
 pub mod push_backend;

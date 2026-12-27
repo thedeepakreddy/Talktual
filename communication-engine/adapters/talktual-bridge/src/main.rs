@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use ce_asr_sherpa::{SherpaConfig, SherpaFactory, model_dir_from_env};
 use ce_speech::AsrFactory;
+use talktual_bridge::lead_in::{LeadIn, ZIPFORMER_LEAD_IN_MS};
 use talktual_bridge::{Bridge, BridgeConfig};
 
 #[tokio::main]
@@ -46,7 +47,10 @@ async fn main() -> ExitCode {
         eprintln!("set CE_SHERPA_MODEL_DIR (see adapters/ce-asr-sherpa/scripts/fetch-model.sh)");
         return ExitCode::FAILURE;
     };
-    let factory = SherpaFactory::new(SherpaConfig::zipformer_en_2023_06_26_int8(dir));
+    let factory = LeadIn::new(
+        SherpaFactory::new(SherpaConfig::zipformer_en_2023_06_26_int8(dir)),
+        ZIPFORMER_LEAD_IN_MS,
+    );
     // Keep one adapter loaded for the life of the process: every
     // recognition then reuses the model instead of loading it per push.
     let mut warm = match factory.create() {

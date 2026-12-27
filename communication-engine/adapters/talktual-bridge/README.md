@@ -168,8 +168,8 @@ service when you have finished.
 2. Wait for the build. It downloads the model (about 350 MB) and compiles
    the engine, so the first one is slow.
 3. Open the service's address. It shows a small test page that connects by
-   itself: tap **Start**, allow the microphone, say one short sentence in
-   English, tap **Stop**. The words appear in capitals. **Show everything**
+   itself: tap **Start**, allow the microphone, wait for "Listening", say
+   one short sentence in English, tap **Stop**. The words appear in capitals. **Show everything**
    opens the full Engine Lab (step 4b above).
 4. Afterwards disconnect the Blueprint (on its own page) and then delete
    the service (its **Settings**, at the bottom). In this order: a connected
@@ -178,19 +178,21 @@ service when you have finished.
 What to expect:
 * **The free plan sleeps** after about 15 minutes without use. The next
   visit takes about a minute; the test page keeps trying for two.
-* **It may be too slow.** A free instance has a tenth of a processor. The
-  recognizer alone needs about 0.07 s of a full core per second of speech
-  (Phase 4 measurement), which is most of that. If words come late or stop,
-  choose a larger instance while you test; that costs money.
+* **It may be slow.** A free instance has a tenth of a processor. With that
+  limit in a container here, loading the model took 30 s and the words came
+  about half a second after the end of a short sentence. Render's processors
+  may differ. If words come late or stop, choose a larger instance while you
+  test; that costs money.
 * **Only the Engine Lab is meant to be used there.** Calls need a signaling
   server, which this service does not have.
 * A push to the branch does not deploy again; do that by hand (**Manual
   Deploy** on the service's page).
 
-Tried here: the image builds, and in a container limited to 512 MB and a
-tenth of a processor the page and a scripted recognizer worked end to end
-in Chromium at phone size. **Not tried:** Render itself, a real phone, and
-the real model in this image (the model was not downloaded for this).
+Tried here: the image builds (with the model put in by hand), and in a
+container limited to 512 MB and a tenth of a processor the page and the real
+model worked end to end in Chromium at phone size, with synthetic speech.
+On Render with an iPhone the owner got words back; how good they are on a
+real voice has not been measured.
 
 ## Protocol (v1)
 
@@ -294,6 +296,11 @@ node e2e/ce-bridge.mjs       # repository root: Chromium + Talktual + bridge + r
   test is that measurement. On Chromium's fake microphone (a TTS fixture
   through the browser's noise suppression), it heard "train station" as
   "drain station" in some runs.
+* The model loses the first words of audio that starts with speech. The
+  bridge therefore gives it 300 ms of silence before every utterance
+  (`src/lead_in.rs`): on 18 synthetic phrases in 4 voices, spoken at once,
+  word errors fell from 0.47 to 0.21. Words spoken before the microphone is
+  open are still lost, and single words are often misheard.
 * The model outputs upper-case words without punctuation. Talktual shows
   them in sentence case; no punctuation is added.
 * One browser tab per push opens one WebSocket and one CE session. The
