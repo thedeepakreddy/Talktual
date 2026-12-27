@@ -38,6 +38,8 @@ unless they start with `src/`.
 
 * **O-1.** Audio sent within ~300 ms of `ready` waits for capture start-up
   (`performance.md`). Nothing is lost.
+* **O-2.** Paced `stop` → `final` takes either about 1 ms or about 12 ms
+  (`performance.md`; `risks.md` R-14). The cause is not traced.
 * **Connection report finding 2.** A pipeline restart could keep the
   conversation. The current behaviour is tested by
   `the_conversation_follows_a_restarted_pipeline`. Whether a restart

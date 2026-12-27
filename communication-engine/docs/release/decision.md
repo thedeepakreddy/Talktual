@@ -10,8 +10,9 @@
 
 ## Candidate
 
-* **Commit.** C1, as named in `README.md` §Candidate: the commit, the
-  configuration fingerprint, the toolchains and the lockfile digests.
+* **Commit.** C1 = `5261ffb`. `README.md` §Candidate records the full
+  commit, the configuration fingerprint (`a5a17a61…4786`), the toolchains
+  and the lockfile digests.
 * **Freeze rule.** A change to code, lockfiles, toolchain or configuration
   after C1 makes a new candidate (ADR-0041).
 
@@ -50,6 +51,8 @@ The full results are in `../phases/phase-15-report.md` §3.
   * the browser tests `ce-lab` (all Lab phases together) and `ce-api`;
   * CI on the candidate commit.
 * **Performance.** Values only, with no thresholds (`performance.md`).
+  Two observations are not traced: O-1, the start-up window, and O-2, a
+  ~12 ms step.
 * **Fault classes.** All eight named classes are covered by tests
   (`reliability.md`). There is no multi-hour soak.
 * **Security and privacy.** Six findings, none blocking owner testing
@@ -62,7 +65,8 @@ Open items from `risks.md`:
 * **R-1** — the real model is unexercised;
 * **R-3** — no authentication beyond loopback;
 * **R-6** — no soak;
-* **R-12** — the bridge is not in CI.
+* **R-12** — the bridge is not in CI;
+* **R-9, R-14** — O-1 and O-2, not traced (low).
 
 Accepted for owner testing only: **R-2**, the local principal.
 

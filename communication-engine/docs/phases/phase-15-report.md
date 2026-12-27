@@ -102,13 +102,19 @@ between, and no gate reads them.
 | Browser, `node e2e/ce-lab.mjs` (Chromium 158, fake microphone, production build, scripted recognizer) | 11/11 passed |
 | Browser, `node e2e/ce-api.mjs` (same set-up) | 4/4 passed |
 | `node e2e/ce-perf.mjs` (release build) | completed; values in `performance.md` |
-| CI (`gates`, `msrv`) on C1 | recorded in the documentation-only commit after C1 |
+| CI (`gates`, `msrv`) on C1 | run 52049392245: both success |
 
-**At the clean candidate.** The documentation-only commit after C1
-records:
+**At the clean candidate.** C1 is `5261ffb`. After the commit, on the
+clean tree:
 
-* `scripts/candidate-identity.sh` on a clean checkout of C1;
-* the browser tests rerun at C1.
+* `scripts/candidate-identity.sh` ran. Its table is in
+  `../release/README.md` §Candidate. The configuration fingerprint is
+  `a5a17a61…4786`, the same as before the commit.
+* `e2e/ce-lab.mjs` passed 11/11 and `e2e/ce-api.mjs` passed 4/4.
+* `e2e/ce-perf.mjs` reran. Blocks A, B and D agree with the first run. In
+  one run of C the median moved to 12.2 ms. A scratch copy of the probe
+  then showed that paced `stop` → `final` takes one of two values, about
+  1 ms or about 12 ms (O-2, `risks.md` R-14). The cause is not traced.
 
 **Found and fixed during the work.**
 
@@ -127,6 +133,12 @@ records:
 * **The Phase 14 report said 253 result lines.** Its own log shows 259, the
   same as this run; the totals 2 195 / 0 / 14 were right. Corrected in
   `phase-14-report.md`.
+* **The fingerprint definition was imprecise.** After the commit, a
+  hand-check piped `--print-config` straight into `sha256sum` and got a
+  different value. The script hashes the output without its final
+  newline. The documents now give the exact command (ADR-0041,
+  `../release/README.md`). The script's label is left for the next
+  candidate, so C1 is not changed.
 * **Draft corrections.**
   * Drafts of `operations.md` and `risks.md` said the bridge passes routing
     values of its own. It passes none (U-2). Corrected.

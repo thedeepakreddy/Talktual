@@ -14,7 +14,7 @@
 | `--listen ADDR` | `127.0.0.1:8091` | Keep a loopback address (`security-privacy.md` S-1, S-2) |
 | `--allow-origin ORIGIN` (repeatable) | localhost and 127.0.0.1 on 5173, 4173, 8080 | Adds to the defaults |
 | `--log-finals FILE.jsonl` | off | Writes transcript text to disk; for scoring a human test only |
-| `--print-config` | — | Prints the effective settings and exits; their SHA-256 is the configuration fingerprint |
+| `--print-config` | — | Prints the effective settings and exits; their SHA-256, without the final newline, is the configuration fingerprint (ADR-0041) |
 | `CE_SHERPA_MODEL_DIR` (env) | — | Required by the real bridge; the scripted example ignores it |
 | `SHERPA_ONNX_ARCHIVE_DIR` (env) | — | Only where `fetch-model.sh` prints it (Linux x86_64 native libraries) |
 

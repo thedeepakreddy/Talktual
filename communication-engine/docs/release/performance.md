@@ -53,7 +53,8 @@ sample.
   2.5 ms at the median.
 * **C** — what a browser does: 1 s of 16 kHz audio in 100 ms frames, sent at
   real time, then `stop`. The final arrived about 1 ms after `stop` at the
-  median, and 13 ms in the slowest of 20 trials.
+  median, and 13 ms in the slowest of 20 trials. The values fall in two
+  groups (O-2).
 * **D** — the same second of audio, sent at once the moment `ready`
   arrives. See observation O-1.
 
@@ -88,6 +89,52 @@ sample.
 * **What is not established.** Which step of capture start-up takes the
   time has not been traced. Phase 15 changes no behaviour; this is
   listed for the owner in `risks.md` (R-9).
+
+### Rerun at C1
+
+The same probe, on a clean checkout of C1 (`5261ffb`) after the commit,
+with the release build rebuilt at C1:
+
+| Block · run | n | mean | p50 | p95 | p99 | max |
+|---|---|---|---|---|---|---|
+| A · API `system.health` round trip · 1 | 2000 | 0.075 | 0.071 | 0.102 | 0.252 | 0.476 |
+| A · API `system.health` round trip · 2 | 2000 | 0.068 | 0.066 | 0.099 | 0.229 | 0.679 |
+| A · API `system.health` round trip · 3 | 2000 | 0.066 | 0.061 | 0.085 | 0.214 | 2.76 |
+| B · Lab socket open → `ready` · 1 | 20 | 2.81 | 2.58 | 4.63 | 4.63 | 4.63 |
+| B · Lab socket open → `ready` · 2 | 20 | 2.40 | 2.39 | 3.14 | 3.14 | 3.14 |
+| B · Lab socket open → `ready` · 3 | 20 | 2.32 | 2.24 | 2.93 | 2.93 | 2.93 |
+| C · `stop` → `final`, paced audio (scripted) · 1 | 20 | 3.11 | 0.948 | 12.38 | 12.38 | 12.38 |
+| C · `stop` → `final`, paced audio (scripted) · 2 | 20 | 4.94 | 1.06 | 13.02 | 13.02 | 13.02 |
+| C · `stop` → `final`, paced audio (scripted) · 3 | 20 | 7.81 | 12.21 | 12.79 | 12.79 | 12.79 |
+| D · `stop` → `final`, burst at `ready` (scripted) · 1 | 20 | 300.25 | 300.91 | 304.78 | 304.78 | 304.78 |
+| D · `stop` → `final`, burst at `ready` (scripted) · 2 | 20 | 300.56 | 300.98 | 305.13 | 305.13 | 305.13 |
+| D · `stop` → `final`, burst at `ready` (scripted) · 3 | 20 | 300.59 | 300.97 | 305.09 | 305.09 | 305.09 |
+
+A, B and D agree with the first run. In run 3 of C the median moved to
+12.2 ms: see O-2.
+
+### Observation O-2 — paced `stop` → `final` takes one of two values
+
+* **What was seen.** The C samples fall in two groups: about 0.7–1.2 ms,
+  or about 11.4–12.5 ms. Nothing fell in between.
+* **How it was checked.** A scratch copy of the probe, outside the
+  repository, printed the raw C samples of three more runs:
+
+  ```
+  1.0 12.1 0.7 0.9 0.9 1.0 11.9 1.0 0.9 0.9 12.2 0.9 0.9 0.8 0.9 12.5 0.8 1.1 0.8 1.2
+  1.0 1.0 0.9 0.7 11.7 11.4 1.0 0.9 1.1 1.0 11.4 0.8 1.0 12.3 0.9 0.9 11.8 0.9 11.8 0.9
+  0.9 0.8 0.7 1.0 0.9 0.9 1.0 1.0 0.9 0.9 0.8 0.9 0.9 0.8 1.1 12.3 0.9 12.2 12.1 0.9
+  ```
+
+  The slower group held 4, 6 and 3 of 20 samples. In C1's run 3 above it
+  held at least 10 of 20, since the median is in it.
+* **Not explained.** A step of about 11 ms suggests a periodic wait
+  somewhere between `stop` and `final`. The code was not traced, so that
+  is a lead, not a finding. Nothing was changed (Phase 15 is not a feature
+  phase). Listed as `risks.md` R-14.
+* **What it means for the browser.** It is at most about 12 ms more on top
+  of the real model's own decoding. The scripted recognizer decodes in no
+  time, so the step is the bridge's or the engine's, not a model's.
 
 ## Method 2 — the phase benchmark programs, rerun at the candidate
 

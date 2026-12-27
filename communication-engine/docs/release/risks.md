@@ -27,3 +27,4 @@
 | R-11 | Certification is read as external or regulatory | high | possible | the whole package | every document says "not certified", and the decision is a recommendation (ADR-0041) | executor | mitigated |
 | R-12 | The bridge and its tests are not in CI | medium | certain | bridge | the bridge `cargo test`, clippy and fmt run locally and are recorded per phase | owner | open: add a CI job (it needs the sherpa archive or a scripted-only feature) |
 | R-13 | `npm audit` not run (S-6) | low | — | web dependencies | the lockfile digest is recorded | owner (O-4) | open |
+| R-14 | Paced `stop` → `final` takes either ~1 ms or ~12 ms (O-2) | low | likely | bridge or engine | measured in `performance.md`; at most ~12 ms; cause not traced | executor | open: trace before tuning |

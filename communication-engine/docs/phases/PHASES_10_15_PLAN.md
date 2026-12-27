@@ -200,7 +200,7 @@ Phase 15 traceability matrix.
 | 12 | implemented by the parallel session from `PHASE12_HANDOFF.md`, integrated and re-verified on the merged tree (not certified; owner acceptance pending; owner unknowns U-1..U-10) | `phase-12-report.md`, ADR-0038; merged-tree `verify.sh` exit 0 (1 972 / 0 / 14), cross-target checks run, MSRV 1.85 ok |
 | 13 | implemented, verified (not certified; owner acceptance pending) | `phase-13-report.md`, ADR-0039; `verify.sh` exit 0 (2 090 / 0 / 14), cross-target checks run, MSRV 1.85 ok; OCR stays a seam (D-08, A-4); device evidence is the fake and push backends only |
 | 14 | implemented, verified (not certified; owner acceptance pending) | `phase-14-report.md`, ADR-0040; `verify.sh` exit 0 (2 195 / 0 / 14), cross-target checks run, MSRV 1.85 ok; browser test `e2e/ce-api.mjs` 4/4 on the scripted recognizer; API keys wait for A-5, quotas for A-6 |
-| 15 | evidence assembled, recommendation recorded (not certified; independent review and owner decision pending) | `phase-15-report.md`, ADR-0041, `docs/release/`; `verify.sh` exit 0 (2 195 / 0 / 14), MSRV 1.85 ok, bridge 33 / 0 / 2 and `cargo deny` ok; browser tests `e2e/ce-lab.mjs` 11/11 and `e2e/ce-api.mjs` 4/4 on the scripted recognizer; the real model not exercised at the candidate (R-1) |
+| 15 | evidence assembled for candidate C1 `5261ffb`, recommendation recorded (not certified; independent review and owner decision pending) | `phase-15-report.md`, ADR-0041, `docs/release/`; `verify.sh` exit 0 (2 195 / 0 / 14), MSRV 1.85 ok, bridge 33 / 0 / 2 and `cargo deny` ok; browser tests `e2e/ce-lab.mjs` 11/11 and `e2e/ce-api.mjs` 4/4 on the scripted recognizer; the real model not exercised at the candidate (R-1) |
 
 ## 6. Risk register
 

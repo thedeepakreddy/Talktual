@@ -33,7 +33,12 @@ measured API overhead.
   * the SHA-256 of every lockfile, of `deny.toml` and of `verify.sh`;
   * the build profiles and `RUSTFLAGS`;
   * the bridge's **configuration fingerprint**.
-* The fingerprint is the SHA-256 of `--print-config`. The bridge and the
+* The fingerprint is the SHA-256 of the `--print-config` output without
+  its final newline, which is how `scripts/candidate-identity.sh`
+  computes it. To reproduce it by hand:
+  `printf '%s' "$(scripted_bridge --print-config)" | sha256sum`.
+  Piping the output straight into `sha256sum` hashes the newline too, and
+  gives a different value. The bridge and the
   scripted example both print their effective settings in canonical form:
   the engine configuration as JSON, then the bridge settings and the API
   gateway settings.
