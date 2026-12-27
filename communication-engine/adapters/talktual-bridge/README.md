@@ -170,7 +170,9 @@ service when you have finished.
 3. Open the service's address with `/#/engine` at the end, press
    **Connect**, and allow the microphone when you start a test. Then
    follow step 4b above.
-4. Afterwards delete the service: its **Settings**, at the bottom.
+4. Afterwards disconnect the Blueprint (on its own page) and then delete
+   the service (its **Settings**, at the bottom). In this order: a connected
+   Blueprint creates a deleted service again when it next syncs.
 
 What to expect:
 * **The free plan sleeps** after about 15 minutes without use. The next
