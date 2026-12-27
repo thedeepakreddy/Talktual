@@ -7,15 +7,18 @@ import { CE_BRIDGE_URL, RELEASE_TAIL_MS } from '../lib/config';
 import { setMicEnabled } from '../lib/audio';
 import { startMicPcm, toPcm16, type PcmCapture, type StartPcmCapture, type WebSocketLike } from '../lib/ceSpeech';
 import { initialLabState, labReducer, type LabState } from './labState';
+import { startFields, usePhases6to9, type PcmPlayer, type PhaseControls, type PhaseOptions } from './phases6to9';
 
 export type LabMode = 'push-to-talk' | 'hands-free';
 
 export interface LabDeps {
   openSocket?: (url: string) => WebSocketLike;
   startCapture?: StartPcmCapture;
+  /** Phase 9: plays the bridge's audio. */
+  createPlayer?: () => PcmPlayer;
 }
 
-export interface StartOptions {
+export interface StartOptions extends PhaseOptions {
   mode: LabMode;
   analysis: boolean;
   lang: string;
@@ -172,6 +175,8 @@ export interface EngineLab {
   memory: MemoryControls;
   /** Phase 13: modalities, sources, permissions, frames and OCR. */
   modality: ModalityControls;
+  /** Phases 6, 7 and 9, and the Phase 10 corrections. */
+  phases: PhaseControls;
   stop(): void;
   abort(): void;
   reset(): void;
@@ -200,6 +205,8 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
     if (s && s.readyState === 1) s.send(JSON.stringify(m));
   }, []);
 
+  const phases = usePhases6to9(send, stopCapture, deps.createPlayer);
+
   const connect = useCallback(
     (url?: string) => {
       if (url) urlRef.current = url;
@@ -219,7 +226,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         s.send(JSON.stringify({ type: 'info' }));
       };
       s.onmessage = (e) => {
-        if (typeof e.data !== 'string') return;
+        if (typeof e.data !== 'string') return phases.audio(e.data);
         let msg: { type?: string };
         try {
           msg = JSON.parse(e.data);
@@ -231,6 +238,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
           ready.current = false;
           stopCapture();
         }
+        phases.message(msg);
         dispatch({ type: 'message', msg, at: Date.now() });
         // The bridge keeps a session with memory open after `end`: show
         // what it kept.
@@ -245,23 +253,25 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
           ws.current = null;
           ready.current = false;
           stopCapture();
+          phases.silence();
           dispatch({ type: 'disconnected' });
         }
       };
     },
-    [openSocket, stopCapture]
+    [openSocket, stopCapture, phases]
   );
 
   const disconnect = useCallback(() => {
     const s = ws.current;
     ws.current = null;
     stopCapture();
+    phases.silence();
     s?.close();
     dispatch({ type: 'disconnected' });
-  }, [stopCapture]);
+  }, [stopCapture, phases]);
 
   const start = useCallback(
-    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory, routes, modalities }: StartOptions) => {
+    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory, routes, modalities, translation, pipeline }: StartOptions) => {
       if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
       memoryAsked.current = Boolean(memory);
       modalitiesAsked.current = Boolean(modalities);
@@ -294,6 +304,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         ...(memory ? { memory: memoryPolicy(memory, { semantics, conversation }) } : {}),
         ...(routes ? { routes } : {}),
         ...(modalities ? { modalities } : {}),
+        ...startFields({ translation, pipeline }),
       });
       // Flush what was captured while the bridge was getting ready.
       const flush = () => {
@@ -372,8 +383,9 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
 
   useEffect(() => () => {
     capture.current?.stop();
+    phases.silence();
     ws.current?.close();
-  }, []);
+  }, [phases]);
 
-  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory, requestRoutes, modality };
+  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory, phases: phases.controls, requestRoutes, modality };
 }

@@ -11,6 +11,8 @@
 //! audio while the user is talking, so this backend reports `Granted`; CE's
 //! own consent gate (`ConsentPurpose::Capture`) still applies per session.
 //!
+//! The output device is the browser's loudspeaker ([`crate::speaker`]).
+//!
 //! Quiescence: pushes happen under the stream's slot mutex; dropping the
 //! stream takes the endpoint out of the slot, so no push can follow.
 
@@ -25,6 +27,8 @@ use ce_core::audio::{
     SupportedFormatRange,
 };
 use ce_core::{CeError, ErrorCategory};
+
+use crate::speaker::{self, SpeakerSlot};
 
 /// Key of the single virtual input device.
 pub const DEVICE_KEY: &str = "talktual-browser-mic";
@@ -72,6 +76,7 @@ impl PushSlot {
 #[derive(Debug, Clone, Default)]
 pub struct PushBackend {
     last: Arc<Mutex<Option<PushSlot>>>,
+    last_speaker: Arc<Mutex<Option<SpeakerSlot>>>,
 }
 
 impl PushBackend {
@@ -84,6 +89,11 @@ impl PushBackend {
     /// serialize open + take so the slot belongs to their stream.
     pub fn take_last_slot(&self) -> Option<PushSlot> {
         lock(&self.last).take()
+    }
+
+    /// The same for the most recently opened playback stream.
+    pub fn take_last_speaker(&self) -> Option<SpeakerSlot> {
+        lock(&self.last_speaker).take()
     }
 }
 
@@ -154,7 +164,7 @@ impl AudioBackend for PushBackend {
 
     fn enumerate(&self) -> Result<BackendEnumeration, CeError> {
         Ok(BackendEnumeration {
-            devices: vec![device()],
+            devices: vec![device(), speaker::device()],
             problems: Vec::new(),
         })
     }
@@ -186,13 +196,11 @@ impl AudioBackend for PushBackend {
 
     fn open_playback(
         &self,
-        _spec: &OpenSpec,
-        _endpoint: PlaybackEndpoint,
+        spec: &OpenSpec,
+        endpoint: PlaybackEndpoint,
     ) -> Result<Box<dyn BackendStream>, CeError> {
-        Err(CeError::new(
-            ErrorCategory::Device,
-            "bridge.no_playback",
-            "the bridge has no playback device",
-        ))
+        let (stream, slot) = speaker::open(spec, endpoint)?;
+        *lock(&self.last_speaker) = Some(slot);
+        Ok(stream)
     }
 }

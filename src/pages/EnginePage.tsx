@@ -1,4 +1,4 @@
-// Engine Lab: test the Communication Engine phases (1–5 and 10–13) from the browser.
+// Engine Lab: test the Communication Engine phases (1–13) from the browser.
 // Talks to the local Talktual ↔ CE bridge; the microphone is used only between
 // Start/hold and Stop/release, after the user has read what happens to it.
 
@@ -8,6 +8,8 @@ import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
 import { CE_BRIDGE_URL } from '../lib/config';
 import { LAB_CAMERA, useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type ModalityControls, type ModalityPolicyInput, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
+import type { PhaseOptions } from '../engineLab/phases6to9';
+import { ConversationCorrections, Phases6to9, PhaseSwitches } from './engineLab/Phases6to9';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -116,8 +118,8 @@ function Phase3({ s }: { s: LabState }) {
       </div>
       {s.segments.length > 0 && (
         <ul className="py-2 text-label text-fg-muted" aria-label="Recent segments">
-          {s.segments.slice(0, 6).map((g) => (
-            <li key={`${g.segment}-${g.durationMs}`}>
+          {s.segments.slice(0, 6).map((g, i) => (
+            <li key={s.segments.length - i}>
               Segment {g.segment}: {g.durationMs} ms, closed by {g.reason.replace(/_/g, ' ')}
             </li>
           ))}
@@ -142,8 +144,8 @@ function Phase4({ s }: { s: LabState }) {
       </div>
       {s.finals.length > 0 && (
         <ol className="space-y-2 py-3" aria-label="Final utterances">
-          {s.finals.slice(0, 8).map((f) => (
-            <li key={`${f.utterance}-${f.revisions}-${f.text}`} className="text-body">
+          {s.finals.slice(0, 8).map((f, i) => (
+            <li key={s.finals.length - i} className="text-body">
               <span className={f.status === 'final' ? 'text-fg' : 'text-fg-subtle line-through'}>{f.text || '(empty)'}</span>
               <span className="block text-label text-fg-muted">
                 #{f.utterance} · {f.status} ({f.reason.replace(/_/g, ' ')}) · {f.revisions} revisions · {f.durationMs} ms audio · language {f.language ?? '—'}
@@ -896,7 +898,7 @@ function Phase13({ s, connected, controls }: { s: LabState; connected: boolean; 
   );
 }
 
-const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'conversation', 'memory', 'route', 'modality'] as const;
+const TOPICS = ['all', 'session', 'audio', 'analysis', 'speech', 'semantic', 'translation', 'orchestration', 'delivery', 'conversation', 'memory', 'route', 'modality'] as const;
 type Topic = (typeof TOPICS)[number];
 
 function EventLog({ s }: { s: LabState }) {
@@ -907,9 +909,9 @@ function EventLog({ s }: { s: LabState }) {
   );
   return (
     <Section title="CE event log (this session, newest first)">
-      {/* Ten topics do not fit a phone: the filter scrolls sideways there. */}
+      {/* Thirteen topics do not fit a phone: the filter scrolls sideways there. */}
       <div className="-mx-1 overflow-x-auto px-1 py-3">
-        <div className="min-w-[48rem]">
+        <div className="min-w-[72rem]">
           <Segmented<Topic> label="Event topic" value={topic} onChange={setTopic} options={TOPICS.map((t) => ({ value: t, label: t[0].toUpperCase() + t.slice(1) }))} />
         </div>
       </div>
@@ -918,7 +920,7 @@ function EventLog({ s }: { s: LabState }) {
         {shown.map((e) => (
           <li key={e.sequence} className="flex gap-2 text-fg-muted">
             <span className="w-10 shrink-0 text-right tabular-nums text-fg-subtle">{e.sequence}</span>
-            <span className="w-20 shrink-0 text-fg">{e.topic}</span>
+            <span className="w-28 shrink-0 text-fg">{e.topic}</span>
             <span className="w-40 shrink-0">{e.kind}</span>
             <span className={`shrink-0 ${e.privacy === 'content' ? 'text-accent-text' : ''}`}>[{e.privacy}]</span>
             <span className="min-w-0 truncate">{e.summary}</span>
@@ -946,6 +948,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const [circuit, setCircuit] = useState<CircuitInput>({ failures: '', cooldown: '', probes: '' });
   const [modalities, setModalities] = useState(false);
   const [partials, setPartials] = useState(false);
+  const [phaseOptions, setPhaseOptions] = useState<PhaseOptions>({});
   const connected = s.connection === 'connected';
   const english = language.code.toLowerCase().startsWith('en');
   const startOpts = {
@@ -958,10 +961,11 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
     memory: keepMemory ? { onFull, boundedMs: keepFor === 'session' ? null : Number(keepFor) } : undefined,
     routes: routing ? routePolicy(circuit) : undefined,
     modalities: modalities ? modalityPolicy(partials, conversation) : undefined,
+    ...phaseOptions,
   };
 
   return (
-    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, conversation assembly, memory with rewind, routing, and modalities with captions.">
+    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, translation and speech output (test output only), pipelines, conversation assembly, memory with rewind, routing, and modalities with captions.">
       <Section title="Bridge">
         <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1">
@@ -1069,6 +1073,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
           disabled={s.running}
           onChange={setRouting}
         />
+        <PhaseSwitches options={phaseOptions} onChange={setPhaseOptions} disabled={s.running} />
         <Switch
           label="Run modalities (Phase 13)"
           description="Health per modality, the capture indicator, devices, permissions and captions from the transcript, plus a simulated camera and text reader. Captions show speakers when the conversation runs."
@@ -1120,7 +1125,9 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
       <Phase13 key={s.modality?.generation ?? 0} s={s} connected={connected} controls={lab.modality} />
       <Phase11 s={s} connected={connected} controls={lab.memory} />
       <Phase10 s={s} name={speaker} setName={setSpeaker} onAssert={lab.assertSpeaker} />
+      <ConversationCorrections s={s} controls={lab.phases} />
       <Phase12 s={s} circuit={circuit} setCircuit={setCircuit} onRefresh={lab.requestRoutes} />
+      <Phases6to9 s={s} options={phaseOptions} connected={connected} controls={lab.phases} />
       <Phase5 s={s} onConfirm={lab.confirm} onResetContext={lab.resetContext} />
       <Phase4 s={s} />
       <Phase3 s={s} />

@@ -26,6 +26,63 @@
 //! `{"type":"reset-context"}` clears the semantic context and
 //! `{"type":"confirm","observation":"…"}` records a user confirmation.
 //!
+//! Phase 6 (optional, **test output only**): `"translation":
+//! <TranslationConfig>` in `start` translates the session's transcripts. No
+//! translation model exists here: `ce.translate.memory` knows a few fixed
+//! sentences and answers `no_coverage` to anything else;
+//! `talktual.scripted-echo` returns the text in upper case with the target
+//! in front. `"terminology":"hospitality-en-es"` checks English → Spanish
+//! output against CE's glossary (a flag, the text is not changed). Results
+//! arrive as `ce-event`s with topic `translation` when diagnostics are on,
+//! `status` gains `translation`, and `end` waits for the last one.
+//! `{"type":"translation-reset"}` discards the translation state,
+//! `{"type":"translation-stop"}` ends translation alone.
+//!
+//! Phase 7 (optional): `"pipeline": {"stop":"drain"|"cancel",
+//! "deadlines":{"transcript_final_ms":…,…}}` in `start` runs the stages the
+//! other options ask for as one CE pipeline instead of one by one.
+//! Recognition is required (and analysis, with activity delimitation);
+//! analysis, semantics and translation are optional, so one that cannot run
+//! degrades the pipeline and nothing else. Its events arrive as `ce-event`s
+//! with topic `orchestration` when diagnostics are on; `status` gains
+//! `pipeline`. `{"type":"pipeline-reset"}`, `{"type":"pipeline-restart"}`
+//! (the session goes on; utterances count from 0 again, so a conversation
+//! starts afresh) and `{"type":"pipeline-stop"}` (in its stop mode;
+//! `end` follows).
+//!
+//! Phase 9 (optional, **test tones only**): `{"type":"speech-open",
+//! "audio":1}` opens a speech output for this connection. It is a CE
+//! session of its own: it needs no `start`, and `stop`, `end` and `abort`
+//! leave it alone. `"config": <SpeechOutputConfig>` is optional. The reply
+//! `{"type":"speech-ready","audioVersion":1,"sampleRate":24000,"channels":1,
+//! "status":…}` is followed by its events (topic `delivery`), a status every
+//! second and, while something is played, audio:
+//!
+//! ```text
+//! client → {"type":"speech-say","text":"…","interrupt":false,
+//!           "utterance":{"key":"line-1","revision":1},"deadlineMs":…}
+//! client → {"type":"speech-control","control":{"control":"pause"}}
+//!          (resume, skip, interrupt, cancel_all; cancel needs "delivery")
+//! client → {"type":"speech-status"}   client → {"type":"speech-close"}
+//! bridge → {"type":"speech","op":"say"|"control"|"status"|"close","result":…}
+//! bridge → binary frames
+//! ```
+//!
+//! *Audio to the client, version 1.* One binary frame is the position of
+//! its first sample (unsigned 64-bit little-endian, in samples since the
+//! output opened), then mono signed 16-bit little-endian samples at
+//! `sampleRate`. Frames come in order, in real time and do not overlap; a
+//! jump in the position is silence that was not sent. CE counts a sample as
+//! played when its frame is handed to the socket: what the browser buffers
+//! comes on top. A client that asks for another version gets
+//! `bridge.audio_version`; one that never sends `speech-open` never gets a
+//! binary frame, so [`PROTOCOL`] stays 1. The bridge chooses the voice (a
+//! scripted preset); a request that brings a voice, a profile or an
+//! authorization is refused.
+//!
+//! `{"type":"catalog"}` lists the devices, the adapters of Phases 5, 6 and 9
+//! and the phrasebook's sentences.
+//!
 //! Phase 10 (optional): `"conversation": true` in `start` assembles the
 //! session's transcripts into speaker segments, turns and overlaps; its
 //! events arrive as `ce-event`s with topic `conversation` when diagnostics
@@ -35,7 +92,10 @@
 //! `{"type":"speaker","label":"Alice"}` (from now on),
 //! `{"type":"speaker","unknown":true}` (nobody known) or
 //! `{"type":"speaker"}` (clear the assertion). Labels are names the user
-//! chose, never identities.
+//! chose, never identities. `{"type":"conversation-correct","correction":
+//! <ConversationCorrection>}` reassigns, merges, splits, retires or relabels,
+//! `{"type":"conversation-reset"}` starts afresh; both answer with
+//! conversation events.
 //!
 //! Phase 11 (optional): `"memory": <MemoryPolicy>` in `start` is the
 //! user's opt-in (`Retention` consent, recorded when `start` arrives) to
@@ -83,17 +143,24 @@
 //! upper-case words without punctuation); presentation is the client's job.
 
 use ce_core::audio::{ChannelMode, FormatPreference};
+use ce_core::conversation::ConversationCorrection;
+use ce_core::delivery::{DeliveryControl, SpeechOutputConfig, UtteranceRef};
 use ce_core::memory::{CursorId, MemoryPolicy, RewindRequest, StepRequest, TimelineQuery};
 use ce_core::modality::{
     ModalityInput, ModalityPolicy, PermissionReport, ScopedDeviceId, SourceId, SourceSpec,
     SourceState,
 };
+use ce_core::orchestration::{DeadlinePolicy, StopMode};
 use ce_core::route::{RoutePolicy, RouteStatus};
 use ce_core::time::MonotonicTime;
+use ce_core::translation::TranslationConfig;
 use serde::{Deserialize, Serialize};
 
 /// Protocol version.
 pub const PROTOCOL: u32 = 1;
+
+/// Version of the audio frames sent to a client that opened a speech output.
+pub const AUDIO_VERSION: u32 = 1;
 
 /// How utterances are delimited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -105,6 +172,37 @@ pub enum Segmentation {
     Continuous,
     /// Phase 3 activity hints delimit utterances (hands-free listening).
     Activity,
+}
+
+/// Settings of a pipeline (Phase 7). Its stages follow from the other
+/// options of `start`: recognition always; analysis, semantics and
+/// translation when asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PipelineStart {
+    /// What `pipeline-stop` does with work in progress.
+    pub stop: StopMode,
+    /// Budgets for finals; a miss is reported, nothing is cancelled.
+    pub deadlines: DeadlinePolicy,
+}
+
+/// One text to speak (Phase 9). The voice is the bridge's: a request that
+/// names a voice, a profile or an authorization is refused.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpeechSay {
+    /// The text.
+    pub text: String,
+    /// Cut in on what is being said instead of waiting.
+    #[serde(default)]
+    pub interrupt: bool,
+    /// What this is a revision of: a higher revision of the same key
+    /// replaces the earlier one.
+    #[serde(default)]
+    pub utterance: Option<UtteranceRef>,
+    /// Drop it unless it starts within this time.
+    #[serde(default)]
+    pub deadline_ms: Option<u32>,
 }
 
 /// Client → bridge text messages.
@@ -137,6 +235,12 @@ pub enum ClientMsg {
         /// needs `conversation`).
         #[serde(default)]
         speaker: Option<String>,
+        /// Translate the transcripts (Phase 6), with a test adapter.
+        #[serde(default)]
+        translation: Option<Box<TranslationConfig>>,
+        /// Run the stages this message asks for as one pipeline (Phase 7).
+        #[serde(default)]
+        pipeline: Option<PipelineStart>,
         /// Keep this session's events in memory under this policy (Phase
         /// 11). Its presence is the user's `Retention` consent.
         #[serde(default)]
@@ -175,6 +279,45 @@ pub enum ClientMsg {
         #[serde(default)]
         unknown: bool,
     },
+    /// Correct who said what: reassign, merge, split, retire or relabel
+    /// (Phase 10).
+    ConversationCorrect {
+        /// The correction.
+        correction: ConversationCorrection,
+    },
+    /// Forget the conversation and assemble it afresh (Phase 10).
+    ConversationReset,
+    /// Devices, adapters and the phrasebook (no audio needed).
+    Catalog,
+    /// Discard the translation state; later text is translated (Phase 6).
+    TranslationReset,
+    /// Stop translating; recognition goes on (Phase 6).
+    TranslationStop,
+    /// Reset every stage of the pipeline (Phase 7).
+    PipelineReset,
+    /// Stop the pipeline and start it again (Phase 7).
+    PipelineRestart,
+    /// Stop the pipeline in its stop mode, which ends the session (Phase 7).
+    PipelineStop,
+    /// Open a speech output and play it to this client (Phase 9).
+    SpeechOpen {
+        /// Audio version the client understands ([`AUDIO_VERSION`]).
+        audio: u32,
+        /// Output settings (engine defaults).
+        #[serde(default)]
+        config: SpeechOutputConfig,
+    },
+    /// Speak a text, as test tones (Phase 9).
+    SpeechSay(SpeechSay),
+    /// Pause, resume, skip, interrupt or cancel (Phase 9).
+    SpeechControl {
+        /// The control.
+        control: DeliveryControl,
+    },
+    /// The speech output now (Phase 9).
+    SpeechStatus,
+    /// Close the speech output (Phase 9).
+    SpeechClose,
     /// Memory status (Phase 11).
     MemoryStatus,
     /// Stop recording; what is recorded stays retrievable (Phase 11).
@@ -358,6 +501,39 @@ pub enum ServerMsg {
         /// The event, CE JSON.
         data: serde_json::Value,
     },
+    /// What the engine has (reply to `catalog`), CE JSON.
+    Catalog {
+        /// `DeviceCatalog`: the browser's microphone and loudspeaker.
+        devices: serde_json::Value,
+        /// `SemanticCapabilities` of each adapter (Phase 5).
+        semantics: serde_json::Value,
+        /// `TranslationCapabilities` of each adapter (Phase 6).
+        translators: serde_json::Value,
+        /// `SynthesisCapabilities` of each adapter (Phase 9).
+        synthesizers: serde_json::Value,
+        /// The phrasebook's sentences: `{source, target, text}`.
+        phrases: serde_json::Value,
+    },
+    /// The speech output is open; binary frames may follow (Phase 9).
+    SpeechReady {
+        /// [`AUDIO_VERSION`].
+        #[serde(rename = "audioVersion")]
+        audio_version: u32,
+        /// Rate of the audio frames.
+        #[serde(rename = "sampleRate")]
+        sample_rate: u32,
+        /// Channels of the audio frames.
+        channels: u16,
+        /// `SpeechOutputStatus` (its `scripted` says these are test tones).
+        status: serde_json::Value,
+    },
+    /// Reply to a speech message, and its status every second (Phase 9).
+    Speech {
+        /// The message answered: `say`, `control`, `status` or `close`.
+        op: String,
+        /// `DeliveryReceipt` for `say`, else `SpeechOutputStatus` (CE JSON).
+        result: serde_json::Value,
+    },
     /// Reply to a memory message (Phase 11).
     Memory {
         /// The message answered: `status`, `stop`, `timeline`,
@@ -380,6 +556,10 @@ pub enum ServerMsg {
         semantic: serde_json::Value,
         /// `ConversationStatus`, if a conversation runs (Phase 10).
         conversation: serde_json::Value,
+        /// `TranslationStatus`, if translation was asked for (Phase 6).
+        translation: serde_json::Value,
+        /// `PipelineStatus`, if a pipeline was asked for (Phase 7).
+        pipeline: serde_json::Value,
         /// `MemoryStatus`, if memory was asked for (Phase 11).
         memory: serde_json::Value,
         /// `RouteStatus`, if `start` gave a route policy (Phase 12).
@@ -431,6 +611,8 @@ mod tests {
                 semantics: false,
                 conversation: false,
                 speaker: None,
+                translation: None,
+                pipeline: None,
                 memory: None,
                 routes: None,
                 modalities: None,

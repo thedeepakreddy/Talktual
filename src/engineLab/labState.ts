@@ -7,6 +7,7 @@
 //   Phase 4 — recognition (partials, commits, finals) and language observations
 //   Phase 5 — semantic observations (entities, references, acts) linked to
 //             transcript revisions, their lifecycle and the context
+//   Phases 6, 7, 9 — in phases6to9.ts
 //   Phase 10 — conversation: speaker hypotheses, who-spoke-when segments,
 //             turns and overlaps (labels are names the user chose, never
 //             identities; no transcript text)
@@ -19,6 +20,8 @@
 //             scoped devices (never names), permissions, sources, frame
 //             references (no pixels), OCR results and captions; OCR text
 //             and captions are content, shown in the panel, never logged
+
+import { initialPhases, phasesDisconnected, phasesMessage, phasesStarted, summarizePhases, type PhasesState } from './phases6to9';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -354,6 +357,8 @@ export interface LabState {
   routes: RouteSlice | null;
   // Phase 13
   modality: ModalitySlice | null;
+  // Phases 6, 7, 9
+  phases: PhasesState;
 }
 
 export const MAX_EVENTS = 200;
@@ -393,6 +398,7 @@ export const initialLabState: LabState = {
   memory: null,
   routes: null,
   modality: null,
+  phases: initialPhases,
 };
 
 export const emptyConversation: ConversationSlice = {
@@ -1047,6 +1053,8 @@ export function summarize(topic: string, kind: string, d: Json): string {
   if (topic === 'memory') return summarizeMemory(kind, d);
   if (topic === 'route') return summarizeRoute(kind, d);
   if (topic === 'modality') return summarizeModality(kind, d);
+  const phases = summarizePhases(topic, kind, d);
+  if (phases != null) return phases;
   switch (kind) {
     case 'session_state_changed':
       return `${d.from} → ${d.to}`;
@@ -1209,13 +1217,15 @@ export function labReducer(s: LabState, a: LabAction): LabState {
       // The bridge closes the session with the connection: memory is erased.
       return {
         ...s,
-        connection: a.error ? 'error' : 'idle',
-        error: a.error ?? null,
+        // A failed connection is an error and then a close: keep the reason.
+        connection: a.error || s.connection === 'error' ? 'error' : 'idle',
+        error: a.error ?? (s.connection === 'error' ? s.error : null),
         running: false,
         activity: false,
         memory: s.memory ? { ...s.memory, state: s.memory.state === 'erased' || s.memory.state === 'revoked' ? s.memory.state : 'closed', cursor: null } : null,
         // The session closes with the connection, and its modalities with it.
         modality: s.modality ? { ...s.modality, capturing: [], stopped: s.modality.stopped ?? 'session closed' } : null,
+        phases: phasesDisconnected(s.phases),
       };
     case 'memory-timeline-reset':
       return s.memory ? { ...s, memory: { ...s.memory, timeline: null } } : s;
@@ -1248,9 +1258,11 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         memory: a.memory ? emptyMemory : null,
         routes: null,
         modality: null,
+        phases: phasesStarted(s.phases),
       };
     case 'message': {
       const m = a.msg;
+      s = { ...s, phases: phasesMessage(s.phases, m) };
       switch (m?.type) {
         case 'info':
           return { ...s, info: { recognizers: m.recognizers ?? [], health: m.health ?? null }, health: m.health ?? null, metrics: m.health?.metrics ?? s.metrics };
