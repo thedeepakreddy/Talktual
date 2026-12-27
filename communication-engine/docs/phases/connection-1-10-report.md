@@ -95,7 +95,7 @@ text that says so, without a control.
 
 | Phase | Added |
 |---|---|
-| 1–5, 10 | Used end to end in a browser. Faults found and fixed: the lists of finals and segments mixed up entries of two tests with the same number (a React key clash); long topic names ran into the next column of the event log. `confirm` had no test over the socket and now has one |
+| 1–5, 10 | Used end to end in a browser. Faults found and fixed: the lists of finals and segments mixed up entries of two tests with the same number (a React key clash); long topic names ran into the next column of the event log; the reason for a failed connection disappeared at once. `confirm` had no test over the socket and now has one |
 | 6 | `start` option, two requests, `status.translation`; phrasebook, echo, glossary check; switch and panel |
 | 7 | `start` option, three requests, `status.pipeline`; stages, latency, missed deadlines, epochs; switch and panel |
 | 9 | a speech output per connection with its own session; versioned audio to the browser; panel and Web Audio player |
@@ -147,7 +147,7 @@ On Linux x86_64 with Rust 1.97.0, on the last commit that changes code:
 | Check | Result |
 |---|---|
 | `npm run lint` | passes |
-| `npx vitest run` | 582 passed, 0 failed, 0 skipped (33 files); before this work 561 |
+| `npx vitest run` | 583 passed, 0 failed, 0 skipped (33 files); before this work 561 |
 | `npm run build` | passes |
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (bridge) | pass |
 | `cargo test` (bridge) | 29 passed, 0 failed, 2 ignored; before this work 9 and 2 |

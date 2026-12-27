@@ -461,6 +461,18 @@ describe('Engine Lab panels for Phases 6–9', () => {
 
 /** Found by using the panels of Phases 1–5 and 10 with a real bridge. */
 describe('Engine Lab panels of earlier phases', () => {
+  it('goes on saying why it could not connect after the browser closes the socket', () => {
+    const sock = new FakeSocket();
+    render(<EnginePage language={{ code: 'en', bcp47: 'en-US' }} deps={{ openSocket: () => sock }} />);
+    fireEvent.click(button('Connect'));
+    // Browsers report a failed connection as an error and then a close.
+    act(() => sock.onerror?.());
+    act(() => sock.onclose?.());
+    expect(screen.getByRole('alert').textContent).toMatch(/not reachable/);
+    fireEvent.click(button('Connect'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the finals of two tests apart although both count from 0', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { sock, start } = page();

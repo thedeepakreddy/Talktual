@@ -919,8 +919,9 @@ export function labReducer(s: LabState, a: LabAction): LabState {
       // The bridge closes the session with the connection: memory is erased.
       return {
         ...s,
-        connection: a.error ? 'error' : 'idle',
-        error: a.error ?? null,
+        // A failed connection is an error and then a close: keep the reason.
+        connection: a.error || s.connection === 'error' ? 'error' : 'idle',
+        error: a.error ?? (s.connection === 'error' ? s.error : null),
         running: false,
         activity: false,
         memory: s.memory ? { ...s.memory, state: s.memory.state === 'erased' || s.memory.state === 'revoked' ? s.memory.state : 'closed', cursor: null } : null,
