@@ -20,6 +20,7 @@ Talktual (browser)                      talktual-bridge (this computer)
   detection to split phrases.
 * The bridge listens on `127.0.0.1:8091` and accepts browser connections
   only from Talktual's local origins (5173, 4173, 8080), plus any you add.
+  To test from a phone it can run on Render instead (see below).
 * English only (the model's language). Talktual shows a clear error for
   other languages.
 * Nothing is stored, unless you start the bridge with `--log-finals` for a
@@ -135,14 +136,57 @@ contains your transcripts: delete it when you are done.
 ## Run the pieces yourself
 
 ```bash
-cargo run --release -- [--listen 127.0.0.1:8091] [--allow-origin http://my-host:5173] [--log-finals FILE]
+cargo run --release -- [--listen 127.0.0.1:8091] [--allow-origin http://my-host:5173] [--log-finals FILE] [--site DIR]
 VITE_ASR_ENGINE=ce VITE_CE_BRIDGE_URL=ws://127.0.0.1:8091 npm run dev     # in the repository root
 ```
 
-To use a phone, Talktual needs HTTPS (secure context) and the bridge
-must be reachable from it (`--listen 0.0.0.0:8091 --allow-origin
-https://…`). That setup has not been tested; prefer one computer for the
-first test.
+With `--site DIR` the bridge also serves the built page in that folder
+(`VITE_CE_BRIDGE_URL=same-origin npm run build`), so page and engine share
+one address. Then only that page and the allowed origins may connect; a
+client without an `Origin` is refused.
+
+## Test from a phone (engine on Render)
+
+For testing without a computer. The `Dockerfile` here and `render.yaml` in
+the repository root describe **one extra service** that serves the Engine
+Lab and the engine together. The live site and the signaling server are not
+part of it and stay as they are.
+
+**Know this first.** Everything above keeps your voice on your own
+computer. This does not: **your voice goes over the internet to Render** and
+is transcribed there. The page says so. Nothing is written to disk there.
+There is **no sign-in**: anyone who has the address can open the page and
+use the engine (each connection sees only its own words). So delete the
+service when you have finished.
+
+1. In the Render dashboard: **New** › **Blueprint**, choose this repository
+   and the branch that holds `render.yaml`, and confirm. It creates
+   `talktual-engine-lab` on the free plan. (Without a Blueprint: **New** ›
+   **Web Service**, the same repository and branch, Docker, and
+   `communication-engine/adapters/talktual-bridge/Dockerfile` as the
+   Dockerfile path, with the repository root as the build context.)
+2. Wait for the build. It downloads the model (about 350 MB) and compiles
+   the engine, so the first one is slow.
+3. Open the service's address with `/#/engine` at the end, press
+   **Connect**, and allow the microphone when you start a test. Then
+   follow step 4b above.
+4. Afterwards delete the service: its **Settings**, at the bottom.
+
+What to expect:
+* **The free plan sleeps** after about 15 minutes without use. The next
+  visit takes about a minute; if **Connect** fails, wait and press it again.
+* **It may be too slow.** A free instance has a tenth of a processor. The
+  recognizer alone needs about 0.07 s of a full core per second of speech
+  (Phase 4 measurement), which is most of that. If words come late or stop,
+  choose a larger instance while you test; that costs money.
+* **Only the Engine Lab is meant to be used there.** Calls need a signaling
+  server, which this service does not have.
+* A push to the branch does not deploy again; do that by hand.
+
+Tried here: the image builds, and in a container limited to 512 MB and a
+tenth of a processor the page and a scripted recognizer worked end to end
+in Chromium at phone size. **Not tried:** Render itself, a real phone, and
+the real model in this image (the model was not downloaded for this).
 
 ## Protocol (v1)
 

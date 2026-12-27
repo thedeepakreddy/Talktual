@@ -1,0 +1,13 @@
+# Render Blueprint for the Engine Lab test service only (page and engine in
+# one). It does not describe the live site or the signaling server.
+# See communication-engine/adapters/talktual-bridge/README.md, "Test from a phone".
+services:
+  - type: web
+    name: talktual-engine-lab
+    runtime: docker
+    plan: free
+    dockerfilePath: ./communication-engine/adapters/talktual-bridge/Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    # Deployed by hand: a push does not start it again.
+    autoDeployTrigger: "off"

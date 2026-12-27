@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { CE_BRIDGE_URL, RELEASE_TAIL_MS } from '../lib/config';
+import { bridgeAddress, remoteHost } from './bridgeAddress';
 import { setMicEnabled } from '../lib/audio';
 import { startMicPcm, toPcm16, type PcmCapture, type StartPcmCapture, type WebSocketLike } from '../lib/ceSpeech';
 import { initialLabState, labReducer, type LabState } from './labState';
@@ -209,7 +210,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
 
   const connect = useCallback(
     (url?: string) => {
-      if (url) urlRef.current = url;
+      if (url) urlRef.current = bridgeAddress(url);
       ws.current?.close();
       dispatch({ type: 'connecting' });
       let s: WebSocketLike;
@@ -247,7 +248,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
           if (modalitiesAsked.current) s.send(JSON.stringify({ type: 'modality-status' }));
         }
       };
-      s.onerror = () => dispatch({ type: 'disconnected', error: `The bridge is not reachable at ${urlRef.current}. Start it (see the bridge README) and connect again.` });
+      s.onerror = () => dispatch({ type: 'disconnected', error: `The bridge is not reachable at ${urlRef.current}. ${remoteHost(urlRef.current) ? 'It may be waking up: wait a minute' : 'Start it (see the bridge README)'} and connect again.` });
       s.onclose = () => {
         if (ws.current === s) {
           ws.current = null;

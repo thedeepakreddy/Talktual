@@ -8,6 +8,7 @@ import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
 import { CE_BRIDGE_URL } from '../lib/config';
 import { LAB_CAMERA, useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type ModalityControls, type ModalityPolicyInput, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
+import { bridgeAddress, remoteHost } from '../engineLab/bridgeAddress';
 import type { PhaseOptions } from '../engineLab/phases6to9';
 import { ConversationCorrections, Phases6to9, PhaseSwitches } from './engineLab/Phases6to9';
 
@@ -918,12 +919,12 @@ function EventLog({ s }: { s: LabState }) {
       <ol className="max-h-[22rem] overflow-y-auto py-2 font-mono text-[0.78rem] leading-5" aria-label="Events">
         {shown.length === 0 && <li className="text-fg-subtle">No events yet.</li>}
         {shown.map((e) => (
-          <li key={e.sequence} className="flex gap-2 text-fg-muted">
+          <li key={e.sequence} className="flex flex-wrap gap-x-2 text-fg-muted sm:flex-nowrap">
             <span className="w-10 shrink-0 text-right tabular-nums text-fg-subtle">{e.sequence}</span>
-            <span className="w-28 shrink-0 text-fg">{e.topic}</span>
-            <span className="w-40 shrink-0">{e.kind}</span>
+            <span className="shrink-0 text-fg sm:w-28">{e.topic}</span>
+            <span className="shrink-0 sm:w-40">{e.kind}</span>
             <span className={`shrink-0 ${e.privacy === 'content' ? 'text-accent-text' : ''}`}>[{e.privacy}]</span>
-            <span className="min-w-0 truncate">{e.summary}</span>
+            <span className="min-w-0 basis-full break-words pl-12 sm:basis-auto sm:truncate sm:pl-0">{e.summary}</span>
           </li>
         ))}
       </ol>
@@ -950,6 +951,8 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const [modalities, setModalities] = useState(false);
   const [partials, setPartials] = useState(false);
   const connected = s.connection === 'connected';
+  // Where the voice goes, unless the bridge is on this computer.
+  const remote = remoteHost(connected ? lab.url : bridgeAddress(url));
   const english = language.code.toLowerCase().startsWith('en');
   const startOpts = {
     mode,
@@ -965,7 +968,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   };
 
   return (
-    <Page wide eyebrow="Communication Engine" title="Engine Lab" description="Test the engine on this computer: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, translation and speech output (test output only), pipelines, conversation assembly, memory with rewind, routing, and modalities with captions.">
+    <Page wide eyebrow="Communication Engine" title="Engine Lab" description={`Test the engine${remote ? '' : ' on this computer'}: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, translation and speech output (test output only), pipelines, conversation assembly, memory with rewind, routing, and modalities with captions.`}>
       <Section title="Bridge">
         <div className="flex flex-col gap-3 py-3 sm:flex-row sm:items-end">
           <label className="min-w-0 flex-1">
@@ -996,6 +999,11 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
       {s.error && (
         <div className="pt-5">
           <Banner tone="error">{s.error}</Banner>
+        </div>
+      )}
+      {remote && (
+        <div className="pt-5">
+          <Banner>This engine is not on this device: your voice leaves this device and goes over the internet to {remote}. There is no sign-in: anyone with the address can use that engine.</Banner>
         </div>
       )}
       {!english && (
@@ -1085,7 +1093,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
           <Switch label="Show captions while they change" description="Off: a caption appears when its utterance is final." checked={partials} disabled={s.running} onChange={setPartials} />
         )}
         <p className="py-3 text-label text-fg-muted">
-          Your microphone is used only while you hold the button (or between Start and Stop). Audio goes to the bridge on this computer, which transcribes it with an on-device English model. Nothing is stored unless you keep this session’s memory (in the bridge’s memory, erased with the session) or the bridge was started with <code>--log-finals</code>.
+          Your microphone is used only while you hold the button (or between Start and Stop). {remote ? `Audio goes over the internet to the engine at ${remote}, which transcribes it there with an English model.` : 'Audio goes to the bridge on this computer, which transcribes it with an on-device English model.'} Nothing is stored unless you keep this session’s memory (in the bridge’s memory, erased with the session) or the bridge was started with <code>--log-finals</code>.
         </p>
         <div className="flex flex-wrap gap-2 pb-4">
           {mode === 'push-to-talk' ? (

@@ -18,7 +18,7 @@ ce-audio = { path = "../../crates/ce-audio" }
 ce-speech = { path = "../../crates/ce-speech" }
 communication-engine = { path = "../../crates/communication-engine" }
 ce-asr-sherpa = { path = "../ce-asr-sherpa" }
-tokio = { version = "1.40", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
+tokio = { version = "1.40", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "io-util"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 serde = { version = "1.0.200", features = ["derive"] }

@@ -2,7 +2,7 @@
 //! model.
 //!
 //! ```text
-//! CE_SHERPA_MODEL_DIR=… talktual-bridge [--listen 127.0.0.1:8091] [--allow-origin http://localhost:5173]…
+//! CE_SHERPA_MODEL_DIR=… talktual-bridge [--listen 127.0.0.1:8091] [--allow-origin http://localhost:5173]… [--site DIR]
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -23,10 +23,11 @@ async fn main() -> ExitCode {
         match a.as_str() {
             "--listen" => listen = args.next().unwrap_or(listen),
             "--allow-origin" => extra_origins.extend(args.next()),
+            "--site" => cfg.site = args.next().map(Into::into),
             "--log-finals" => cfg.log_finals = args.next().map(Into::into),
             "-h" | "--help" => {
                 println!(
-                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--log-finals FILE.jsonl]\nenv: CE_SHERPA_MODEL_DIR"
+                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--log-finals FILE.jsonl] [--site DIR]\nenv: CE_SHERPA_MODEL_DIR"
                 );
                 return ExitCode::SUCCESS;
             }

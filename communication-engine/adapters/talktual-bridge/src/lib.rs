@@ -14,7 +14,9 @@
 //! then CE keeps that session's events in process memory, for that client
 //! only, until the session closes (ADR-0037). Transcript text crosses the
 //! socket only to the client that sent the audio. By default the server binds to 127.0.0.1 and accepts browser
-//! connections only from the configured origins.
+//! connections only from the configured origins. For a test from a phone it
+//! can run on a hosting service and serve the Engine Lab page itself
+//! ([`BridgeConfig::site`]).
 
 #![forbid(unsafe_code)]
 
@@ -22,6 +24,7 @@ mod catalog;
 pub mod phases6_9;
 pub mod protocol;
 pub mod push_backend;
+mod site;
 pub mod speaker;
 
 use std::net::SocketAddr;
@@ -65,6 +68,11 @@ pub struct BridgeConfig {
     /// JSONL file, for scoring a human test. **Off by default**: it stores
     /// transcript text on disk.
     pub log_finals: Option<std::path::PathBuf>,
+    /// Hosted use: also serve the built Talktual page in this folder. The
+    /// page itself may then connect, and nothing without an `Origin`.
+    pub site: Option<std::path::PathBuf>,
+    /// How often a connection is pinged, so that proxies keep it open.
+    pub keep_alive: Duration,
 }
 
 impl Default for BridgeConfig {
@@ -82,6 +90,8 @@ impl Default for BridgeConfig {
             stop_timeout: Duration::from_secs(10),
             recognition: RecognitionConfig::default(),
             log_finals: None,
+            site: None,
+            keep_alive: Duration::from_secs(30),
         }
     }
 }
@@ -96,6 +106,7 @@ pub struct Bridge {
     model: Option<String>,
     language_ok: Box<dyn Fn(&str) -> bool + Send + Sync>,
     log: Option<std::sync::Mutex<std::fs::File>>,
+    site: Option<site::Site>,
 }
 
 impl std::fmt::Debug for Bridge {
@@ -113,6 +124,17 @@ impl Bridge {
         factory: impl AsrFactory + 'static,
         cfg: BridgeConfig,
     ) -> Result<Arc<Self>, CeError> {
+        let site = match &cfg.site {
+            Some(dir) => Some(site::Site::load(dir).map_err(|e| {
+                CeError::new(
+                    ErrorCategory::InvalidInput,
+                    "bridge.site_unreadable",
+                    "cannot read the page (is it built?)",
+                )
+                .with_source(e)
+            })?),
+            None => None,
+        };
         let caps = factory.capabilities();
         let languages = match &caps.languages {
             ce_core::speech::LanguageSupport::Fixed(v) => {
@@ -151,6 +173,7 @@ impl Bridge {
         };
         Ok(Arc::new(Self {
             log,
+            site,
             engine,
             backend,
             open_lock: tokio::sync::Mutex::new(()),
@@ -181,19 +204,35 @@ impl Bridge {
     }
 
     async fn connection(self: Arc<Self>, tcp: TcpStream, _peer: SocketAddr) {
+        if let Some(page) = &self.site {
+            let Some(head) = site::peek_head(&tcp).await else {
+                return;
+            };
+            if !site::is_websocket(&head) {
+                let _ = page.answer(tcp, &head).await;
+                return;
+            }
+        }
+        let hosted = self.site.is_some();
         let allowed = self.cfg.allowed_origins.clone();
         // The callback's signature (and its large error type) is fixed by
         // tungstenite's handshake API.
         #[allow(clippy::result_large_err)]
         let check = move |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-            match req.headers().get("origin").and_then(|o| o.to_str().ok()) {
-                Some(o) if !allowed.iter().any(|a| a == o) => {
-                    let mut r = ErrorResponse::new(Some("origin not allowed".into()));
-                    *r.status_mut() = StatusCode::FORBIDDEN;
-                    Err(r)
+            let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
+            let ok = match header("origin") {
+                Some(o) => {
+                    allowed.iter().any(|a| a == o)
+                        || (hosted && site::same_address(o, header("host")))
                 }
-                _ => Ok(resp),
+                None => !hosted,
+            };
+            if ok {
+                return Ok(resp);
             }
+            let mut r = ErrorResponse::new(Some("origin not allowed".into()));
+            *r.status_mut() = StatusCode::FORBIDDEN;
+            Err(r)
         };
         let Ok(ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else {
             return;
@@ -208,6 +247,8 @@ impl Bridge {
         let mut deadline: Option<tokio::time::Instant> = None;
         let mut status_tick = tokio::time::interval(Duration::from_secs(1));
         status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut keep_alive = tokio::time::interval(self.cfg.keep_alive);
+        keep_alive.reset(); // the first one is not due yet
         loop {
             let out: Vec<ServerMsg> = tokio::select! {
                 msg = rx.next() => match msg {
@@ -390,6 +431,12 @@ impl Bridge {
                         out.extend(self.speech(&mut speech, ClientMsg::SpeechStatus).await);
                     }
                     out
+                }
+                _ = keep_alive.tick() => {
+                    if tx.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                    continue;
                 }
                 // Phase 9: only a client that opened a speech output gets audio.
                 frame = speech.frame() => {

@@ -149,15 +149,19 @@ On Linux x86_64 with Rust 1.97.0, on the last commit that changes code:
 | Check | Result |
 |---|---|
 | `npm run lint` | passes |
-| `npx vitest run` | 583 passed, 0 failed, 0 skipped (33 files); before this work 561 |
+| `npx vitest run` | 594 passed, 0 failed, 0 skipped (34 files) |
 | `npm run build` | passes |
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (bridge) | pass |
-| `cargo test` (bridge) | 29 passed, 0 failed, 2 ignored; before this work 9 and 2 |
-| `cargo test --release` (bridge) | 29 passed, 0 failed, 2 ignored |
+| `cargo test` (bridge) | 35 passed, 0 failed, 2 ignored |
+| `cargo test --release` (bridge) | 35 passed, 0 failed, 2 ignored |
 | `cargo deny check` (bridge) | passes |
 
+The numbers include Phase 13, merged from `main`, and the hosted test
+service (bridge README, "Test from a phone"). Before that, this work alone
+took vitest from 561 to 583 and the bridge from 9 to 29.
+
 The two ignored tests need the real recognizer model. The engine's own
-`scripts/verify.sh` was not run, because the engine was not changed.
+`scripts/verify.sh` was not run, because this work did not change the engine.
 
 **In a browser.** The buttons and results of §9 were also checked in
 Chromium, with its built-in fake microphone and a small test program around

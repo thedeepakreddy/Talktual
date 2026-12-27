@@ -53,3 +53,12 @@ fallback) with per-route consent and disclosure.
 Talktual can run end to end on CE recognition today on a desktop.
 Talktual's default behaviour, tests and builds are unchanged. Phones need
 HTTPS and network reachability (not tested). English only.
+
+**Addition: a hosted test service.** The owner has no computer at hand and
+asked for the engine on Render to test the Engine Lab from a phone. With
+`--site` the bridge also serves the page, so that one service with one
+address is enough. This puts the tester's voice on a network path, which the
+decision above avoids; it is therefore a separate service that the owner
+starts and deletes, only the Engine Lab uses it, and the page says where the
+voice goes. The local bridge stays the default, and Talktual's own pages do
+not use the hosted one.
