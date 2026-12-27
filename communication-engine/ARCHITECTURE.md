@@ -24,6 +24,11 @@ scripted and failing test adapters and the bridge's scripted recognizer
 only. It is off without a `RoutePolicy`, and every threshold comes from
 the host (see ADR-0038 and
 [the Phase 12 report](docs/phases/phase-12-report.md)).
+Phase 13 modalities, devices, permissions and captions is implemented and
+verified with synthetic inputs, the fake audio backend and the scripted
+recognizer only. It is off without a `ModalityPolicy`; no OCR capability
+ships and the engine never receives pixels (see ADR-0039 and
+[the Phase 13 report](docs/phases/phase-13-report.md)).
 See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),
@@ -168,6 +173,27 @@ Phase 12 adds `ce-route` and an inline routing stage in the runtime core
   `redact_providers` hides adapter ids in them. Memory does not record
   them.
 
+Phase 13 adds `ce-modality` and an inline modality stage in the runtime
+core (see ADR-0039):
+* opt-in per session with a `ModalityPolicy` over a closed set (audio,
+  visual frames, OCR, captions); what is not enabled is refused with a
+  typed error, and without a policy nothing changes;
+* audio wraps the Phase 2 path: its permission is derived from `Capture`
+  consent and the platform permission, so revocation stops capture through
+  the existing gate; its devices come from the device catalog under
+  session-scoped ids, without names, with hot-plug and format negotiation;
+* visual frames are references (metadata), never pixels; their permission
+  is reported per side and scope, and both sides must be granted. OCR is a
+  hypothesis about a frame still held, normalized from an adapter's
+  output; no OCR adapter ships (D-08);
+* one envelope for every observation, aligned to the session clock with
+  the Phase 11 clock-map rules (never extrapolated), per-source order with
+  gaps reported and never filled;
+* captions from the session's own transcript revisions and speaker
+  segments, under the user's preferences; health per modality and a
+  capture indicator. Nothing is persisted; memory does not record
+  modality events.
+
 ## 1. Crates and dependency direction
 
 ```
@@ -177,7 +203,13 @@ Phase 12 adds `ce-route` and an inline routing stage in the runtime core
   SDKs,     │  EventSubscription         │  feature `tracing`: TracingSink
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
-                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`, `memory`, `route`
+                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`, `memory`, `route`, `modality`
+            ┌─────────────▼──────────────┐
+            │ ce-modality (Phase 13)     │  modality policy, derived permissions,
+            │                            │  scoped devices, visual frame refs,
+            │                            │  OCR normalization, captions, health
+            │                            │  (pure; deps: ce-core, ce-memory)
+            └────────────────────────────┘
             ┌─────────────▼──────────────┐
             │ ce-route (Phase 12)        │  policy merge, router, governor,
             │                            │  circuits, retry schedule (pure,
@@ -323,6 +355,11 @@ engine.erase_memory(session).await?;                    // Phase 11: verified er
 engine.set_route_policy(Some(session), Some(policy)).await?; // Phase 12: `None` session = host default; `None` policy clears
 engine.route_status(session).await?;                    // Phase 12: decisions, circuits, counters, telemetry age
 engine.capability_descriptors().await?;                 // Phase 12: what each registered adapter declares
+engine.start_modalities(session, policy).await?;        // Phase 13: opt-in modalities; then modality_status / stop_modalities
+engine.register_modality_source(session, spec).await?;  // Phase 13: a visual or OCR source (scoped id, no names)
+engine.report_modality_permission(session, r).await?;   // Phase 13: visual permission per side and scope (audio is derived)
+engine.submit_modality(session, input).await?;          // Phase 13: a frame reference or OCR output; validated and aligned
+engine.negotiate_device_format(session, id, pref, ch).await?; // Phase 13: Phase 2 rules for a scoped device
 engine.execute(Command::…).await?;                      // typed, serializable commands
 engine.shutdown().await?;                               // bounded, reports per module
 ```
@@ -359,4 +396,6 @@ translation revisions, context precedence and privacy · 0030 orchestration
 pipelines and graph validation · 0031 lifecycle epochs and stale-output
 rejection · 0032 timeline, causality and latency · 0033 control-plane
 scheduling fairness · 0034 speech delivery architecture · 0035 delivery
-policy and revocation · 0036 conversation assembly.
+policy and revocation · 0036 conversation assembly · 0037 communication
+memory and REWIND · 0038 routing and resilience · 0039 modalities, devices,
+permissions and captions.

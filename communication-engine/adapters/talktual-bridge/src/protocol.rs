@@ -122,12 +122,34 @@
 //! no circuit, retry or budget values of its own: what `routes` does not
 //! set does not apply.
 //!
+//! Phase 13 (optional): `"modalities": <ModalityPolicy>` in `start`
+//! (snake_case fields, unknown ones refused) starts the session's
+//! modalities before the microphone stream opens. The browser microphone
+//! is the audio modality: one scoped device, its permission derived from
+//! the `Capture` consent the `start` records. Visual frames are references
+//! the client describes (no pixels travel), OCR results are what a client
+//! adapter produced, and captions come from the session's own transcripts.
+//! Modality events arrive as `ce-event`s with topic `modality` when
+//! diagnostics are on, `status` gains `modality`, and replies are
+//! `{"type":"modality","op":…,"result":…}` (CE JSON):
+//! `{"type":"modality-status"}`, `{"type":"modality-stop"}`,
+//! `{"type":"modality-source","spec":<SourceSpec>}`,
+//! `{"type":"modality-source-state","source":1,"state":<SourceState>}`,
+//! `{"type":"modality-permission","report":<PermissionReport>}`,
+//! `{"type":"modality-submit","input":<ModalityInput>}` and
+//! `{"type":"modality-negotiate","device":1,"preference":<FormatPreference>,"channels":"native"}`.
+//!
 //! Text is the recognizer's own output (the sherpa-onnx model emits
 //! upper-case words without punctuation); presentation is the client's job.
 
+use ce_core::audio::{ChannelMode, FormatPreference};
 use ce_core::conversation::ConversationCorrection;
 use ce_core::delivery::{DeliveryControl, SpeechOutputConfig, UtteranceRef};
 use ce_core::memory::{CursorId, MemoryPolicy, RewindRequest, StepRequest, TimelineQuery};
+use ce_core::modality::{
+    ModalityInput, ModalityPolicy, PermissionReport, ScopedDeviceId, SourceId, SourceSpec,
+    SourceState,
+};
 use ce_core::orchestration::{DeadlinePolicy, StopMode};
 use ce_core::route::{RoutePolicy, RouteStatus};
 use ce_core::time::MonotonicTime;
@@ -226,6 +248,9 @@ pub enum ClientMsg {
         /// Route policy of the session (Phase 12).
         #[serde(default)]
         routes: Option<Box<RoutePolicy>>,
+        /// Modalities of the session (Phase 13).
+        #[serde(default)]
+        modalities: Option<Box<ModalityPolicy>>,
     },
     /// Graceful end.
     Stop,
@@ -333,6 +358,43 @@ pub enum ClientMsg {
     MemoryRevoke,
     /// The session's routing now (Phase 12).
     Routes,
+    /// Modality status (Phase 13).
+    ModalityStatus,
+    /// Stop the session's modalities (Phase 13).
+    ModalityStop,
+    /// Register a visual or OCR source (Phase 13).
+    ModalitySource {
+        /// Kind, clock and declared capabilities.
+        spec: Box<SourceSpec>,
+    },
+    /// A source connected, disconnected or failed (Phase 13).
+    ModalitySourceState {
+        /// Source.
+        source: SourceId,
+        /// New state.
+        state: SourceState,
+    },
+    /// A visual permission changed on one side (Phase 13; audio is derived).
+    ModalityPermission {
+        /// Kind, status, side and scope.
+        report: PermissionReport,
+    },
+    /// A frame reference or an OCR result (Phase 13).
+    ModalitySubmit {
+        /// The input.
+        input: Box<ModalityInput>,
+    },
+    /// Phase 2 format negotiation for a scoped device (Phase 13).
+    ModalityNegotiate {
+        /// Scoped device.
+        device: ScopedDeviceId,
+        /// Requested format.
+        #[serde(default)]
+        preference: FormatPreference,
+        /// Channel handling.
+        #[serde(default)]
+        channels: ChannelMode,
+    },
 }
 
 /// Bridge → client messages.
@@ -502,11 +564,22 @@ pub enum ServerMsg {
         memory: serde_json::Value,
         /// `RouteStatus`, if `start` gave a route policy (Phase 12).
         routes: serde_json::Value,
+        /// `ModalityStatus`, if `start` gave modalities (Phase 13).
+        modality: serde_json::Value,
         /// Engine-wide `MetricsSnapshot`.
         metrics: serde_json::Value,
     },
     /// The session's routing (reply to `routes`, Phase 12).
     Routes(Box<RouteStatus>),
+    /// Reply to a modality message (Phase 13).
+    Modality {
+        /// The message answered: `status`, `stop`, `source`,
+        /// `source-state`, `permission`, `submit` or `negotiate`.
+        op: String,
+        /// `ModalityStatus`, `SourceStatus`, `ModalityOutcome` or
+        /// `ResolvedFormat` (CE JSON).
+        result: serde_json::Value,
+    },
 }
 
 /// Decode little-endian i16 PCM (an odd trailing byte is ignored).
@@ -542,6 +615,7 @@ mod tests {
                 pipeline: None,
                 memory: None,
                 routes: None,
+                modalities: None,
             }
         );
         let m: ClientMsg =
@@ -690,6 +764,61 @@ mod tests {
             serde_json::from_str::<ClientMsg>(r#"{"type":"routes"}"#).unwrap(),
             ClientMsg::Routes
         );
+        // Phase 13.
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"type":"start","lang":"en","sampleRate":16000,"modalities":{"enabled":["audio","captions"],"captions":{"partials":false,"speakers":true}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            m,
+            ClientMsg::Start { modalities: Some(ref p), .. }
+                if p.enabled.len() == 2 && p.captions.is_some_and(|c| c.speakers && !c.partials)
+        ));
+        assert!(
+            serde_json::from_str::<ClientMsg>(
+                r#"{"type":"start","lang":"en","sampleRate":16000,"modalities":{"enabled":["audio"],"limit":{}}}"#
+            )
+            .is_err(),
+            "unknown policy fields are refused"
+        );
+        for t in ["modality-status", "modality-stop"] {
+            assert!(serde_json::from_str::<ClientMsg>(&format!(r#"{{"type":"{t}"}}"#)).is_ok());
+        }
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(
+                r#"{"type":"modality-source-state","source":2,"state":{"state":"failed","code":"camera_busy"}}"#
+            )
+            .unwrap(),
+            ClientMsg::ModalitySourceState {
+                source: SourceId(2),
+                state: SourceState::Failed {
+                    code: "camera_busy".into()
+                }
+            }
+        );
+        assert!(matches!(
+            serde_json::from_str::<ClientMsg>(
+                r#"{"type":"modality-permission","report":{"modality":"visual_frame","status":"granted","source":"user","scope":{"scope":"session"}}}"#
+            )
+            .unwrap(),
+            ClientMsg::ModalityPermission { .. }
+        ));
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(r#"{"type":"modality-negotiate","device":1}"#)
+                .unwrap(),
+            ClientMsg::ModalityNegotiate {
+                device: ScopedDeviceId(1),
+                preference: FormatPreference::default(),
+                channels: ChannelMode::Native
+            }
+        );
+        let r = serde_json::to_value(ServerMsg::Modality {
+            op: "status".into(),
+            result: serde_json::json!({"generation": 1}),
+        })
+        .unwrap();
+        assert_eq!(r["type"], "modality");
+        assert_eq!(r["op"], "status");
         let e = serde_json::to_value(ServerMsg::CeEvent {
             sequence: 3,
             topic: "speech".into(),

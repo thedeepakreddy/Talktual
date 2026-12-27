@@ -134,9 +134,11 @@ named again.
    coverage" instead of something wrong.
    *Proposal:* correct the six entries and run the Phase 6 evaluation again.
 2. **Restart and conversation** (§4). The bridge works around it by
-   dropping the conversation so far. *Proposal:* let the conversation tell
-   utterances of different recognition generations apart, so that a restart
-   keeps it.
+   dropping the conversation so far. The captions of Phase 13 have the same
+   fault, and the bridge does not work around it: after **Restart
+   pipeline** captions stay away until the new count passes the old one
+   (measured: 8 finals, 4 captions). *Proposal:* let both tell utterances of
+   different recognition generations apart, so that a restart keeps them.
 3. **Confirming an unknown observation** gets no reply: the engine accepts
    the request and drops it in the worker. Harmless in the Lab.
 

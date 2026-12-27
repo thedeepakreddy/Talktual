@@ -118,6 +118,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-modality"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "ce-memory",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "ce-orchestrate"
 version = "0.1.0"
 dependencies = [
@@ -218,6 +228,7 @@ dependencies = [
  "ce-core",
  "ce-delivery",
  "ce-memory",
+ "ce-modality",
  "ce-orchestrate",
  "ce-route",
  "ce-semantic",

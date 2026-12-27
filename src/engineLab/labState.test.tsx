@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { initialLabState, labReducer, MAX_EVENTS, type LabState } from './labState';
+import { emptyMemory, initialLabState, labReducer, MAX_EVENTS, type LabState } from './labState';
 import { EnginePage } from '../pages/EnginePage';
 import type { WebSocketLike } from '../lib/ceSpeech';
 
@@ -48,6 +48,19 @@ const RECORDED_ROUTE = readFileSync(join(__dirname, '__fixtures__/bridge-route-s
   .trim()
   .split('\n')
   .map((l) => JSON.parse(l));
+
+/**
+ * A real bridge session with Phase 13 modalities, recorded from the bridge test
+ * `modalities_report_devices_permissions_captions_and_frames` (scripted ASR: "hello world again"):
+ * two refused starts, then audio, a described camera (frames wait for both permissions), a repeated
+ * frame, a text reader with two results (the second as the Engine Lab sends it, without confidence),
+ * a format negotiation and a final caption.
+ */
+const RECORDED_MODALITY = readFileSync(join(__dirname, '__fixtures__/bridge-modality-session.jsonl'), 'utf8')
+  .trim()
+  .split('\n')
+  .map((l) => JSON.parse(l));
+const modalityAt = (pred: (m: any) => boolean, nth = 0) => RECORDED_MODALITY.map((m, i) => (pred(m) ? i : -1)).filter((i) => i >= 0)[nth]; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** A real bridge session with Phase 5 semantics (scripted ASR: "set a timer for twenty five minutes"). */
 const RECORDED_SEMANTIC = readFileSync(join(__dirname, '__fixtures__/bridge-semantic-session.jsonl'), 'utf8')
@@ -347,6 +360,117 @@ describe('Engine Lab state (Phase 12, recorded bridge sessions)', () => {
   });
 });
 
+describe('Engine Lab state (Phase 13, recorded bridge session)', () => {
+  it('folds health, the indicator, devices, permissions, sources, frames, text and captions', () => {
+    const m = replay(RECORDED_MODALITY.slice(0, -1)).modality!; // up to the bridge's `end`
+    expect(m.generation).toBe(1);
+    expect(m.enabled).toEqual(['audio', 'visual_frame', 'ocr', 'captions']);
+    expect(m.health).toEqual({ audio: 'idle', visual_frame: 'active', ocr: 'active', captions: 'active' });
+    expect(m.capturing).toEqual(['visual_frame']);
+    expect(m.permissions).toEqual({ audio: { user: 'granted', platform: 'granted' }, visual_frame: { user: 'granted', platform: 'granted' } });
+    expect(m.devices.map((d) => [d.id, d.modality, d.lifecycle, d.stability, d.backend])).toEqual([
+      [1, 'audio', 'connected', 'stable', 'talktual-push'],
+      [2, 'visual_frame', 'connected', 'session', null],
+    ]);
+    expect(m.devices[0].formats).toBe('8000–96000 Hz, 1 ch, i16');
+    expect(m.devices[1].formats).toBe('rgba8 up to 640×480');
+    expect(m.sources.map((x) => [x.id, x.modality, x.state])).toEqual([
+      [1, 'visual_frame', 'connected'],
+      [2, 'ocr', 'connected'],
+    ]);
+    expect(m.frames).toEqual([{ source: 1, item: 0, revision: 0, width: 640, height: 480, format: 'rgba8', integrity: 'not provided' }]);
+    expect(m.ocr.map((o) => [o.source, o.item, o.frame, o.regions.map((r) => [r.text, r.x, r.y, r.width, r.height, r.confidence])])).toEqual([
+      [2, 1, { source: 1, item: 0 }, [['EXIT', 0.5, 0, 0.5, 0.5, null]]],
+      [2, 0, { source: 1, item: 0 }, [['EXIT', 0.5, 0, 0.5, 0.5, 0.5]]],
+    ]);
+    expect(m.captions).toHaveLength(1);
+    expect(m.captions[0]).toMatchObject({ utterance: 0, status: 'final', text: 'hello world again', speaker: null });
+    expect(m.duplicates).toBe(1);
+    expect(m.lastSubmit).toBe('accepted: ocr item 1, revision 0');
+    expect(m.negotiated.delivered).toMatchObject({ sample_rate: 16000, channels: 1 });
+    expect(m.refusals).toEqual(['modality.permission_not_granted', 'modality.derived_permission', 'modality.invalid_policy', 'bridge.no_modalities']);
+    expect(m.limits).toMatchObject({ max_sources: 4, max_frames: 64 });
+    expect(m.stopped).toBeNull();
+    // Without memory the bridge closes the session after `end`, and its
+    // modalities with it: the indicator ends there (no later event says so).
+    expect(replay(RECORDED_MODALITY).modality).toMatchObject({ capturing: [], stopped: 'session closed', captions: m.captions });
+  });
+
+  it('keeps text read and captions out of the log, and never shows a device name', () => {
+    const s = replay(RECORDED_MODALITY);
+    const log = s.events.filter((e) => e.topic === 'modality');
+    const text = log.map((e) => e.summary).join(' | ');
+    expect(text).not.toMatch(/EXIT|hello|world/);
+    expect(log.filter((e) => e.privacy === 'content').map((e) => e.summary)).toEqual([
+      'captions item 0 rev 0: utterance 0 final',
+      'ocr item 1 rev 0: 1 region(s) on frame 1:0',
+      'ocr item 0 rev 0: 1 region(s) on frame 1:0',
+    ]);
+    expect(log.find((e) => e.kind === 'observation' && e.summary.startsWith('visual'))).toMatchObject({ privacy: 'operational', summary: 'visual frame item 0 rev 0: frame 640×480 rgba8' });
+    expect(log.find((e) => e.kind === 'device_changed')?.summary).toBe('device 2 (visual frame) connected');
+    expect(log.find((e) => e.kind === 'started')?.summary).toBe('generation 1: audio, visual frame, ocr, captions');
+    expect(JSON.stringify(s.modality)).not.toContain('Talktual browser microphone');
+  });
+
+  it('shows a visual source blocked until both answers are in', () => {
+    const upto = (i: number) => replay(RECORDED_MODALITY.slice(0, i + 1)).modality!;
+    const blocked = modalityAt((m) => m.topic === 'modality' && m.kind === 'health' && m.data.health.health === 'blocked', 1);
+    expect(upto(blocked).health.visual_frame).toBe('blocked (you: granted, platform: unknown)');
+    expect(upto(blocked).capturing).toEqual(['audio']);
+    const both = modalityAt((m) => m.topic === 'modality' && m.kind === 'capturing' && m.data.modalities.includes('visual_frame'));
+    expect(upto(both).capturing).toEqual(['audio', 'visual_frame']);
+    expect(replay(RECORDED_MODALITY.slice(0, both + 1)).events[0].summary).toBe('capturing audio, visual frame');
+  });
+
+  it('ends the indicator on stop, starts a new generation empty and keeps sessions without modalities empty', () => {
+    const ev = (kind: string, data: object, privacy = 'operational', sequence = 900) => ({ type: 'ce-event', sequence, topic: 'modality', kind, privacy, data: { modality_event: kind, ...data } });
+    const s = replay(RECORDED_MODALITY.slice(0, -1)); // still open
+    // Later messages of the same session (no new start).
+    const fold = (msgs: unknown[], from: LabState) => msgs.reduce<LabState>((st, msg, i) => labReducer(st, { type: 'message', msg, at: 1000 + i }), from);
+    const caption = (revision: number, status: string, text: string) =>
+      ev('observation', { modality: 'captions', item: 5, revision, origin: { origin: 'stream', stream: 'x' }, payload: { kind: 'caption', stream: 'x', utterance: 5, status, text, speaker: 3 } }, 'content');
+    // Only a newer revision replaces a caption.
+    const later = fold([caption(1, 'final', 'two'), caption(0, 'partial', 'one')], s);
+    expect(later.modality!.captions.map((c) => c.utterance)).toEqual([5, 0]);
+    expect(later.modality!.captions.find((c) => c.utterance === 5)).toMatchObject({ revision: 1, status: 'final', text: 'two', speaker: 3 });
+    const more = fold(
+      [
+        ev('gap', { source: 1, from_sequence: 2, to_sequence: 4 }),
+        ev('source_changed', { source: 1, state: { state: 'failed', code: 'camera_busy' } }),
+        ev('health', { modality: 'visual_frame', health: { health: 'degraded', reason: { reason: 'source_failed', code: 'camera_busy' } } }),
+      ],
+      s
+    );
+    expect(more.modality!.gaps).toEqual(['source 1: 2–4']);
+    expect(more.modality!.sources.map((x) => [x.id, x.modality, x.state])).toEqual([
+      [1, 'visual_frame', 'failed (camera_busy)'],
+      [2, 'ocr', 'connected'],
+    ]);
+    expect(more.modality!.health.visual_frame).toBe('degraded: source failed (camera_busy)');
+    expect(more.events.map((e) => e.summary).slice(0, 3)).toEqual(['visual frame: degraded: source failed (camera_busy)', 'source 1: failed (camera_busy)', 'source 1: 2–4 missing']);
+
+    // A stop ends the indicator; a later status of that generation does not bring it back.
+    const stopped = fold([ev('stopped', { generation: 1, reason: 'requested' })], s);
+    expect(stopped.modality).toMatchObject({ capturing: [], stopped: 'requested' });
+    const status = RECORDED_MODALITY.filter((m) => m.type === 'status').at(-1).modality;
+    expect(status.capturing.length).toBeGreaterThan(0);
+    expect(fold([{ type: 'modality', op: 'status', result: status }], stopped).modality!.capturing).toEqual([]);
+    expect(fold([{ type: 'modality', op: 'stop', result: status }], s).modality).toMatchObject({ capturing: [], stopped: 'requested' });
+    // A new generation starts empty (refusals stay with the page).
+    const next = fold([ev('started', { generation: 2, enabled: ['captions'] })], stopped).modality!;
+    expect(next).toMatchObject({ generation: 2, enabled: ['captions'], captions: [], frames: [], devices: [], stopped: null });
+    expect(next.refusals).toHaveLength(4);
+    // The session closes with the connection, and after `end` unless memory keeps it (an abort always closes it).
+    expect(labReducer(s, { type: 'disconnected' }).modality).toMatchObject({ capturing: [], stopped: 'session closed' });
+    const kept: LabState = { ...s, memory: { ...emptyMemory, state: 'stopped' as const } };
+    expect(fold([{ type: 'end', aborted: false }], kept).modality).toMatchObject({ capturing: ['visual_frame'], stopped: null });
+    expect(fold([{ type: 'end', aborted: true }], kept).modality).toMatchObject({ capturing: [], stopped: 'session closed' });
+    expect(fold([ev('stopped', { generation: 1, reason: 'requested' }), { type: 'end', aborted: false }], s).modality!.stopped).toBe('requested');
+    expect(replay(RECORDED).modality).toBeNull();
+    expect(labReducer(s, { type: 'session-start' }).modality).toBeNull();
+  });
+});
+
 class FakeSocket implements WebSocketLike {
   binaryType = 'blob';
   readyState = 0;
@@ -615,6 +739,108 @@ describe('Engine Lab page', () => {
     expect(sent().at(-1)).toEqual({ type: 'routes' });
     act(() => sock.push(RECORDED_ROUTE.at(-1)));
     expect((screen.getByRole('button', { name: 'Refresh routing' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('starts modalities when asked, drives the simulated camera and reader, and shows captions', async () => {
+    const sock = new FakeSocket();
+    const capture = { sampleRate: 16000, stop: vi.fn() };
+    render(<EnginePage language={{ code: 'en', bcp47: 'en-US' }} deps={{ openSocket: () => sock, startCapture: async () => capture }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    act(() => {
+      sock.readyState = 1;
+      sock.onopen?.();
+      sock.push(INFO);
+    });
+    expect(screen.getByRole('heading', { name: /^Phase 13 ·/ })).toBeTruthy();
+    expect(screen.getByText(/No camera or text reader ships/).textContent).toMatch(/never sent/);
+    expect((screen.getByRole('button', { name: 'Describe a camera' }) as HTMLButtonElement).disabled).toBe(true);
+    const sent = () => sock.sent.filter((m): m is string => typeof m === 'string').map((m) => JSON.parse(m));
+    const hold = async () => {
+      await act(async () => {
+        fireEvent.pointerDown(screen.getByRole('button', { name: 'Hold to talk' }));
+      });
+    };
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const push = (from: number, to?: number) => act(() => RECORDED_MODALITY.slice(from, to).forEach((m) => sock.push(m)));
+
+    // Off unless asked for.
+    await hold();
+    expect(sent().at(-1)).not.toHaveProperty('modalities');
+    act(() => sock.push({ type: 'end', aborted: false }));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Run modalities (Phase 13)' }));
+    expect(screen.getByRole('switch', { name: 'Show captions while they change' })).toBeTruthy();
+    await hold();
+    expect(sent().at(-1).modalities).toEqual({ enabled: ['audio', 'visual_frame', 'ocr', 'captions'], captions: { partials: false, speakers: true } });
+
+    // The bridge session after its refused start (the recording's second start).
+    const camera = modalityAt((m) => m.type === 'modality' && m.op === 'source');
+    const reader = modalityAt((m) => m.type === 'modality' && m.op === 'source', 1);
+    push(2, camera);
+    expect(screen.getByRole('status', { name: 'Capture indicator' }).textContent).toBe('Capturing now: Audio');
+    expect(within(screen.getByRole('list', { name: 'Devices' })).getByText(/Device 1 · Audio · connected · id stable · backend talktual-push/)).toBeTruthy();
+    click('Describe a camera');
+    expect(sent().at(-1)).toEqual({ type: 'modality-source', spec: { modality: 'visual_frame', clock: { clock: 'monotonic' }, capabilities: { formats: ['rgba8'], max_width: 640, max_height: 480 } } });
+    push(camera, reader);
+    const rows = within(screen.getByRole('table', { name: 'Modalities' }));
+    expect(rows.getByText('Visual frames').closest('tr')!.textContent).toMatch(/active.*granted \/ granted/);
+    expect(rows.getByText('Captions').closest('tr')!.textContent).toMatch(/not needed/);
+    click('You allow the camera');
+    expect(sent().at(-1)).toEqual({ type: 'modality-permission', report: { modality: 'visual_frame', status: 'granted', source: 'user', scope: { scope: 'session' } } });
+    click('Platform allows it');
+    expect(sent().at(-1).report).toMatchObject({ source: 'platform', status: 'granted' });
+    click('Describe frame 0');
+    expect(sent().at(-1)).toEqual({
+      type: 'modality-submit',
+      input: { source: 1, sequence: 0, item: 0, revision: 0, discontinuity: null, payload: { kind: 'frame', interval: [{ ticks: null, at: 0 }, { ticks: null, at: 40000000 }], width: 640, height: 480, format: 'rgba8', integrity: { integrity: 'not_provided' } } },
+    });
+    click('Send it again');
+    expect(sent().at(-1).input.sequence).toBe(0);
+    expect(screen.getByRole('button', { name: 'Describe frame 1' })).toBeTruthy();
+    click('Add a text reader');
+    expect(sent().at(-1)).toEqual({ type: 'modality-source', spec: { modality: 'ocr' } });
+    push(reader, modalityAt((m) => m.type === 'modality' && m.op === 'negotiate'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Text the reader saw' }), { target: { value: ' EXIT ' } });
+    click('Read the last frame');
+    expect(sent().at(-1).input).toMatchObject({ source: 2, sequence: 0, payload: { kind: 'ocr', frame: { source: 1, item: 0 }, regions: [{ text: 'EXIT', confidence: null }], confidence: null } });
+    click('Ask for 16 kHz mono');
+    expect(sent().at(-1)).toEqual({ type: 'modality-negotiate', device: 1, preference: { sample_rate: 16000, channels: 1 } });
+    push(modalityAt((m) => m.type === 'modality' && m.op === 'negotiate'), -1);
+
+    // The camera's lifecycle and the user's refusal, as the bridge expects them.
+    click('Unplug the camera');
+    expect(sent().at(-1)).toEqual({ type: 'modality-source-state', source: 1, state: { state: 'disconnected' } });
+    click('Camera fails');
+    expect(sent().at(-1)).toEqual({ type: 'modality-source-state', source: 1, state: { state: 'failed', code: 'camera_busy' } });
+    click('Reconnect the camera');
+    expect(sent().at(-1)).toEqual({ type: 'modality-source-state', source: 1, state: { state: 'connected' } });
+    click('You deny it');
+    expect(sent().at(-1)).toEqual({ type: 'modality-permission', report: { modality: 'visual_frame', status: 'denied', source: 'user', scope: { scope: 'session' } } });
+
+    expect(screen.getByRole('status', { name: 'Capture indicator' }).textContent).toBe('Capturing now: Visual frames');
+    expect(within(screen.getByRole('list', { name: 'Captions' })).getByText(/hello world again/)).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Text read' })).getAllByText(/EXIT/)).toHaveLength(2);
+    expect(within(screen.getByRole('list', { name: 'Text read' })).getByText(/no confidence given/)).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Frames' })).getByText(/Frame 0 of source 1: 640×480 rgba8, integrity not provided \(a reference, no pixels\)/)).toBeTruthy();
+    expect(screen.getByText(/repeats ignored: 1/)).toBeTruthy();
+    expect(screen.getByText(/would deliver 16000 Hz, 1 ch, f32/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Talktual browser microphone');
+    const log = within(screen.getByRole('list', { name: 'Events' }));
+    expect(log.queryByText(/hello world|EXIT/)).toBeNull();
+
+    click('Stop modalities');
+    expect(sent().at(-1)).toEqual({ type: 'modality-stop' });
+    act(() => sock.push({ type: 'ce-event', sequence: 999, topic: 'modality', kind: 'stopped', privacy: 'operational', data: { modality_event: 'stopped', generation: 1, reason: 'requested' } }));
+    expect(screen.getByRole('status', { name: 'Capture indicator' }).textContent).toMatch(/^Modalities stopped \(requested\)/);
+    expect((screen.getByRole('button', { name: 'Stop modalities' }) as HTMLButtonElement).disabled).toBe(true);
+    push(RECORDED_MODALITY.length - 1);
+    expect(sent().at(-1)).toEqual({ type: 'modality-stop' }); // nothing to ask: the session closed
+
+    // A session memory keeps open after `end`: its modalities still run, so the page asks for them.
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep this session’s memory (Phase 11)' }));
+    await hold();
+    act(() => sock.push({ type: 'end', aborted: false }));
+    expect(sent().slice(-2)).toEqual([{ type: 'memory-status' }, { type: 'modality-status' }]);
   });
 
   it('explains when the bridge cannot be reached', () => {

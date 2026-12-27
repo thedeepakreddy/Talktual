@@ -39,6 +39,7 @@ mod conversation;
 mod delivery;
 mod intel;
 mod memory;
+mod modality;
 mod pipeline;
 mod route;
 mod semantic;
@@ -61,6 +62,7 @@ use delivery::{DELIVERY_SIGNAL_CAPACITY, DeliveryState};
 pub(crate) use delivery::{DeliveryProviders, StartRejected};
 use intel::{INTEL_SIGNAL_CAPACITY, IntelState};
 use memory::MemoryState;
+use modality::ModalityState;
 #[cfg(feature = "test-hooks")]
 pub(crate) use pipeline::TestHook;
 use pipeline::{Pipelines, Tagged};
@@ -211,6 +213,7 @@ pub(crate) struct Core {
     conversations: ConversationState,
     memory: MemoryState,
     routes: RouteState,
+    modalities: ModalityState,
 }
 
 pub(super) async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -317,6 +320,7 @@ impl Core {
             conversations: ConversationState::default(),
             memory: MemoryState::default(),
             routes: RouteState::default(),
+            modalities: ModalityState::default(),
             delivery,
             delivery_rx,
             delivery_providers: deps.delivery,
@@ -432,6 +436,7 @@ impl Core {
                 self.translation_housekeeping();
                 self.intel_housekeeping();
                 self.memory_housekeeping();
+                self.modality_housekeeping();
                 self.route_housekeeping();
                 self.audio_housekeeping().await;
             }
@@ -532,6 +537,7 @@ impl Core {
         let _ = self.bus.send(envelope.clone());
         // Phase 11: the session's memory sees the event in bus order.
         self.memory_observe(&envelope);
+        self.modality_observe(&envelope);
 
         let mut newly_saturated = Vec::new();
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -1113,6 +1119,38 @@ impl Core {
                         }
                         Command::QueryRoutes { session_id } => self.query_routes(session_id),
                         Command::ListRouteCapabilities => Ok(self.list_route_capabilities()),
+                        Command::StartModalities { session_id, policy } => {
+                            self.start_modalities(session_id, *policy).await
+                        }
+                        Command::StopModalities { session_id } => self.stop_modalities(session_id),
+                        Command::QueryModalities { session_id } => {
+                            self.query_modalities(session_id)
+                        }
+                        Command::RegisterModalitySource { session_id, source } => {
+                            self.register_modality_source(session_id, *source)
+                        }
+                        Command::SetModalitySourceState {
+                            session_id,
+                            source,
+                            state,
+                        } => self.set_modality_source_state(session_id, source, state),
+                        Command::ReportModalityPermission { session_id, report } => {
+                            self.report_modality_permission(session_id, report)
+                        }
+                        Command::SubmitModality { session_id, input } => {
+                            self.submit_modality(session_id, *input)
+                        }
+                        Command::NegotiateDeviceFormat {
+                            session_id,
+                            device,
+                            preference,
+                            channel_mode,
+                        } => self.negotiate_device_format(
+                            session_id,
+                            device,
+                            &preference,
+                            channel_mode,
+                        ),
                         _ => Err(CeError::invalid_input(
                             "command.unsupported",
                             "command not supported by this runtime",
@@ -1479,6 +1517,7 @@ impl Core {
         // Phase 11: memory never outlasts its session; erased after the
         // session's last events.
         self.memory_session_closed(id);
+        self.modality_session_closed(id);
         self.set_session_state(id, SessionState::Closed)?;
         let session = self.sessions.remove(&id).ok_or_else(|| {
             CeError::internal("session.vanished", "session disappeared while closing")
@@ -1612,6 +1651,7 @@ impl Core {
             .await;
         self.pipelines_teardown_end(None);
         self.memory_shutdown();
+        self.modality_shutdown();
         let open: Vec<SessionId> = self.sessions.keys().copied().collect();
         let streams_before = self.audio_statuses().len();
         let mut sessions_closed = 0u32;

@@ -55,8 +55,14 @@ events), `Route(RouteEvent)` (Phase 12, topic `Route`, see ADR-0038; tag
 circuit changed, saturated, recovered, rejected and exactly one outcome
 per execution that reached an adapter; never content; adapter ids are
 replaced by `adapter-<index>` under `redact_providers`; published only
-while a route policy applies, and not recorded by memory) and
-`Module(ModuleEvent)`.
+while a route policy applies, and not recorded by memory),
+`Modality(ModalityEvent)` (Phase 13, topic `Modality`, see ADR-0039;
+published only for a session whose host started modalities: started,
+observation, gap, permission changed, device changed, source changed,
+capturing (the capture indicator), health and stopped. Observations
+carrying OCR text or captions are `Content`; frame references and
+everything else are `Operational`. No device names, keys or pixels;
+session-only and not recorded by memory) and `Module(ModuleEvent)`.
 
 **Phase 7 ordering notes**:
 * Stage events of a stream's current worker are published in that

@@ -1582,3 +1582,22 @@ fn unknown_rates_and_timing_are_reported_not_guessed() {
     assert_eq!(r[1].event_time, ms(700));
     assert_eq!(r[1].interval, None);
 }
+
+#[test]
+fn modality_events_are_never_recorded() {
+    use ce_core::modality::{ModalityEvent, ModalityKind, ModalityStopReason};
+    for e in [
+        ModalityEvent::Capturing {
+            modalities: vec![ModalityKind::Audio],
+        },
+        ModalityEvent::Stopped {
+            generation: 1,
+            reason: ModalityStopReason::Requested,
+        },
+    ] {
+        assert_eq!(
+            ce_memory::classify::classify(&EventPayload::Modality(e)),
+            None
+        );
+    }
+}

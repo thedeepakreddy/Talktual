@@ -31,6 +31,83 @@ export interface StartOptions extends PhaseOptions {
   memory?: MemoryOptions;
   /** Phase 12: route policy of the session (the engine's `RoutePolicy`). Absent: no routing. */
   routes?: RoutePolicyInput;
+  /** Phase 13: the modalities of the session (the engine's `ModalityPolicy`). Absent: none. */
+  modalities?: ModalityPolicyInput;
+}
+
+/** Phase 13: a modality the engine can enable. */
+export type ModalityKind = 'audio' | 'visual_frame' | 'ocr' | 'captions';
+
+/** Phase 13: the engine's `ModalityPolicy` as this page fills it in (limits: the engine's defaults). */
+export interface ModalityPolicyInput {
+  enabled: ModalityKind[];
+  captions?: { partials: boolean; speakers: boolean };
+}
+
+/** Phase 13: who answers a visual permission. */
+export type PermissionSide = 'user' | 'platform';
+
+/** The simulated camera: frames are described, never sent (the engine holds no pixels). */
+export const LAB_CAMERA = { width: 640, height: 480, format: 'rgba8', frameMs: 40 } as const;
+
+/** Phase 13: the session's modalities. Sources and frames are simulated: metadata only. */
+export interface ModalityControls {
+  status(): void;
+  stop(): void;
+  /** Describe the simulated camera (a visual source with a monotonic clock). */
+  addCamera(): void;
+  /** Register an OCR source (its results take the time of the frame they read). */
+  addReader(): void;
+  /** Report a host source state: connected, disconnected or failed with a host code. */
+  sourceState(source: number, state: 'connected' | 'disconnected' | { failed: string }): void;
+  /** Report a visual permission answer (audio permission comes from consent and the platform only). */
+  permission(side: PermissionSide, status: 'granted' | 'denied'): void;
+  /** Describe frame `sequence` of `camera` (40 ms apart); no pixel data. */
+  frame(camera: number, sequence: number): void;
+  /** Submit what a reader “read” on a held frame: one region, the right half of the top. */
+  ocr(reader: number, sequence: number, frame: { source: number; item: number }, text: string): void;
+  /** Ask which capture format a device would deliver. */
+  negotiate(device: number, sampleRate: number): void;
+}
+
+/** The engine's `ModalityInput` for a described frame (`LAB_CAMERA`, no pixels). */
+export function frameInput(camera: number, sequence: number) {
+  const at = (ms: number) => ({ ticks: null, at: ms * 1_000_000 });
+  return {
+    source: camera,
+    sequence,
+    item: sequence,
+    revision: 0,
+    discontinuity: null,
+    payload: {
+      kind: 'frame',
+      interval: [at(sequence * LAB_CAMERA.frameMs), at((sequence + 1) * LAB_CAMERA.frameMs)],
+      width: LAB_CAMERA.width,
+      height: LAB_CAMERA.height,
+      format: LAB_CAMERA.format,
+      integrity: { integrity: 'not_provided' },
+    },
+  };
+}
+
+/** The engine's `ModalityInput` for a simulated OCR result: no confidence is claimed. */
+export function ocrInput(reader: number, sequence: number, frame: { source: number; item: number }, text: string) {
+  return {
+    source: reader,
+    sequence,
+    item: sequence,
+    revision: 0,
+    discontinuity: null,
+    payload: {
+      kind: 'ocr',
+      frame,
+      regions: [{ text, bounds: { x: LAB_CAMERA.width / 2, y: 0, width: LAB_CAMERA.width / 2, height: LAB_CAMERA.height / 2 }, confidence: null, language: null }],
+      scale: 'unit',
+      semantics: 'heuristic_confidence',
+      confidence: null,
+      language: null,
+    },
+  };
 }
 
 /** Phase 12: the part of the engine's `RoutePolicy` this page can fill in. */
@@ -98,6 +175,8 @@ export interface EngineLab {
   memory: MemoryControls;
   /** Phases 6, 7 and 9, and the Phase 10 corrections. */
   phases: PhaseControls;
+  /** Phase 13: modalities, sources, permissions, frames and OCR. */
+  modality: ModalityControls;
   stop(): void;
   abort(): void;
   reset(): void;
@@ -110,6 +189,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   const capture = useRef<PcmCapture | null>(null);
   const ready = useRef(false);
   const memoryAsked = useRef(false);
+  const modalitiesAsked = useRef(false);
   const urlRef = useRef(CE_BRIDGE_URL);
   const openSocket = deps.openSocket ?? ((u: string) => new WebSocket(u) as unknown as WebSocketLike);
   const startCapture = deps.startCapture ?? startMicPcm;
@@ -162,7 +242,10 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         dispatch({ type: 'message', msg, at: Date.now() });
         // The bridge keeps a session with memory open after `end`: show
         // what it kept.
-        if (msg.type === 'end' && !(msg as { aborted?: boolean }).aborted && memoryAsked.current) s.send(JSON.stringify({ type: 'memory-status' }));
+        if (msg.type === 'end' && !(msg as { aborted?: boolean }).aborted && memoryAsked.current) {
+          s.send(JSON.stringify({ type: 'memory-status' }));
+          if (modalitiesAsked.current) s.send(JSON.stringify({ type: 'modality-status' }));
+        }
       };
       s.onerror = () => dispatch({ type: 'disconnected', error: `The bridge is not reachable at ${urlRef.current}. Start it (see the bridge README) and connect again.` });
       s.onclose = () => {
@@ -188,9 +271,10 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   }, [stopCapture, phases]);
 
   const start = useCallback(
-    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory, routes, translation, pipeline }: StartOptions) => {
+    async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory, routes, translation, pipeline, modalities }: StartOptions) => {
       if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
       memoryAsked.current = Boolean(memory);
+      modalitiesAsked.current = Boolean(modalities);
       dispatch({ type: 'session-start', memory: Boolean(memory) });
       ready.current = false;
       const held: ArrayBuffer[] = [];
@@ -220,6 +304,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         ...(memory ? { memory: memoryPolicy(memory, { semantics, conversation }) } : {}),
         ...(routes ? { routes } : {}),
         ...startFields({ translation, pipeline }),
+        ...(modalities ? { modalities } : {}),
       });
       // Flush what was captured while the bridge was getting ready.
       const flush = () => {
@@ -276,11 +361,31 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
     [send]
   );
 
+  const modality = useMemo<ModalityControls>(
+    () => ({
+      status: () => send({ type: 'modality-status' }),
+      stop: () => send({ type: 'modality-stop' }),
+      addCamera: () =>
+        send({
+          type: 'modality-source',
+          spec: { modality: 'visual_frame', clock: { clock: 'monotonic' }, capabilities: { formats: [LAB_CAMERA.format], max_width: LAB_CAMERA.width, max_height: LAB_CAMERA.height } },
+        }),
+      addReader: () => send({ type: 'modality-source', spec: { modality: 'ocr' } }),
+      sourceState: (source, state) =>
+        send({ type: 'modality-source-state', source, state: typeof state === 'string' ? { state } : { state: 'failed', code: state.failed } }),
+      permission: (side, status) => send({ type: 'modality-permission', report: { modality: 'visual_frame', status, source: side, scope: { scope: 'session' } } }),
+      frame: (camera, sequence) => send({ type: 'modality-submit', input: frameInput(camera, sequence) }),
+      ocr: (reader, sequence, frame, text) => send({ type: 'modality-submit', input: ocrInput(reader, sequence, frame, text) }),
+      negotiate: (device, sampleRate) => send({ type: 'modality-negotiate', device, preference: { sample_rate: sampleRate, channels: 1 } }),
+    }),
+    [send]
+  );
+
   useEffect(() => () => {
     capture.current?.stop();
     phases.silence();
     ws.current?.close();
   }, [phases]);
 
-  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory, phases: phases.controls, requestRoutes };
+  return { state, url: urlRef.current, connect, disconnect, start, stop, abort, reset, refreshHealth, resetContext, confirm, assertSpeaker, memory, phases: phases.controls, requestRoutes, modality };
 }

@@ -16,6 +16,10 @@
 //             maps, gaps) and erasure; memory events carry counts only
 //   Phase 12 — routing: which adapter was chosen and why, circuits,
 //             fallbacks and outcomes (no transcript text)
+//   Phase 13 — modalities: health per modality, the capture indicator,
+//             scoped devices (never names), permissions, sources, frame
+//             references (no pixels), OCR results and captions; OCR text
+//             and captions are content, shown in the panel, never logged
 
 import { initialPhases, phasesDisconnected, phasesMessage, phasesStarted, summarizePhases, type PhasesState } from './phases6to9';
 
@@ -228,6 +232,88 @@ export interface RouteSlice {
   status: Json | null;
 }
 
+/** A device the engine exposes (Phase 13): a scoped id, never a device name. */
+export interface DeviceLine {
+  id: number;
+  modality: string;
+  lifecycle: string;
+  /** How stable the identity behind the id is. */
+  stability: string;
+  /** The audio backend family (never a device name); none for host sources. */
+  backend: string | null;
+  formats: string;
+}
+
+/** A visual or OCR source the host registered. */
+export interface SourceLine {
+  id: number;
+  modality: string;
+  device: number | null;
+  state: string;
+  framesHeld: number;
+  counters: Record<string, number>;
+}
+
+/** One utterance's caption, latest revision (content: the panel shows it, the log never does). */
+export interface CaptionLine {
+  stream: string;
+  utterance: number;
+  revision: number;
+  status: string;
+  text: string;
+  /** The Phase 10 speaker all parts agree on (an id; the label lives with the conversation). */
+  speaker: number | null;
+}
+
+/** A frame reference: metadata only; the engine never holds pixels. */
+export interface FrameLine {
+  source: number;
+  item: number;
+  revision: number;
+  width: number;
+  height: number;
+  format: string;
+  integrity: string;
+}
+
+/** An OCR result: a hypothesis about one held frame (content). */
+export interface OcrLine {
+  source: number;
+  item: number;
+  revision: number;
+  frame: { source: number; item: number };
+  /** Bounds relative to the frame (0–1). */
+  regions: { text: string; x: number; y: number; width: number; height: number; confidence: number | null }[];
+}
+
+export interface ModalitySlice {
+  generation: number;
+  enabled: string[];
+  /** Per modality, a short operational label. */
+  health: Record<string, string>;
+  /** Per modality with a permission: the user's and the platform's answers. */
+  permissions: Record<string, { user: string; platform: string }>;
+  /** The capture indicator while modalities run. */
+  capturing: string[];
+  devices: DeviceLine[];
+  sources: SourceLine[];
+  captions: CaptionLine[];
+  frames: FrameLine[];
+  ocr: OcrLine[];
+  gaps: string[];
+  /** The last submission's outcome, and how many repeats were ignored. */
+  lastSubmit: string | null;
+  duplicates: number;
+  negotiated: Json | null;
+  /** Stable codes of refused requests, newest first. */
+  refusals: string[];
+  /** Limits and caption counters from the last status. */
+  limits: Json | null;
+  captionsStatus: Json | null;
+  /** Why the generation ended; the indicator ends with it. */
+  stopped: string | null;
+}
+
 export interface LabState {
   connection: 'idle' | 'connecting' | 'connected' | 'error';
   error: string | null;
@@ -271,6 +357,8 @@ export interface LabState {
   routes: RouteSlice | null;
   // Phases 6, 7, 9
   phases: PhasesState;
+  // Phase 13
+  modality: ModalitySlice | null;
 }
 
 export const MAX_EVENTS = 200;
@@ -310,6 +398,7 @@ export const initialLabState: LabState = {
   memory: null,
   routes: null,
   phases: initialPhases,
+  modality: null,
 };
 
 export const emptyConversation: ConversationSlice = {
@@ -754,6 +843,210 @@ function withRouteStatus(s: LabState, status: Json): LabState {
   };
 }
 
+export const emptyModality: ModalitySlice = {
+  generation: 0,
+  enabled: [],
+  health: {},
+  permissions: {},
+  capturing: [],
+  devices: [],
+  sources: [],
+  captions: [],
+  frames: [],
+  ocr: [],
+  gaps: [],
+  lastSubmit: null,
+  duplicates: 0,
+  negotiated: null,
+  refusals: [],
+  limits: null,
+  captionsStatus: null,
+  stopped: null,
+};
+
+/** A short label for a modality's health (operational: no content). */
+export function healthLabel(h: Json): string {
+  switch (h?.health) {
+    case 'degraded':
+      return `degraded: ${words(h.reason?.reason)}${h.reason?.code ? ` (${h.reason.code})` : ''}`;
+    case 'blocked':
+      return `blocked (you: ${words(h.permission?.user)}, platform: ${words(h.permission?.platform)})`;
+    default:
+      return words(h?.health ?? 'unknown');
+  }
+}
+
+const sourceState = (st: Json) => `${words(st?.state)}${st?.code ? ` (${st.code})` : ''}`;
+
+function deviceLine(d: Json): DeviceLine {
+  const c = d.capabilities ?? {};
+  const formats =
+    c.kind === 'audio'
+      ? (c.formats ?? []).map((f: Json) => `${f.min_sample_rate}–${f.max_sample_rate} Hz, ${f.channels} ch, ${f.sample_format}`).join('; ')
+      : `${(c.formats ?? []).join(', ')} up to ${c.max_width}×${c.max_height}`;
+  return { id: d.id, modality: d.modality, lifecycle: words(d.lifecycle), stability: words(d.key_stability), backend: d.platform ?? null, formats };
+}
+
+function sourceLine(st: Json): SourceLine {
+  return { id: st.id, modality: st.modality, device: st.device ?? null, state: sourceState(st.state), framesHeld: st.frames_held ?? 0, counters: st.counters ?? {} };
+}
+
+const byId = <T extends { id: number }>(list: T[], line: T) => [...list.filter((x) => x.id !== line.id), line].sort((x, y) => x.id - y.id);
+
+/** Newest first, one line per key, only a newer revision replaces a line. */
+function withLine<T extends { revision: number }>(list: T[], line: T, same: (x: T) => boolean): T[] {
+  const old = list.find(same);
+  if (old && old.revision > line.revision) return list;
+  return [line, ...list.filter((x) => !same(x))].slice(0, MAX_LINES);
+}
+
+/** Fold one observation (from an event or an accepted submission). */
+function withObservation(m: ModalitySlice, o: Json): ModalitySlice {
+  const p = o.payload ?? {};
+  switch (p.kind) {
+    case 'caption': {
+      const line: CaptionLine = { stream: p.stream, utterance: p.utterance, revision: o.revision ?? 0, status: p.status, text: p.text ?? '', speaker: p.speaker ?? null };
+      return { ...m, captions: withLine(m.captions, line, (c) => c.stream === line.stream && c.utterance === line.utterance) };
+    }
+    case 'frame': {
+      const line: FrameLine = { source: p.frame?.source, item: p.frame?.item, revision: o.revision ?? 0, width: p.width, height: p.height, format: p.format, integrity: words(p.integrity?.integrity) };
+      return { ...m, frames: withLine(m.frames, line, (f) => f.source === line.source && f.item === line.item) };
+    }
+    case 'ocr': {
+      const src = o.origin?.source;
+      const line: OcrLine = {
+        source: src,
+        item: o.item,
+        revision: o.revision ?? 0,
+        frame: { source: p.frame?.source, item: p.frame?.item },
+        regions: (p.regions ?? []).map((r: Json) => ({ text: r.text ?? '', x: r.bounds?.x, y: r.bounds?.y, width: r.bounds?.width, height: r.bounds?.height, confidence: r.confidence?.value ?? null })),
+      };
+      return { ...m, ocr: withLine(m.ocr, line, (x) => x.source === line.source && x.item === line.item) };
+    }
+    default:
+      return m;
+  }
+}
+
+/** Fold one modality event into the slice. */
+export function modalityReducer(m: ModalitySlice, kind: string, d: Json): ModalitySlice {
+  switch (kind) {
+    case 'started':
+      // A status of this generation may have arrived first: keep it.
+      return d.generation === m.generation ? { ...m, enabled: d.enabled ?? m.enabled, stopped: null } : { ...emptyModality, refusals: m.refusals, generation: d.generation, enabled: d.enabled ?? [] };
+    case 'observation':
+      return withObservation(m, d);
+    case 'gap':
+      return { ...m, gaps: [`source ${d.source}: ${d.from_sequence}–${d.to_sequence}`, ...m.gaps].slice(0, MAX_LINES) };
+    case 'permission_changed': {
+      const st = d.state ?? {};
+      const was = m.permissions[st.modality] ?? { user: 'unknown', platform: 'unknown' };
+      return { ...m, permissions: { ...m.permissions, [st.modality]: { ...was, [st.source]: st.status } } };
+    }
+    case 'device_changed':
+      return { ...m, devices: byId(m.devices, deviceLine(d.device ?? {})) };
+    case 'source_changed': {
+      const was = m.sources.find((x) => x.id === d.source);
+      const line: SourceLine = was ? { ...was, state: sourceState(d.state) } : { id: d.source, modality: '', device: null, state: sourceState(d.state), framesHeld: 0, counters: {} };
+      return { ...m, sources: byId(m.sources, line) };
+    }
+    case 'capturing':
+      return { ...m, capturing: d.modalities ?? [] };
+    case 'health':
+      return { ...m, health: { ...m.health, [d.modality]: healthLabel(d.health) } };
+    case 'stopped':
+      // No more indicator or health updates come from this generation.
+      return { ...m, capturing: [], stopped: words(d.reason) };
+    default:
+      return m;
+  }
+}
+
+/** Take over the engine's `ModalityStatus` (a snapshot: events after it catch up). */
+export function withModalityStatus(m: ModalitySlice, st: Json): ModalitySlice {
+  if (!st) return m;
+  const base = st.generation === m.generation ? m : { ...emptyModality, refusals: m.refusals };
+  const health: Record<string, string> = {};
+  const permissions: ModalitySlice['permissions'] = {};
+  for (const v of st.modalities ?? []) {
+    health[v.kind] = healthLabel(v.health);
+    if (v.permission) permissions[v.kind] = { user: v.permission.user, platform: v.permission.platform };
+  }
+  return {
+    ...base,
+    generation: st.generation,
+    enabled: (st.modalities ?? []).map((v: Json) => v.kind),
+    health,
+    permissions,
+    capturing: base.stopped ? [] : (st.capturing ?? []),
+    devices: (st.devices ?? []).map(deviceLine),
+    sources: (st.sources ?? []).map(sourceLine),
+    limits: st.limits ?? null,
+    captionsStatus: st.captions ?? null,
+  };
+}
+
+/** Fold a reply to a modality request. */
+export function modalityReplyReducer(m: ModalitySlice, op: string, r: Json): ModalitySlice {
+  switch (op) {
+    case 'status':
+    case 'permission':
+      return withModalityStatus(m, r);
+    case 'stop':
+      return { ...withModalityStatus(m, r), capturing: [], stopped: 'requested' };
+    case 'source':
+    case 'source-state':
+      return r ? { ...m, sources: byId(m.sources, sourceLine(r)) } : m;
+    case 'submit':
+      if (r?.outcome === 'accepted') return { ...withObservation(m, r), lastSubmit: `accepted: ${words(r.modality)} item ${r.item}, revision ${r.revision}` };
+      if (r?.outcome === 'duplicate') return { ...m, duplicates: m.duplicates + 1, lastSubmit: `repeat ignored: source ${r.source}, sequence ${r.sequence}` };
+      return m;
+    case 'negotiate':
+      return { ...m, negotiated: r ?? null };
+    default:
+      return m;
+  }
+}
+
+/** Content-free summary of a modality event (never OCR or caption text). */
+function summarizeModality(kind: string, d: Json): string {
+  switch (kind) {
+    case 'started':
+      return `generation ${d.generation}: ${wordList(d.enabled)}`;
+    case 'observation': {
+      const p = d.payload ?? {};
+      const what =
+        p.kind === 'frame'
+          ? `frame ${p.width}×${p.height} ${p.format}`
+          : p.kind === 'ocr'
+            ? `${(p.regions ?? []).length} region(s) on frame ${p.frame?.source}:${p.frame?.item}`
+            : p.kind === 'caption'
+              ? `utterance ${p.utterance} ${p.status}`
+              : words(p.kind);
+      return `${words(d.modality)} item ${d.item} rev ${d.revision}: ${what}${d.reordered ? ' (reordered)' : ''}`;
+    }
+    case 'gap':
+      return `source ${d.source}: ${d.from_sequence}–${d.to_sequence} missing`;
+    case 'permission_changed':
+      return `${words(d.state?.modality)} ${d.state?.source}: ${words(d.state?.status)}`;
+    case 'device_changed':
+      return `device ${d.device?.id} (${words(d.device?.modality)}) ${words(d.device?.lifecycle)}`;
+    case 'source_changed':
+      return `source ${d.source}: ${sourceState(d.state)}`;
+    case 'capturing':
+      return d.modalities?.length ? `capturing ${wordList(d.modalities)}` : 'capturing nothing';
+    case 'health':
+      return `${words(d.modality)}: ${healthLabel(d.health)}`;
+    case 'stopped':
+      return `generation ${d.generation}: ${words(d.reason)}`;
+    default:
+      return '';
+  }
+}
+
+/** Refusals of modality requests, kept with the slice. */
+const modalityRefusal = (code: unknown) => typeof code === 'string' && (code.startsWith('modality.') || code === 'bridge.no_modalities');
+
 /** One-line, content-free summary for the event log (no transcript text). */
 export function summarize(topic: string, kind: string, d: Json): string {
   if (topic === 'conversation') return summarizeConversation(kind, d);
@@ -761,6 +1054,7 @@ export function summarize(topic: string, kind: string, d: Json): string {
   if (topic === 'route') return summarizeRoute(kind, d);
   const phases = summarizePhases(topic, kind, d);
   if (phases != null) return phases;
+  if (topic === 'modality') return summarizeModality(kind, d);
   switch (kind) {
     case 'session_state_changed':
       return `${d.from} → ${d.to}`;
@@ -841,6 +1135,10 @@ function ceEvent(s: LabState, m: Json, at: number): LabState {
   }
   if (m.topic === 'route') {
     next.routes = routeReducer(s.routes ?? emptyRoutes, m.kind, d);
+    return next;
+  }
+  if (m.topic === 'modality') {
+    next.modality = modalityReducer(s.modality ?? emptyModality, m.kind, d);
     return next;
   }
   switch (m.kind) {
@@ -926,6 +1224,8 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         activity: false,
         memory: s.memory ? { ...s.memory, state: s.memory.state === 'erased' || s.memory.state === 'revoked' ? s.memory.state : 'closed', cursor: null } : null,
         phases: phasesDisconnected(s.phases),
+        // The session closes with the connection, and its modalities with it.
+        modality: s.modality ? { ...s.modality, capturing: [], stopped: s.modality.stopped ?? 'session closed' } : null,
       };
     case 'memory-timeline-reset':
       return s.memory ? { ...s, memory: { ...s.memory, timeline: null } } : s;
@@ -958,6 +1258,7 @@ export function labReducer(s: LabState, a: LabAction): LabState {
         memory: a.memory ? emptyMemory : null,
         routes: null,
         phases: phasesStarted(s.phases),
+        modality: null,
       };
     case 'message': {
       const m = a.msg;
@@ -981,17 +1282,35 @@ export function labReducer(s: LabState, a: LabAction): LabState {
             conversationStatus: m.conversation ?? s.conversationStatus,
             metrics: m.metrics ?? s.metrics,
             memory: m.memory && s.memory ? memoryReplyReducer(s.memory, 'status', m.memory) : s.memory,
+            modality: m.modality ? withModalityStatus(s.modality ?? emptyModality, m.modality) : s.modality,
           };
         case 'memory':
           return s.memory ? { ...s, memory: memoryReplyReducer(s.memory, m.op, m.result) } : s;
         case 'routes':
           return withRouteStatus(s, m);
+        case 'modality':
+          return { ...s, modality: modalityReplyReducer(s.modality ?? emptyModality, m.op, m.result) };
         case 'warning':
           return { ...s, warnings: [m.kind, ...s.warnings].slice(0, 10) };
         case 'error':
-          return { ...s, error: `${m.code}: ${m.message}`, running: m.fatal ? false : s.running };
-        case 'end':
-          return { ...s, running: false, activity: false };
+          return {
+            ...s,
+            error: `${m.code}: ${m.message}`,
+            running: m.fatal ? false : s.running,
+            modality: modalityRefusal(m.code) ? { ...(s.modality ?? emptyModality), refusals: [m.code, ...(s.modality?.refusals ?? [])].slice(0, 10) } : s.modality,
+          };
+        case 'end': {
+          // Without kept memory (or when aborted) the bridge closes the session
+          // after `end`, and its modalities with it; their last events are
+          // not forwarded, so the indicator ends here.
+          const closed = !s.memory || Boolean(m.aborted);
+          return {
+            ...s,
+            running: false,
+            activity: false,
+            modality: closed && s.modality ? { ...s.modality, capturing: [], stopped: s.modality.stopped ?? 'session closed' } : s.modality,
+          };
+        }
         default:
           return s; // utterance / partial / final / activity duplicates of ce-events
       }

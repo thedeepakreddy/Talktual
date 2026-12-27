@@ -31,6 +31,7 @@ use std::time::Duration;
 use ce_core::ErrorCategory;
 use ce_core::conversation::{AssertionSource, SpeakerAssertion};
 use ce_core::memory::MemoryPolicy;
+use ce_core::modality::ModalityPolicy;
 use ce_core::privacy::RetentionPolicy;
 use ce_core::route::{RouteDomain, RouteEvent, RoutePolicy};
 use ce_core::semantic::SemanticEvent;
@@ -218,7 +219,7 @@ impl Bridge {
                                 "this connection is already recognizing",
                                 false,
                             )],
-                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, translation, pipeline, memory, routes }) => {
+                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, translation, pipeline, memory, routes, modalities }) => {
                                 match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
                                     Err(e) => vec![error(e.code(), &e.to_string(), true)],
                                     Ok(_) if speaker.is_some() && !conversation => vec![error(
@@ -237,6 +238,8 @@ impl Bridge {
                                         session.memory = memory.is_some();
                                         session.memory_policy = memory;
                                         session.routes = routes;
+                                        session.modality = modalities.is_some();
+                                        session.modality_policy = modalities;
                                         self.begin(&mut session, &lang, sample_rate, segmentation).await
                                     }
                                 }
@@ -306,6 +309,13 @@ impl Bridge {
                                 },
                                 None => vec![error("bridge.not_started", "no session is running", false)],
                             },
+                            Ok(m @ (ClientMsg::ModalityStatus
+                            | ClientMsg::ModalityStop
+                            | ClientMsg::ModalitySource { .. }
+                            | ClientMsg::ModalitySourceState { .. }
+                            | ClientMsg::ModalityPermission { .. }
+                            | ClientMsg::ModalitySubmit { .. }
+                            | ClientMsg::ModalityNegotiate { .. })) => self.modality(&session, m).await,
                             Ok(ClientMsg::Stop) => {
                                 if let Some(id) = session.stream {
                                     session.stop_at = Some(std::time::Instant::now());
@@ -505,6 +515,11 @@ impl Bridge {
             self.engine
                 .set_route_policy(Some(info.id), Some(policy.as_ref().clone()))
                 .await?;
+        }
+        if let Some(policy) = s.modality_policy.take() {
+            // Phase 13: before the stream opens, so the capture indicator
+            // and the audio health follow it from its first state.
+            self.engine.start_modalities(info.id, *policy).await?;
         }
         let request = StreamRequest {
             format: FormatPreference {
@@ -729,6 +744,10 @@ impl Bridge {
                 (Some(_), Some(sid)) => to_json(&self.engine.route_status(sid).await.ok()),
                 _ => serde_json::Value::Null,
             },
+            modality: match (s.modality, s.session) {
+                (true, Some(sid)) => to_json(&self.engine.modality_status(sid).await.ok()),
+                _ => serde_json::Value::Null,
+            },
             metrics: to_json(&self.engine.metrics()),
         }]
     }
@@ -821,6 +840,65 @@ impl Bridge {
         };
         match result {
             Ok(result) => vec![ServerMsg::Memory {
+                op: op.into(),
+                result,
+            }],
+            Err(err) => vec![error(err.code(), &err.to_string(), false)],
+        }
+    }
+
+    /// Phase 13: a modality message, answered with CE JSON. The bridge adds
+    /// nothing: validation, permissions and bounds are the engine's.
+    async fn modality(&self, s: &Session, msg: ClientMsg) -> Vec<ServerMsg> {
+        let (Some(sid), true) = (s.session, s.modality) else {
+            return vec![error(
+                "bridge.no_modalities",
+                "modalities were not asked for in this session",
+                false,
+            )];
+        };
+        let e = &self.engine;
+        let (op, result) = match msg {
+            ClientMsg::ModalityStatus => {
+                ("status", e.modality_status(sid).await.map(|v| to_json(&v)))
+            }
+            ClientMsg::ModalityStop => ("stop", e.stop_modalities(sid).await.map(|v| to_json(&v))),
+            ClientMsg::ModalitySource { spec } => (
+                "source",
+                e.register_modality_source(sid, *spec)
+                    .await
+                    .map(|v| to_json(&v)),
+            ),
+            ClientMsg::ModalitySourceState { source, state } => (
+                "source-state",
+                e.set_modality_source_state(sid, source, state)
+                    .await
+                    .map(|v| to_json(&v)),
+            ),
+            ClientMsg::ModalityPermission { report } => (
+                "permission",
+                e.report_modality_permission(sid, report)
+                    .await
+                    .map(|v| to_json(&v)),
+            ),
+            ClientMsg::ModalitySubmit { input } => (
+                "submit",
+                e.submit_modality(sid, *input).await.map(|v| to_json(&v)),
+            ),
+            ClientMsg::ModalityNegotiate {
+                device,
+                preference,
+                channels,
+            } => (
+                "negotiate",
+                e.negotiate_device_format(sid, device, preference, channels)
+                    .await
+                    .map(|v| to_json(&v)),
+            ),
+            _ => return Vec::new(),
+        };
+        match result {
+            Ok(result) => vec![ServerMsg::Modality {
                 op: op.into(),
                 result,
             }],
@@ -935,6 +1013,10 @@ struct Session {
     conversation_ended: bool,
     routes: Option<Box<RoutePolicy>>,
     route_ended: bool,
+    /// Phase 13 modalities were asked for in `start`.
+    modality: bool,
+    /// Their policy, until they start.
+    modality_policy: Option<Box<ModalityPolicy>>,
     utterance_at: Option<std::time::Instant>,
     first_partial_ms: Option<u64>,
     stop_at: Option<std::time::Instant>,
@@ -994,6 +1076,7 @@ fn ce_event(env: &EventEnvelope) -> ServerMsg {
         "memory_event",
         "route_event",
         "type", // orchestration events
+        "modality_event",
     ]
     .iter()
     .find_map(|k| data.get(*k).and_then(|v| v.as_str()))
