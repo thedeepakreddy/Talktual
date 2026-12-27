@@ -87,11 +87,20 @@ communication-engine/adapters/talktual-bridge/scripts/run-talktual-ce.sh        
 ```
 
 Then open http://localhost:5173 in two windows and talk in English, or open
-**http://localhost:5173/#/engine** (Settings › Engine Lab) to test every engine
-phase live: semantic interpretation — numbers, times, dates, amounts,
-references and utterance types with their certainty and revision (Phase 5) —
-transcript and language (Phase 4), voice activity and quality
-(Phase 3), audio capture (Phase 2), and runtime health and events (Phase 1). Details,
+**http://localhost:5173/#/engine** (Settings › Engine Lab) to test the engine
+live, one panel per phase: runtime health and events (1), audio capture (2),
+voice activity and quality (3), transcript and language (4), semantic
+interpretation — numbers, times, dates, amounts, references and utterance
+types with their certainty and revision (5), translation with the engine's
+phrasebook or scripted test output (6), the realtime pipeline (7), voice (8:
+not connected, it waits for owner decisions), speech output with test tones
+(9), conversation — speakers, turns, overlaps and corrections (10), memory,
+REWIND and sync (11), routing decisions and fallback (12), modalities —
+devices, permissions, captions (13) — and the versioned public API with its
+TypeScript SDK (14). Which parts are real and which are scripted is listed in
+[`connection-1-10-report.md`](communication-engine/docs/phases/connection-1-10-report.md)
+and in the Phase 15 evidence package,
+[`communication-engine/docs/release/`](communication-engine/docs/release/README.md). Details,
 a step-by-step human test and scoring are in
 [`communication-engine/adapters/talktual-bridge/README.md`](communication-engine/adapters/talktual-bridge/README.md).
 Without `VITE_ASR_ENGINE=ce`, Talktual behaves exactly as before.
@@ -107,6 +116,7 @@ Without `VITE_ASR_ENGINE=ce`, Talktual behaves exactly as before.
 | `npm run test:all` | All four of the above — the CI gate |
 | `npm run test:e2e` | Browser suites against the production build and a real server: smoke, relay-only recovery, emulated compatibility (needs Playwright + Chromium installed) |
 | `node e2e/privacy-probe.mjs` | Checks that nothing listens in an idle call |
+| `node e2e/ce-lab.mjs` / `node e2e/ce-api.mjs` / `node e2e/ce-bridge.mjs` | Engine Lab and API through the scripted bridge; the call and Lab with the real recognizer (needs `CE_SHERPA_MODEL_DIR`). See [the testing guide](communication-engine/docs/release/testing-guide.md) |
 | `node e2e/latency.mjs . 30` / `node e2e/perf.mjs` | Emulated turn latency / server benchmark |
 | `cd signaling-server && npm run check-config -- --production` | Validates server settings for production (never prints secrets) |
 
@@ -151,17 +161,23 @@ Realtime behaviour lives in a React-free engine, `src/engine/CommunicationSessio
 
 Builds with `VITE_VOICEMIRROR=1` show a **Voice match** toggle. With the speaker's explicit, per-call consent, the device measures their pitch level while they talk (on device, nothing recorded or stored). It shares one coarse setting so the other person's translated voice follows that pitch level. It **does not clone or reproduce anyone's voice**; see [the evaluation](docs/phase3/PHASE3_EVALUATION_REPORT.md) for what it does and doesn't preserve. Server side: `VOICEMIRROR_ENABLED=1` and an optional `VOICEMIRROR_VOICE_CATALOG` (validated by `check-config`). Evaluation harness: `eval/voicemirror/`.
 
-## Communication Engine (Rust, Phase 1 foundation)
+## Communication Engine (Rust, Phases 1–15)
 
-`communication-engine/` is a separate, product-agnostic Rust workspace: the
-foundation (contracts, runtime, registry, bounded event flow, lifecycle,
-cancellation, sessions, test kit and facade) for a reusable communication
-engine. Talktual will be its first consumer; nothing in the web app uses it
-yet, and it does not replace `src/engine/`. Phase 2 added a native audio
-foundation (capture/playback via `cpal`, consent-gated); it has no speech,
-translation or voice functionality and does not run in the browser. See
-[communication-engine/README.md](communication-engine/README.md) and its
-[Phase 1 report](communication-engine/docs/phases/phase-1-report.md).
+`communication-engine/` is a separate, product-agnostic Rust workspace for a
+reusable communication engine, built in fifteen phases: runtime foundation
+(1), native audio (2), audio intelligence (3), speech recognition and
+language (4), semantics (5), translation (6), realtime pipeline (7), voice
+(8), speech output (9), conversation (10), memory and REWIND (11), routing
+(12), modalities (13), versioned API, gateway and SDK (14), and the release
+evidence package (15, a candidate, not certified). It does not run in the
+browser and does not replace `src/engine/`. Talktual is its first consumer:
+with `VITE_ASR_ENGINE=ce`, calls use the engine's recognizer through the
+local bridge (`communication-engine/adapters/talktual-bridge/`), and the
+Engine Lab drives every phase. Real translation and voice models are not
+included: each waits for the owner's approval. See
+[communication-engine/README.md](communication-engine/README.md), the
+[phase reports](communication-engine/docs/phases/) and the
+[release evidence](communication-engine/docs/release/README.md).
 
 ## Audit and engineering reports
 

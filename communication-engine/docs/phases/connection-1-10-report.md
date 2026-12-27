@@ -133,6 +133,10 @@ named again.
    pairs are right. The bridge leaves the six out, so the Lab says "no
    coverage" instead of something wrong.
    *Proposal:* correct the six entries and run the Phase 6 evaluation again.
+   *Resolved 2026-12-27:* the six entries are corrected, the Phase 6
+   evaluation was run again (held-out results unchanged; see
+   `phase-6-evaluation.md` §Correction), and the bridge no longer leaves
+   them out.
 2. **Restart and conversation** (§4). The bridge works around it by
    dropping the conversation so far. *Proposal:* let the conversation tell
    utterances of different recognition generations apart, so that a restart

@@ -202,6 +202,7 @@ async fn the_phrasebook_translates_its_sentences_and_nothing_else() {
         ("GOOD EVENING", 500),
         ("WHERE IS THE BATHROOM PLEASE", 900),
         ("IS THE POOL OPEN TODAY", 900),
+        ("IS BREAKFAST INCLUDED IN THE PRICE", 900),
         ("UH", 5_000),
     ]))
     .await;
@@ -211,7 +212,7 @@ async fn the_phrasebook_translates_its_sentences_and_nothing_else() {
     ))
     .await;
     c.until_type("ready").await;
-    c.audio(2_600, true).await;
+    c.audio(3_500, true).await;
     c.send(json!({"type":"stop"})).await;
     let end = c.until_type("end").await;
     assert_eq!(end["aborted"], false);
@@ -225,7 +226,14 @@ async fn the_phrasebook_translates_its_sentences_and_nothing_else() {
         .iter()
         .map(|m| m["data"]["text"].as_str().unwrap())
         .collect();
-    assert_eq!(texts, ["Buenas noches", "¿Está abierta la piscina hoy?"]);
+    assert_eq!(
+        texts,
+        [
+            "Buenas noches",
+            "¿Dónde está el baño, por favor?",
+            "¿Está abierta la piscina hoy?"
+        ]
+    );
     for r in &results {
         assert_eq!(r["privacy"], "content", "{r}");
         assert_eq!(r["data"]["state"], "final", "{r}");
@@ -234,16 +242,19 @@ async fn the_phrasebook_translates_its_sentences_and_nothing_else() {
             "{r}"
         );
     }
-    // The engine's phrasebook pairs this sentence with the Spanish for
-    // "Where is the train station?": the bridge leaves it out, so the
-    // answer is "no translation", never a wrong one.
-    let missing = c
+    // A sentence the phrasebook does not hold (it is in the held-out test
+    // split), and the "UH" the stop cuts off, get "no translation", never
+    // a guess.
+    let missing: Vec<&Value> = c
         .events("translation")
         .into_iter()
-        .find(|m| m["kind"] == "unavailable")
-        .expect("the bathroom has no Spanish");
-    assert_eq!(missing["data"]["reason"], "no_coverage", "{missing}");
-    assert_eq!(missing["data"]["utterance"], 1, "{missing}");
+        .filter(|m| m["kind"] == "unavailable")
+        .collect();
+    let utterances: Vec<&Value> = missing.iter().map(|m| &m["data"]["utterance"]).collect();
+    assert_eq!(utterances, [3, 4], "{missing:?}");
+    for m in &missing {
+        assert_eq!(m["data"]["reason"], "no_coverage", "{m}");
+    }
     // Translation ends before the session does; its status was reported.
     assert_eq!(c.kinds("translation").last(), Some(&"stopped"));
     let st = &c.last_status()["translation"];
@@ -842,7 +853,8 @@ async fn the_catalog_lists_devices_adapters_and_the_phrasebook() {
     };
     assert!(has("es", "Good evening"));
     assert!(has("fr", "Where is the bathroom, please?"));
-    assert!(!has("es", "Where is the bathroom, please?"));
+    assert!(has("es", "Where is the bathroom, please?"));
+    assert!(!has("es", "Is breakfast included in the price?"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

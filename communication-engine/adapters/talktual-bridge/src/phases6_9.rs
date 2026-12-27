@@ -38,19 +38,6 @@ const PHRASEBOOK: &str = include_str!("../../../fixtures/translation/memory.json
 const GLOSSARY: &str =
     include_str!("../../../fixtures/translation/terminology-hospitality-en-es.json");
 
-/// English–Spanish pairs of the engine's phrasebook whose two sides do not
-/// mean the same ("Where is the bathroom, please?" / "¿Dónde está la
-/// estación de tren?"). They are left out here, so the answer is "no
-/// translation" instead of a wrong one.
-const MISMATCHED: [&str; 6] = [
-    "par-enes-dev-01",
-    "par-esen-dev-01",
-    "par-enes-dev-02",
-    "par-esen-dev-02",
-    "par-enes-dev-04",
-    "par-esen-dev-04",
-];
-
 fn unreadable(e: serde_json::Error) -> CeError {
     CeError::new(
         ErrorCategory::Internal,
@@ -60,13 +47,10 @@ fn unreadable(e: serde_json::Error) -> CeError {
     .with_source(e)
 }
 
-/// The phrasebook's usable sentence pairs.
+/// The phrasebook's sentence pairs.
 pub(crate) fn phrases() -> Result<Vec<Segment>, CeError> {
     let mut file: serde_json::Value = serde_json::from_str(PHRASEBOOK).map_err(unreadable)?;
-    let mut all: Vec<Segment> =
-        serde_json::from_value(file["segments"].take()).map_err(unreadable)?;
-    all.retain(|s| !MISMATCHED.contains(&s.provenance.as_str()));
-    Ok(all)
+    serde_json::from_value(file["segments"].take()).map_err(unreadable)
 }
 
 /// Register the test adapters. The phrasebook is the default translator.

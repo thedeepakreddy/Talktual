@@ -35,4 +35,4 @@ for f in "$ce/Cargo.lock" "$bridge/Cargo.lock" "$ce/adapters/ce-asr-sherpa/Cargo
   row "SHA-256 \`$f\`" "\`$(sha "$f")\`"
 done
 row 'Build profiles' "workspace \`[profile.dev] debug = 1\` (line $(grep -n '^\[profile.dev\]' "$ce/Cargo.toml" | cut -d: -f1) of Cargo.toml); release: Cargo defaults; RUSTFLAGS ${RUSTFLAGS:-unset}"
-row 'Bridge configuration fingerprint' "\`$(printf '%s' "$config" | sha256sum | cut -d' ' -f1)\` (SHA-256 of \`scripted_bridge --print-config\`; the bridge binary prints the same settings with its default origins)"
+row 'Bridge configuration fingerprint' "\`$(printf '%s' "$config" | sha256sum | cut -d' ' -f1)\` (SHA-256 of \`scripted_bridge --print-config\` without its final newline; the bridge binary prints the same settings with its default origins)"
