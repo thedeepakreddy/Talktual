@@ -149,11 +149,11 @@ On Linux x86_64 with Rust 1.97.0, on the last commit that changes code:
 | Check | Result |
 |---|---|
 | `npm run lint` | passes |
-| `npx vitest run` | 594 passed, 0 failed, 0 skipped (34 files) |
+| `npx vitest run` | 604 passed, 0 failed, 0 skipped (36 files) |
 | `npm run build` | passes |
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (bridge) | pass |
-| `cargo test` (bridge) | 35 passed, 0 failed, 2 ignored |
-| `cargo test --release` (bridge) | 35 passed, 0 failed, 2 ignored |
+| `cargo test` (bridge) | 37 passed, 0 failed, 2 ignored |
+| `cargo test --release` (bridge) | 37 passed, 0 failed, 2 ignored |
 | `cargo deny check` (bridge) | passes |
 
 The numbers include Phase 13, merged from `main`, and the hosted test

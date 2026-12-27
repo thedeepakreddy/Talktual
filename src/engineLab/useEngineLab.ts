@@ -188,6 +188,8 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   const [state, dispatch] = useReducer(labReducer, initialLabState);
   const ws = useRef<WebSocketLike | null>(null);
   const capture = useRef<PcmCapture | null>(null);
+  /** A capture that is starting (the browser may be asking), and whether it is still wanted. */
+  const starting = useRef<{ wanted: boolean } | null>(null);
   const ready = useRef(false);
   const memoryAsked = useRef(false);
   const modalitiesAsked = useRef(false);
@@ -196,6 +198,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   const startCapture = deps.startCapture ?? startMicPcm;
 
   const stopCapture = useCallback(() => {
+    if (starting.current) starting.current.wanted = false;
     capture.current?.stop();
     capture.current = null;
     setMicEnabled(false);
@@ -273,13 +276,15 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
 
   const start = useCallback(
     async ({ mode, analysis, lang, semantics = false, conversation = false, speaker, memory, routes, translation, pipeline, modalities }: StartOptions) => {
-      if (!ws.current || ws.current.readyState !== 1 || capture.current) return;
+      if (!ws.current || ws.current.readyState !== 1 || capture.current || starting.current) return;
       memoryAsked.current = Boolean(memory);
       modalitiesAsked.current = Boolean(modalities);
       dispatch({ type: 'session-start', memory: Boolean(memory) });
       ready.current = false;
       const held: ArrayBuffer[] = [];
       let cap: PcmCapture;
+      const request = { wanted: true };
+      starting.current = request;
       try {
         cap = await startCapture((chunk) => {
           const buf = toPcm16(chunk);
@@ -288,6 +293,15 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
         });
       } catch (err) {
         dispatch({ type: 'message', msg: { type: 'error', code: 'microphone', message: String(err), fatal: true }, at: Date.now() });
+        return;
+      } finally {
+        starting.current = null;
+      }
+      if (!request.wanted) {
+        // Let go, or left, before the microphone was there: it stays off.
+        cap.stop();
+        setMicEnabled(false);
+        dispatch({ type: 'message', msg: { type: 'end', aborted: true }, at: Date.now() });
         return;
       }
       capture.current = cap;
@@ -321,6 +335,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   );
 
   const stop = useCallback(() => {
+    if (starting.current) starting.current.wanted = false;
     if (!capture.current) return;
     const cap = capture.current;
     setTimeout(() => {
@@ -383,6 +398,7 @@ export function useEngineLab(deps: LabDeps = {}): EngineLab {
   );
 
   useEffect(() => () => {
+    if (starting.current) starting.current.wanted = false;
     capture.current?.stop();
     phases.silence();
     ws.current?.close();

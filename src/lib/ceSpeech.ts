@@ -80,11 +80,23 @@ export function toPcm16(chunk: Float32Array): ArrayBuffer {
   return out.buffer;
 }
 
-const WORKLET = `
+/** Browsers call it with 128 samples; it sends 1024 at a time (about 20 ms), not hundreds of messages a second. */
+export const WORKLET = `
 class CePcmTap extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Float32Array(1024);
+    this.n = 0;
+  }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
-    if (ch && ch.length) this.port.postMessage(ch.slice(0));
+    for (let i = 0; ch && i < ch.length; i++) {
+      this.buf[this.n++] = ch[i];
+      if (this.n === this.buf.length) {
+        this.port.postMessage(this.buf.slice(0));
+        this.n = 0;
+      }
+    }
     return true;
   }
 }
@@ -93,8 +105,10 @@ registerProcessor('ce-pcm-tap', CePcmTap);
 
 /** Default capture: the call's mic → AudioWorklet (ScriptProcessor fallback). */
 export const startMicPcm: StartPcmCapture = async (onPcm) => {
-  const stream = await getMic();
   const ctx = audioContext();
+  // iPhones let only the tap itself start audio: ask before the first await.
+  if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
+  const stream = await getMic();
   if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
   const source = ctx.createMediaStreamSource(stream);
   const sink = ctx.createGain();

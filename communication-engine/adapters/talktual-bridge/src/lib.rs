@@ -96,6 +96,17 @@ impl Default for BridgeConfig {
     }
 }
 
+impl BridgeConfig {
+    /// For a hosting service: serve the page in `site`, and allow for a
+    /// processor that is slower than speech when a test is stopped.
+    #[must_use]
+    pub fn hosted(mut self, site: std::path::PathBuf) -> Self {
+        self.site = Some(site);
+        self.stop_timeout = Duration::from_secs(60);
+        self
+    }
+}
+
 /// A running bridge.
 pub struct Bridge {
     engine: Engine,

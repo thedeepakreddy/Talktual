@@ -5,12 +5,13 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Page } from '../components/shell/AppShell';
 import { Banner, Button, Section, Segmented, Switch } from '../components/ui';
-import { CE_BRIDGE_URL } from '../lib/config';
+import { CE_BRIDGE_URL, ENGINE_SERVES_PAGE } from '../lib/config';
 import { LAB_CAMERA, useEngineLab, type LabDeps, type LabMode, type MemoryControls, type MemoryOptions, type ModalityControls, type ModalityPolicyInput, type RevisionPolicy, type RoutePolicyInput, type SpeakerChoice } from '../engineLab/useEngineLab';
 import type { ConversationSlice, LabState, MemorySlice } from '../engineLab/labState';
 import { bridgeAddress, remoteHost } from '../engineLab/bridgeAddress';
 import type { PhaseOptions } from '../engineLab/phases6to9';
 import { ConversationCorrections, Phases6to9, PhaseSwitches } from './engineLab/Phases6to9';
+import { QuickTest } from './engineLab/QuickTest';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
@@ -937,6 +938,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const lab = useEngineLab(deps);
   const s = lab.state;
   const [url, setUrl] = useState(CE_BRIDGE_URL);
+  const [quick, setQuick] = useState(ENGINE_SERVES_PAGE);
   const [mode, setMode] = useState<LabMode>('push-to-talk');
   const [analysis, setAnalysis] = useState(true);
   const [semantics, setSemantics] = useState(true);
@@ -953,6 +955,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
   const connected = s.connection === 'connected';
   // Where the voice goes, unless the bridge is on this computer.
   const remote = remoteHost(connected ? lab.url : bridgeAddress(url));
+  const notice = `This engine is not on this device: your voice leaves this device and goes over the internet to ${remote}. There is no sign-in: anyone with the address can use that engine.`;
   const english = language.code.toLowerCase().startsWith('en');
   const startOpts = {
     mode,
@@ -966,6 +969,8 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
     ...phaseOptions,
     modalities: modalities ? modalityPolicy(partials, conversation) : undefined,
   };
+
+  if (quick) return <QuickTest lab={lab} notice={notice} onShowAll={() => setQuick(false)} />;
 
   return (
     <Page wide eyebrow="Communication Engine" title="Engine Lab" description={`Test the engine${remote ? '' : ' on this computer'}: runtime, audio capture, audio intelligence, speech recognition and language, semantic interpretation, translation and speech output (test output only), pipelines, conversation assembly, memory with rewind, routing, and modalities with captions.`}>
@@ -1003,7 +1008,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
       )}
       {remote && (
         <div className="pt-5">
-          <Banner>This engine is not on this device: your voice leaves this device and goes over the internet to {remote}. There is no sign-in: anyone with the address can use that engine.</Banner>
+          <Banner>{notice}</Banner>
         </div>
       )}
       {!english && (
@@ -1100,6 +1105,7 @@ export function EnginePage({ language, deps }: { language: { code: string; bcp47
             <Button
               variant="primary"
               disabled={!connected}
+              className="touch-none"
               onPointerDown={() => void lab.start(startOpts)}
               onPointerUp={lab.stop}
               onPointerLeave={() => s.running && lab.stop()}

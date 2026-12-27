@@ -23,7 +23,11 @@ async fn main() -> ExitCode {
         match a.as_str() {
             "--listen" => listen = args.next().unwrap_or(listen),
             "--allow-origin" => extra_origins.extend(args.next()),
-            "--site" => cfg.site = args.next().map(Into::into),
+            "--site" => {
+                if let Some(dir) = args.next() {
+                    cfg = cfg.hosted(dir.into());
+                }
+            }
             "--log-finals" => cfg.log_finals = args.next().map(Into::into),
             "-h" | "--help" => {
                 println!(

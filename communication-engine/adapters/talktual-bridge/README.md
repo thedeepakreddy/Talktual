@@ -167,23 +167,25 @@ service when you have finished.
    Dockerfile path, with the repository root as the build context.)
 2. Wait for the build. It downloads the model (about 350 MB) and compiles
    the engine, so the first one is slow.
-3. Open the service's address with `/#/engine` at the end, press
-   **Connect**, and allow the microphone when you start a test. Then
-   follow step 4b above.
+3. Open the service's address. It shows a small test page that connects by
+   itself: tap **Start**, allow the microphone, say one short sentence in
+   English, tap **Stop**. The words appear in capitals. **Show everything**
+   opens the full Engine Lab (step 4b above).
 4. Afterwards disconnect the Blueprint (on its own page) and then delete
    the service (its **Settings**, at the bottom). In this order: a connected
    Blueprint creates a deleted service again when it next syncs.
 
 What to expect:
 * **The free plan sleeps** after about 15 minutes without use. The next
-  visit takes about a minute; if **Connect** fails, wait and press it again.
+  visit takes about a minute; the test page keeps trying for two.
 * **It may be too slow.** A free instance has a tenth of a processor. The
   recognizer alone needs about 0.07 s of a full core per second of speech
   (Phase 4 measurement), which is most of that. If words come late or stop,
   choose a larger instance while you test; that costs money.
 * **Only the Engine Lab is meant to be used there.** Calls need a signaling
   server, which this service does not have.
-* A push to the branch does not deploy again; do that by hand.
+* A push to the branch does not deploy again; do that by hand (**Manual
+  Deploy** on the service's page).
 
 Tried here: the image builds, and in a container limited to 512 MB and a
 tenth of a processor the page and a scripted recognizer worked end to end

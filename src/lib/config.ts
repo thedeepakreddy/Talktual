@@ -22,7 +22,8 @@ export const ASR_ENGINE: "ce" | "browser" = import.meta.env.VITE_ASR_ENGINE === 
  * is for a page that the bridge itself serves (its --site option).
  */
 const bridge = import.meta.env.VITE_CE_BRIDGE_URL || "ws://127.0.0.1:8091";
-export const CE_BRIDGE_URL: string = (bridge === "same-origin" ? window.location.origin.replace(/^http/, "ws") : bridge).replace(/\/$/, "");
+export const ENGINE_SERVES_PAGE: boolean = bridge === "same-origin";
+export const CE_BRIDGE_URL: string = (ENGINE_SERVES_PAGE ? window.location.origin.replace(/^http/, "ws") : bridge).replace(/\/$/, "");
 
 /** Max wait for the recognizer to finalize the last phrase before we force it. */
 export const FINALIZE_TIMEOUT_MS = 1200;

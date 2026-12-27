@@ -62,17 +62,37 @@ async fn http(at: &str, request_line: &str) -> (String, String) {
 #[tokio::test]
 async fn the_page_is_served_at_the_engines_address() {
     let at = serve(with_site("page")).await;
-    let (head, body) = http(&at, "GET /").await;
+    let (head, body) = http(&at, "GET /index.html").await;
     assert!(head.starts_with("http/1.1 200"), "{head}");
     assert!(head.contains("content-type: text/html"), "{head}");
     assert_eq!(body, "<!doctype html>Lab");
     let (head, body) = http(&at, "GET /assets/index-1.js?v=2").await;
     assert!(head.contains("content-type: text/javascript"), "{head}");
     assert_eq!(body, "let lab = 1");
-    let (head, body) = http(&at, "HEAD /").await;
+    let (head, body) = http(&at, "HEAD /index.html").await;
     assert!(head.starts_with("http/1.1 200"), "{head}");
     assert!(head.contains("content-length: 18"), "{head}");
     assert_eq!(body, "");
+}
+
+/// The short address is enough: on a phone nobody wants to type `/#/engine`.
+#[tokio::test]
+async fn the_bare_address_opens_the_engine_test() {
+    let at = serve(with_site("bare")).await;
+    for request in ["GET /", "HEAD /"] {
+        let (head, body) = http(&at, request).await;
+        assert!(head.starts_with("http/1.1 302"), "{head}");
+        assert!(head.contains("location: /index.html#/engine"), "{head}");
+        assert_eq!(body, "");
+    }
+}
+
+/// A small server needs longer to finish what it heard.
+#[test]
+fn a_hosted_engine_gets_more_time_to_finish() {
+    let cfg = BridgeConfig::default().hosted("dist".into());
+    assert_eq!(cfg.site, Some(PathBuf::from("dist")));
+    assert_eq!(cfg.stop_timeout, Duration::from_secs(60));
 }
 
 #[tokio::test]

@@ -16,6 +16,9 @@ const MAX_HEAD: usize = 16 * 1024;
 /// Longest a client may take to send it.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Where the bare address leads: the page opens on the engine's test.
+const START: &str = "/index.html#/engine";
+
 /// The files of the page by request path.
 pub(crate) struct Site(BTreeMap<String, Vec<u8>>);
 
@@ -34,11 +37,9 @@ impl Site {
                 }
             }
         }
-        let index = files
-            .get("/index.html")
-            .cloned()
-            .ok_or(std::io::ErrorKind::NotFound)?;
-        files.insert("/".into(), index);
+        if !files.contains_key("/index.html") {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
         Ok(Self(files))
     }
 
@@ -51,6 +52,7 @@ impl Site {
         let path = target.split(['?', '#']).next().unwrap_or("");
         let (status, kind, body): (_, _, &[u8]) = match (method, self.0.get(path)) {
             ("GET" | "HEAD", Some(file)) => ("200 OK", content_type(path), file),
+            ("GET" | "HEAD", None) if path == "/" => ("302 Found", "text/plain", b""),
             ("GET" | "HEAD", None) => ("404 Not Found", "text/plain", b"not found"),
             _ => ("405 Method Not Allowed", "text/plain", b"not allowed"),
         };
@@ -60,8 +62,12 @@ impl Site {
         } else {
             "no-cache"
         };
+        let location = match status {
+            "302 Found" => format!("Location: {START}\r\n"),
+            _ => String::new(),
+        };
         let answer = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\n{location}Content-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
             body.len()
         );
         tcp.write_all(answer.as_bytes()).await?;
