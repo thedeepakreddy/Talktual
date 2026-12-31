@@ -36,12 +36,6 @@ async function typeMsg(page, text) {
   await box.fill(text);
   await page.getByRole('button', { name: 'Send' }).click();
 }
-async function setMode(page, label) {
-  await openSettings(page);
-  await page.getByRole('radio', { name: label }).click();
-  await page.getByRole('radio', { name: label, checked: true }).waitFor();
-  await closeSettings(page);
-}
 const transcript = feedText;
 const spoken = (page) => page.evaluate(() => window.__spoken.map((s) => s.text));
 
@@ -52,15 +46,26 @@ const stack = await startStack({ apiPort: 8941, webPort: 4241, outDir: path.join
 let host, guest, hostNet, guestNet;
 try {
   console.log(`Chromium ${browser.version()} — processing modes (default build)`);
-  await step('pair (guest has SIMULATED on-device Spanish/English voices); consent', async () => {
-    ({ host, guest } = await pairPeers(browser, stack.web, { guest: { simulatedLocalVoices: ['es-ES', 'en-US'] } }));
+  await step('host picks On-device only in Settings; pair (guest has SIMULATED on-device Spanish/English voices); consent', async () => {
+    ({ host, guest } = await pairPeers(browser, stack.web, {
+      guest: { simulatedLocalVoices: ['es-ES', 'en-US'] },
+      // The host chooses On-device only once, in Settings, before calling: the call follows it.
+      prepareHost: async (page, web) => {
+        await page.goto(`${web}/#/settings`);
+        await page.getByRole('switch', { name: 'On-device only' }).click();
+        await page.getByRole('switch', { name: 'On-device only', checked: true }).waitFor();
+      },
+    }));
     hostNet = recordRequests(host.page);
     guestNet = recordRequests(guest.page);
     for (const p of [host.page, guest.page]) await p.getByRole('button', { name: /allow microphone/i }).click();
   });
 
-  await step('On-device only: pressing to talk starts NO recognizer and sends no audio; typing is offered', async () => {
-    await setMode(host.page, 'On-device');
+  await step('On-device only: the call has no processing controls of its own; pressing to talk starts NO recognizer and sends no audio; typing is offered', async () => {
+    await openSettings(host.page);
+    assert.equal(await host.page.getByRole('radiogroup', { name: 'Processing mode' }).count(), 0);
+    await closeSettings(host.page);
+    await host.page.getByTestId('call-meta').getByText(/On-device only/).waitFor({ timeout: 3000 });
     const before = await host.page.evaluate(() => window.__sr.length);
     await host.page.getByRole('button', { name: 'Push to talk' }).hover();
     await host.page.mouse.down();
@@ -89,17 +94,6 @@ try {
     const s = await spoken(guest.page);
     assert.ok(s.includes('¿Dónde está la estación de tren?'), JSON.stringify(s));
     assert.match(await transcript(host.page), /Typed · Translated on this device/);
-  });
-
-  await step('Hybrid: covered phrase stays on the device, uncovered phrase uses the cloud (one request)', async () => {
-    await setMode(host.page, 'Hybrid');
-    const h0 = hostNet.inference().length;
-    await typeMsg(host.page, 'thank you very much');
-    await guest.page.getByText('Muchas gracias').first().waitFor({ timeout: 8000 });
-    assert.equal(hostNet.inference().length - h0, 0);
-    await typeMsg(host.page, 'the conference starts after lunch');
-    await guest.page.getByText(/conference starts after lunch/).first().waitFor({ timeout: 8000 });
-    assert.equal(hostNet.inference().filter((u) => /translate/.test(u)).length - h0, 1);
   });
 
   await step('Offline (browser network emulation): status shown; only on-device; recovery without replay or duplicates', async () => {

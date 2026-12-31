@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { AudioLines, Ear, History, House, PhoneCall, ScanText, Settings } from '../icons';
+import { Ear, House, PhoneCall, Settings } from '../icons';
 import type { Route } from '../../app/routes';
 import { BrandMark } from '../Brand';
 import { LiquidField, type FieldMood } from '../../three/LiquidField';
@@ -11,20 +11,16 @@ interface Dest {
   label: string;
   icon: typeof House;
 }
-/** The five primary destinations (approved). Voice Studio and Settings sit in the rail footer and on Home. */
+/** The three things Talktual does. Settings sits in the rail footer, and as the last tab on phones. */
 export const PRIMARY: Dest[] = [
   { route: 'home', label: 'Home', icon: House },
   { route: 'connect', label: 'Connect', icon: PhoneCall },
   { route: 'air', label: 'AIR', icon: Ear },
-  { route: 'lens', label: 'Lens', icon: ScanText },
-  { route: 'rewind', label: 'Rewind', icon: History },
 ];
-const SECONDARY: Dest[] = [
-  { route: 'voice', label: 'Voice', icon: AudioLines },
-  { route: 'settings', label: 'Settings', icon: Settings },
-];
+const SECONDARY: Dest[] = [{ route: 'settings', label: 'Settings', icon: Settings }];
+const TABS: Dest[] = [...PRIMARY, ...SECONDARY];
 
-const MOOD: Record<Route, FieldMood> = { home: 'rich', air: 'session', connect: 'session', lens: 'calm', rewind: 'calm', voice: 'calm', settings: 'calm', engine: 'calm' };
+const MOOD: Record<Route, FieldMood> = { home: 'rich', air: 'session', connect: 'session', settings: 'calm', engine: 'calm' };
 
 /** Navigation around pages; hidden during active sessions (AIR, a call). The molten field sits behind everything. */
 export function AppShell({ route, go, showNav, children }: { route: Route; go: (r: Route) => void; showNav: boolean; children: ReactNode }) {
@@ -103,7 +99,7 @@ function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
   return (
     <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(10px,env(safe-area-inset-bottom))] lg:hidden">
       <div className="glass-strong mx-auto flex h-[66px] max-w-[460px] items-stretch rounded-full p-1.5">
-        {PRIMARY.map((d) => {
+        {TABS.map((d) => {
           const active = route === d.route;
           const Icon = d.icon;
           return (

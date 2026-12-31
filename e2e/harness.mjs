@@ -215,6 +215,8 @@ export async function pairPeers(browser, web, initOpts = {}) {
   };
   const host = await mk('en-US', initOpts.host || {});
   const guest = await mk('es-ES', initOpts.guest || {});
+  // A test can set the host up through the app first (e.g. a choice in Settings).
+  if (initOpts.prepareHost) await initOpts.prepareHost(host.page, web);
   await host.page.goto(initOpts.debug ? `${web}/?debug=1#/connect` : `${web}/#/connect`);
   await host.page.getByLabel('Your name').fill('Ana');
   await host.page.getByRole('button', { name: /^start a call$/i }).click();

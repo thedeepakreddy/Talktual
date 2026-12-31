@@ -160,22 +160,16 @@ try {
     await page.waitForFunction(() => window.__srRunning(), null, { timeout: 3000 });
   });
 
-  await step('settings: processing mode and where each step runs; On-device pauses listening (no on-device Hungarian)', async () => {
+  await step('AIR settings hold only what matters here: volume, headphones, privacy (processing is chosen once, in Settings)', async () => {
     await page.getByRole('button', { name: 'AIR settings' }).click();
     const sheet = page.getByRole('dialog', { name: 'AIR settings' });
     await sheet.waitFor();
-    assert.match(await sheet.innerText(), /Speech recognition\s*Cloud/);
-    const n0 = inferenceRequests.length;
-    await page.getByRole('radio', { name: 'On-device' }).click();
-    await page.waitForFunction(() => !window.__srRunning(), null, { timeout: 2000 });
-    assert.match(await sheet.innerText(), /Speech recognition\s*Unavailable/);
+    assert.equal(await sheet.getByRole('radiogroup', { name: 'Translation volume' }).count(), 1);
+    assert.equal(await sheet.getByRole('switch', { name: 'I’m listening through headphones' }).count(), 1);
+    assert.equal(await sheet.getByRole('radiogroup', { name: 'Processing mode' }).count(), 0);
+    assert.equal(await sheet.getByRole('switch', { name: 'Speak translations' }).count(), 0, 'duplicate of the dock button');
     await page.keyboard.press('Escape');
-    await page.getByText(/no longer allow this|can’t recognise this language/).first().waitFor();
-    assert.equal(inferenceRequests.length, n0, 'no inference request after switching to On-device');
-    await page.getByRole('button', { name: 'AIR settings' }).click();
-    await page.getByRole('radio', { name: 'Cloud' }).click();
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: /Resume listening|Start listening/ }).click();
+    await sheet.waitFor({ state: 'detached' });
     await page.waitForFunction(() => window.__srRunning(), null, { timeout: 3000 });
   });
 
@@ -212,6 +206,21 @@ try {
     await page.waitForFunction(() => !window.__srRunning(), null, { timeout: 2000 });
     await page.getByRole('heading', { name: 'Translate the room around you' }).waitFor();
     assert.doesNotMatch(await page.title(), /Listening/);
+  });
+
+  await step('On-device only, switched on in Settings, applies to AIR: no on-device Hungarian, so nothing listens and nothing is sent', async () => {
+    await page.goto(`${stack.web}/#/settings`);
+    await page.getByRole('switch', { name: 'On-device only' }).click();
+    await page.getByRole('switch', { name: 'On-device only', checked: true }).waitFor();
+    const n0 = inferenceRequests.length;
+    await page.goto(`${stack.web}/#/air`);
+    await page.getByRole('button', { name: 'Start listening' }).click();
+    await page.getByText(/can’t recognise this language|no longer allow this|on this device/i).first().waitFor({ timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.__srRunning?.() ?? false), false, 'a recognizer is running in On-device mode');
+    assert.equal(inferenceRequests.length, n0, 'inference request in On-device mode');
+    await page.goto(`${stack.web}/#/settings`);
+    await page.getByRole('switch', { name: 'On-device only' }).click();
+    await page.getByRole('switch', { name: 'On-device only', checked: false }).waitFor();
   });
 
   await step('no page errors', async () => assert.deepEqual(errors, []));

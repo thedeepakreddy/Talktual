@@ -12,10 +12,11 @@ themes: [dark (Obsidian, showcase), light (Daylight)] — system by default, use
 Plan and rationale: `docs/liquid_glass/DESIGN_PLAN.md`. Renders: `docs/liquid_glass/after/`.
 
 ## Principles kept from the constitution
+- **Few, real choices.** Navigation is Home, Connect, AIR and Settings. Each session screen keeps only the controls you need while talking; app-wide choices (language, spoken translations, on-device only) live once, in Settings.
 - **Every visible state is true.**
   - The voice wave moves only with real recognizer events (or a real mic level).
   - The molten field is decoration and never implies listening.
-  - Lens and Rewind say plainly what doesn't exist.
+  - Nothing that doesn't work is shown: no placeholder destinations, no duplicate controls.
 - **Translation text is the most prominent element on a session screen.**
 - **Accessibility:**
   - contrast-tested tokens in both themes

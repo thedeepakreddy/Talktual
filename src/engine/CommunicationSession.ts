@@ -139,7 +139,8 @@ export interface ProcessingOptions {
   registryLimits?: RegistryLimits;
 }
 
-export const PROCESSING_STORAGE_KEY = 'talktual.processing.v1';
+/** Shared with Settings and AIR (src/app/prefs.ts): one processing choice for the whole app. */
+export const PROCESSING_STORAGE_KEY = 'talktual.processing.mode.v1';
 
 export type CapabilityState = 'device' | 'cloud' | 'device+cloud' | 'unavailable';
 export interface CapabilityRow {

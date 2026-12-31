@@ -60,24 +60,38 @@ describe('App entry flows', () => {
     expect(screen.getByRole('heading', { name: 'Connect' })).toBeTruthy();
   });
 
-  it('Home: AIR is the primary action; every destination is reachable from navigation', () => {
+  it('Home: AIR is the primary action; navigation holds only what works', () => {
     window.history.replaceState(null, '', '/');
     render(<App />);
     expect(screen.getByRole('heading', { name: 'Translate the room around you' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Start listening' })).toBeTruthy();
     const nav = screen.getAllByRole('navigation', { name: 'Main' });
-    for (const label of ['Home', 'Connect', 'AIR', 'Lens', 'Rewind']) expect(nav.some((n) => n.textContent?.includes(label))).toBe(true);
+    for (const label of ['Home', 'Connect', 'AIR', 'Settings']) expect(nav.some((n) => n.textContent?.includes(label))).toBe(true);
+    for (const label of ['Lens', 'Rewind', 'Voice']) expect(nav.some((n) => n.textContent?.includes(label))).toBe(false);
   });
 
-  it('Lens and Rewind state plainly what is not available — no camera, no fake history', () => {
-    window.history.replaceState(null, '', '/#/lens');
+  it('old links still land somewhere useful: Voice Studio is part of Settings; Lens and Rewind go Home', () => {
+    window.history.replaceState(null, '', '/#/voice');
     const { unmount } = render(<App />);
-    expect(screen.getByRole('heading', { name: 'Not available in this version' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Speak AIR translations' })).toBeTruthy();
     unmount();
-    window.history.replaceState(null, '', '/#/rewind');
+    for (const old of ['lens', 'rewind']) {
+      window.history.replaceState(null, '', `/#/${old}`);
+      const r = render(<App />);
+      expect(screen.getByRole('heading', { name: 'Translate the room around you' })).toBeTruthy();
+      r.unmount();
+    }
+  });
+
+  it('Settings: one processing choice, shared by AIR and calls', () => {
+    window.history.replaceState(null, '', '/#/settings');
     render(<App />);
-    expect(screen.getByRole('heading', { name: 'Nothing is kept' })).toBeTruthy();
-    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Processing mode' })).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'On-device only' }));
+    expect(localStorage.getItem('talktual.processing.mode.v1')).toBe('local-only');
+    fireEvent.click(screen.getByRole('switch', { name: 'On-device only' }));
+    expect(localStorage.getItem('talktual.processing.mode.v1')).toBe('cloud');
   });
 
   it('Settings: theme preference applies to the document and is remembered', () => {

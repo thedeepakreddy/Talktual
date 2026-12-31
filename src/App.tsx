@@ -7,9 +7,6 @@ import { AmbientScreen } from './components/ambient/AmbientScreen';
 import { AppShell } from './components/shell/AppShell';
 import { HomePage } from './pages/HomePage';
 import { ConnectPage } from './pages/ConnectPage';
-import { LensPage } from './pages/LensPage';
-import { RewindPage } from './pages/RewindPage';
-import { VoicePage } from './pages/VoicePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { EnginePage } from './pages/EnginePage';
 import { Language, detectLanguage, findLanguage } from './types';
@@ -148,9 +145,6 @@ export default function App() {
         {route === 'connect' && step === 'call' && (
           <CallRoom roomCode={roomCode} language={language} userName={userName} onLanguageChange={changeLanguage} onEndCall={leaveConnect} />
         )}
-        {route === 'lens' && <LensPage go={go} />}
-        {route === 'rewind' && <RewindPage go={go} />}
-        {route === 'voice' && <VoicePage language={language} />}
         {route === 'settings' && <SettingsPage language={language} onLanguageChange={changeLanguage} />}
         {route === 'engine' && <EnginePage language={language} />}
       </AppShell>

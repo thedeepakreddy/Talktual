@@ -308,12 +308,12 @@ describe('Phase 5 assistance UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Forget Plaza Mayor' }));
     expect(screen.getByRole('dialog', { name: 'What assistance remembers' }).textContent).not.toContain('Plaza Mayor');
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Concise speech' }));
-    expect(screen.getByRole('switch', { name: 'Concise speech' }).getAttribute('aria-checked')).toBe('true');
+    // One switch: no per-feature sub-options.
+    expect(screen.queryByRole('switch', { name: 'Concise speech' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Assistance' }));
     expect(screen.getByRole('switch', { name: 'Assistance' }).getAttribute('aria-checked')).toBe('false');
-    // Off hides the sub-options instead of leaving dead controls.
-    expect(screen.queryByRole('switch', { name: 'Concise speech' })).toBeNull();
+    // Off hides what it remembers instead of leaving a dead row.
+    expect(screen.queryByRole('button', { name: /What it remembers/ })).toBeNull();
     closeSettings();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -353,23 +353,13 @@ describe('Phase 6 privacy and processing UI', () => {
     });
   }
 
-  it('privacy sheet shows where things run; On-device mode turns speech off, typing on; typed phrase is translated on this device', async () => {
-    const f = renderRoom({ consent: true, deps: { processing: { network } } });
+  it('On-device mode chosen in Settings applies to the call: speech off, typing on; typed phrase is translated on this device', async () => {
+    const f = renderRoom({ consent: true, savedMode: 'local-only', deps: { processing: { network } } });
     await connectPriv(f);
+    // The call has no processing controls of its own: Settings is the one place to choose.
     openSettings();
-    fireEvent.click(screen.getByRole('button', { name: /Where things run/ }));
-    let sheet = screen.getByRole('dialog', { name: 'Where things run' });
-    expect(sheet.textContent).toContain('Speech recognition');
-    expect(sheet.textContent).toMatch(/Talktual offline phrasebook/);
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('radio', { name: 'On-device' }));
-      await settle();
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Where things run/ }));
-    sheet = screen.getByRole('dialog', { name: 'Where things run' });
-    expect(sheet.textContent).toMatch(/not available on this device in On-device mode/);
-    expect(sheet.textContent).toMatch(/No recognition, translation or voice service receives anything/);
+    expect(screen.queryByRole('radiogroup', { name: 'Processing mode' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Where things run/ })).toBeNull();
     closeSettings();
     expect(screen.getByTestId('call-meta').textContent).toContain('On-device only');
     const box = screen.getByRole('textbox', { name: 'Type a message' });

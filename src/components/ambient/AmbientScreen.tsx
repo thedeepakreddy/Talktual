@@ -3,8 +3,7 @@ import { ArrowRight, AudioLines, ChevronLeft, Ear, Pause, Square, RotateCcw, Sli
 import { findLanguage, type Language } from '../../types';
 import { cn } from '../../utils';
 import { useAmbientSession, createAmbientDeps } from '../../ambient/useAmbientSession';
-import type { AmbientDeps, AmbientLine, AmbientSession, AmbientSnapshot, CapState } from '../../ambient/AmbientSession';
-import type { ProcessingMode } from '../../privacy/policy';
+import type { AmbientDeps, AmbientLine, AmbientSession, AmbientSnapshot } from '../../ambient/AmbientSession';
 import { Banner, Button, IconButton, Row, Section, Segmented, Sheet, Switch } from '../ui';
 import { LanguagePicker } from '../LanguagePicker';
 import { coarseBrowser, type ValidationRecorder } from '../../ambient/validation';
@@ -28,7 +27,6 @@ interface AmbientScreenProps {
 const VOLUMES = { quiet: 0.4, medium: 0.7, full: 1 } as const;
 type VolumeKey = keyof typeof VOLUMES;
 const volumeKey = (v: number): VolumeKey => (v <= 0.5 ? 'quiet' : v < 0.9 ? 'medium' : 'full');
-const CAP_LABEL: Record<CapState, string> = { device: 'On this device', cloud: 'Cloud', 'device+cloud': 'Device, then cloud', unavailable: 'Unavailable' };
 
 export function AmbientScreen({ language, onLanguageChange, from: fromProp, onFromChange, autostart, onExit, depsFactory = createAmbientDeps }: AmbientScreenProps) {
   const [voice] = useState(() => getVoicePrefs());
@@ -116,12 +114,12 @@ export function AmbientScreen({ language, onLanguageChange, from: fromProp, onFr
           className={cn('mt-1', hasLines || showSetup ? 'shrink-0' : '')}
         />
 
-        {showSetup && s ? <Setup s={s} session={session} to={to} /> : <Feed s={s} session={session} fill={hasLines} />}
+        {showSetup && s ? <Setup to={to} /> : <Feed s={s} session={session} fill={hasLines} />}
 
         <Dock s={s} session={session} />
       </div>
 
-      <AmbientSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} s={s} session={session} from={from} to={to} onPick={(w) => (setSettingsOpen(false), setPicker(w))} />
+      <AmbientSettings open={settingsOpen} onClose={() => setSettingsOpen(false)} s={s} session={session} />
 
       <LanguagePicker
         open={picker !== null}
@@ -296,20 +294,11 @@ function TestModeStrip({ recorder }: { recorder: ValidationRecorder }) {
 
 // ---------------------------------------------------------------------------
 
-function Setup({ s, session, to }: { s: AmbientSnapshot; session: AmbientSession | null; to: Language }) {
+function Setup({ to }: { to: Language }) {
   return (
     <div className="scroll-area flex-1 overflow-y-auto px-4 pb-4 pt-2 sm:px-6">
       <p className="mx-auto max-w-[28rem] text-center text-body-lg text-fg-muted">Hear what people around you are saying, translated into {to.name}. It listens only while you want it to.</p>
-      <Section title="Listening">
-        <Switch label="Speak translations" description="Off: text only." checked={s.speak} onChange={(v) => session?.setSpeak(v)} />
-        <Switch
-          label="I’m listening through headphones"
-          description="Keeps listening while translations play. Without headphones, listening pauses while Talktual speaks, so it doesn’t translate itself."
-          checked={s.headphones}
-          onChange={(v) => session?.setHeadphones(v)}
-        />
-      </Section>
-      <p className="mt-4 px-1 text-label text-fg-muted">Uses this device’s current microphone. Hold the phone toward the people speaking.</p>
+      <p className="mx-auto mt-3 max-w-[28rem] text-center text-label text-fg-muted">Hold the phone toward the people speaking.</p>
     </div>
   );
 }
@@ -493,34 +482,13 @@ function Dock({ s, session }: { s: AmbientSnapshot | null; session: AmbientSessi
 
 // ---------------------------------------------------------------------------
 
-function AmbientSettings({
-  open,
-  onClose,
-  s,
-  session,
-  from,
-  to,
-  onPick,
-}: {
-  open: boolean;
-  onClose: () => void;
-  s: AmbientSnapshot | null;
-  session: AmbientSession | null;
-  from: Language;
-  to: Language;
-  onPick: (w: 'from' | 'to') => void;
-}) {
+function AmbientSettings({ open, onClose, s, session }: { open: boolean; onClose: () => void; s: AmbientSnapshot | null; session: AmbientSession | null }) {
   return (
     <Sheet open={open} onClose={onClose} title="AIR settings" closeLabel="Close settings">
-      <Section title="Languages">
-        <Row label="They speak" value={`${from.flag} ${from.native}`} onClick={() => onPick('from')} ariaLabel={`They speak: ${from.native}. Change`} />
-        <Row label="You read and hear" value={`${to.flag} ${to.native}`} onClick={() => onPick('to')} ariaLabel={`You read and hear: ${to.native}. Change`} />
-      </Section>
       {s && (
         <>
           <Section title="Listening">
-            <Switch label="Speak translations" description="Off: text only." checked={s.speak} onChange={(v) => session?.setSpeak(v)} />
-            {s.speak && (
+            {s.speak ? (
               <div className="py-3">
                 <Segmented<VolumeKey>
                   label="Translation volume"
@@ -534,6 +502,8 @@ function AmbientSettings({
                 />
                 <p className="mt-2 text-label text-fg-muted">Keep it low enough to still hear the room. Late translations are shown, not spoken.</p>
               </div>
+            ) : (
+              <p className="py-3 text-label text-fg-muted">Translations are shown, not spoken. Turn speech on with the speaker button.</p>
             )}
             <Switch
               label="I’m listening through headphones"
@@ -541,41 +511,6 @@ function AmbientSettings({
               checked={s.headphones}
               onChange={(v) => session?.setHeadphones(v)}
             />
-          </Section>
-          {s.processing.available && (
-            <Section title="Processing">
-              <div className="py-3">
-                <Segmented<ProcessingMode>
-                  label="Processing mode"
-                  value={s.processing.mode}
-                  onChange={(m) => session?.setProcessingMode(m)}
-                  options={[
-                    { value: 'cloud', label: 'Cloud' },
-                    { value: 'hybrid', label: 'Hybrid' },
-                    { value: 'local-only', label: 'On-device' },
-                  ]}
-                />
-              </div>
-              <ul className="[&>*+*]:border-t [&>*+*]:border-[var(--glass-stroke)]" aria-label="Where each step runs">
-                {(
-                  [
-                    ['Speech recognition', s.processing.asr],
-                    ['Translation', s.processing.translate],
-                    ['Spoken translation', s.processing.speech],
-                  ] as const
-                ).map(([label, st]) => (
-                  <li key={label} className="flex min-h-11 items-center justify-between py-2">
-                    <span className="text-body-lg font-[520]">{label}</span>
-                    <span className={cn('text-label font-semibold', st === 'unavailable' ? 'text-accent-text' : 'text-fg-muted')}>{CAP_LABEL[st]}</span>
-                  </li>
-                ))}
-              </ul>
-            </Section>
-          )}
-          <Section title="Microphone">
-            <p className="py-3 text-label text-fg-muted">
-              Talktual uses this device’s current microphone; a web page can’t choose a different one for speech recognition. With AirPods connected, an iPhone usually switches to the AirPods microphone, which lowers quality for listening and recording. Speaker labels aren’t available: lines appear in the order heard.
-            </p>
           </Section>
           <Section title="Privacy">
             <Row label="What’s captured and where it goes" onClick={() => session?.showDisclosure()} />

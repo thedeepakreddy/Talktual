@@ -248,6 +248,8 @@ export function makeSession(
     server?: Partial<ServerCapabilities>;
     translate?: TranslateImpl;
     consent?: boolean;
+    /** The processing mode saved in Settings before the call starts. */
+    savedMode?: string;
     deps?: Partial<SessionDeps>;
   } = {}
 ): Harness {
@@ -261,6 +263,7 @@ export function makeSession(
     storage.setItem('talktual.consent.v1.browser-speech', 'granted');
     storage.setItem('talktual.consent.v1.server-stt', 'granted');
   }
+  if (opts.savedMode) storage.setItem('talktual.processing.mode.v1', opts.savedMode);
   const translate = vi.fn(opts.translate ?? okTranslate);
   const gesture = vi.fn();
   const h = { connects: 0 } as Harness;

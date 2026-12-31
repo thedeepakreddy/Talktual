@@ -1,13 +1,15 @@
 // Destinations (hash routes, so links and the back button work without a server router).
 import { useCallback, useEffect, useState } from 'react';
 
-export type Route = 'home' | 'connect' | 'air' | 'lens' | 'rewind' | 'voice' | 'settings' | 'engine';
-/** `engine` is the Communication Engine lab: reachable from Settings and #/engine, not in the main navigation. */
-export const ROUTES: Route[] = ['home', 'connect', 'air', 'lens', 'rewind', 'voice', 'settings', 'engine'];
+export type Route = 'home' | 'connect' | 'air' | 'settings' | 'engine';
+/** `engine` is the Communication Engine lab: reachable at #/engine (and from Settings in engine builds), not in the main navigation. */
+export const ROUTES: Route[] = ['home', 'connect', 'air', 'settings', 'engine'];
+/** Old destinations keep working as links: Voice Studio moved into Settings; Lens and Rewind were placeholders. */
+const MOVED: Record<string, Route> = { voice: 'settings', lens: 'home', rewind: 'home' };
 
 export function parseRoute(hash: string): Route {
   const r = hash.replace(/^#\/?/, '').split(/[/?]/)[0];
-  return (ROUTES as string[]).includes(r) ? (r as Route) : 'home';
+  return (ROUTES as string[]).includes(r) ? (r as Route) : (MOVED[r] ?? 'home');
 }
 
 export function useHashRoute(): [Route, (r: Route) => void] {
