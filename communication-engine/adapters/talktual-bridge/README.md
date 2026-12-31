@@ -68,6 +68,16 @@ the engine:
 
 | Panel | What you can check |
 |---|---|
+| Phase 13 · Modalities: devices, permissions, captions, frames | only if you turn on "Run modalities" (off by default; "Show captions while they change" adds partial captions). The capture indicator says what is capturing now and ends when the test ends. Each modality's health and permission: the microphone's permission comes from your consent and the browser and cannot be set here. Devices appear by a session id and the backend family, never by name. Captions come from this session's transcript (with speaker names when "Assemble the conversation" is on). No camera or text reader ships with the engine, so the camera is **simulated**: **Describe a camera**, then **You allow the camera** and **Platform allows it** (frames are refused until both have answered), **Describe frame N** sends a frame's size, format and time (never pixels), **Send it again** is ignored as a repeat, **Unplug the camera**, **Camera fails** and **Reconnect the camera** change its health alone, and **You deny it** blocks it. **Add a text reader**, type what it "saw" and **Read the last frame** to see the text placed on the frame. **Ask for 16 kHz mono** shows what the microphone would deliver. **Stop modalities** ends the indicator while your microphone keeps running |
+| Phase 11 · Memory, REWIND & sync | only if you turn on "Keep this session's memory" (off by default; choose what happens when it is full and how long records are kept). The engine keeps the session's transcripts, speakers and lifecycle events in the bridge's process memory (never on disk, never audio). When the test ends the session stays open so you can rewind it. The panel shows memory's state and counters; **Load timeline** lists every record in time order with its class and privacy class (no payloads); **Open cursor** then **Step** replays the session window by window, either as it happened (the text grows revision by revision) or as final text, with speaker names, the audio's media reference (`unavailable: not retained`), the clock map and gaps; **Back to start**, **Close cursor**. **Erase memory** or **Withdraw consent** erases it at once with a verified report; starting again or disconnecting erases it too |
+| Phase 10 · Conversation | who spoke when (switch "Assemble the conversation"). One microphone gives the engine no way to tell voices apart, and it does not analyse voices, so you say who is speaking: type a name before you start (it applies from the first audio), then type another and press **Speaking now** when someone else takes the microphone (or a name button to switch back, **Nobody known**, **Clear**). The panel shows the turns (speaker, start/end, regular/interruption/backchannel, open → paused → ended, provisional → confirmed boundaries), overlaps, the speaker segments with how each was attributed, and the counters. Names are what you type, not identities, and live only for this test session |
+| Phase 12 · Routing | which recognizer the engine chose and why (switch "Choose the recognizer by policy", off by default): the latest decision with the reasons per candidate, circuits, outcomes and counters. Type all three circuit numbers to use a circuit; they come from you as the host, the engine has none of its own. The bridge has one recognizer, so there is no fallback to see |
+| Corrections (Phase 10) | fix the conversation while a test runs: give a segment to another name or to nobody, split it off, rename, merge or retire a speaker, or start afresh. Each correction is a new revision, marked "by correction"; one that is not allowed (a name already in use, say) is refused with the reason |
+| Phase 9 · Speech output (test tones) | the delivery path from the engine to this browser: **Open test loudspeaker**, then **Speak**. You hear **test tones, not speech** (one short tone per letter; no speech model is installed). **Pause**, **Resume**, **Skip**, **Silence now**, **Cancel all**, **Interrupt with this**, **Correct the last text**; every text is listed with what became of it and how much of it was played. It needs no microphone and is independent of a test. Wear headphones when the microphone is on, too |
+| Phase 8 · Voice | text only: the engine does not offer voice analysis or voice profiles through its interface, so nothing is connected |
+| Phase 7 · Realtime pipeline | the stages you turned on, run as one supervised pipeline (switch "Run the stages as one pipeline"): each stage with required/optional and its state, latency, missed deadlines (type a number; the engine has none of its own), epochs. **Reset pipeline**, **Restart pipeline** (the conversation starts afresh: say again who is speaking) and **Stop pipeline**. Use Hands-free |
+| Phase 6 · Translation (test output) | what the engine does around a translator (switch "Translate the transcript"): results per transcript revision, provisional → final, withdrawn, flagged, or the reason why there is none. **Scripted test output, not a real translation:** the phrasebook knows a few fixed sentences (listed under "Devices and adapters"), the echo returns your words in capitals with the language in front. The glossary check flags terms the echo does not translate |
+| Devices and adapters | **List devices and adapters**: what the engine has registered for Phases 2, 5, 6 and 9, and the phrasebook's sentences |
 | Phase 5 · Semantic & contextual interpretation | observations from the on-device rule adapter (switch "Interpret meaning"): numbers, quantities, money, times, dates, durations, digit sequences; references such as "it" or "then" resolved against this session's context, or left ambiguous/unresolved; the utterance's act (question, request, …) or an abstention. Each shows its status (provisional → stable → final, or retracted), epistemic kind, certainty, version and source revision. **Confirm** marks an entity as user-confirmed; **Clear context** empties the session context |
 | Phase 4 · Speech recognition & language | the live transcript (committed text in bold, provisional tail muted); finals with reason, revision count, audio length and utterance language; latency percentiles, mode, drops; stream language; recognizer capabilities. **Reset recognizer** and **Abort** exercise cancellation |
 | Phase 3 · Audio intelligence | voice activity, level, SNR, noise floor, usability and reasons, active conditions, closed segments (toggle with "Run audio intelligence") |
@@ -84,7 +94,25 @@ Things worth trying:
 * talking in a noisy room (quality, conditions);
 * pausing mid-sentence (segments, endpoints, revisions);
 * very short words like "yes" or "no" (language abstention);
-* Reset while talking.
+* Reset while talking;
+* two people sharing the microphone: type "Alice", hold to talk, then
+  type "Bob" and press **Speaking now** while still holding (two turns,
+  the second starting where you switched); or start without a name
+  (segments stay unknown until you name someone);
+* with the phrasebook into Spanish: "good evening" (translated), then
+  anything else ("no coverage"); with the echo: watch the text follow you;
+* with the pipeline and a deadline of 1 ms: every final is reported late,
+  nothing is cancelled;
+* a long text on the test loudspeaker, then **Correct the last text** with
+  a shorter one while it plays: the first ends as "superseded".
+* with "Run modalities" on: speak while the simulated camera is unplugged
+  or failing (audio and captions carry on; only visual frames degrade),
+  then deny the camera and try to describe a frame (refused);
+* in **Phase 14 · Public API & SDK**: press **Connect to the API**, start
+  listening, press **Refresh**, then **Follow** the Lab recognition and
+  speak: the same transcript arrives through the versioned API as another
+  application would see it. **Create a session**, then **Send again with
+  the same key** (the server replays the result; nothing runs twice).
 
 **5. Measure (optional).** To score the test, run the bridge yourself with
 the transcript log, read the sentences in
@@ -116,6 +144,22 @@ cargo run --release -- [--listen 127.0.0.1:8091] [--allow-origin http://my-host:
 VITE_ASR_ENGINE=ce VITE_CE_BRIDGE_URL=ws://127.0.0.1:8091 npm run dev     # in the repository root
 ```
 
+Without the speech model, the scripted bridge runs everything else for
+real (the engine, the Engine Lab protocol and the API): every recognition
+returns the scripted sentence "hello world again", whatever you say.
+
+```bash
+cargo run --example scripted_bridge     # instead of the bridge above; same port, origins and --allow-origin
+```
+
+The browser test of the Engine Lab and the API runs on the scripted
+bridge (Chromium's fake microphone; no model):
+
+```bash
+cargo build --example scripted_bridge   # here, once
+node e2e/ce-api.mjs                     # in the repository root
+```
+
 To use a phone, Talktual needs HTTPS (secure context) and the bridge
 must be reachable from it (`--listen 0.0.0.0:8091 --allow-origin
 https://…`). That setup has not been tested; prefer one computer for the
@@ -139,7 +183,88 @@ See [`src/protocol.rs`](src/protocol.rs):
   semantic interpretation, whose events arrive as `ce-event`s with topic
   `semantic`; `status` gains `semantic`; `reset-context` and
   `confirm` (`observation`) requests; `end` follows the drained
-  interpretation.
+  interpretation;
+* optional conversation (Phase 10): `"conversation": true` in `start`
+  assembles the session's transcripts into speaker segments, turns and
+  overlaps (`ce-event`s with topic `conversation`); `"speaker": "Alice"`
+  in `start` names who speaks from the first audio, and
+  `{"type":"speaker","label":"Bob"}`, `{"type":"speaker","unknown":true}`
+  or `{"type":"speaker"}` (clear) say who speaks from now on (a user
+  assertion on this connection's stream); `status` gains `conversation`;
+  `end` follows the conversation's final events;
+  `conversation-correct` (`correction`) and `conversation-reset` requests;
+* optional translation (Phase 6, **test output only**): `"translation":
+  <TranslationConfig>` in `start`, with the adapter
+  `ce.translate.memory` (a fixed phrasebook) or `talktual.scripted-echo`;
+  results are `ce-event`s with topic `translation`; `status` gains
+  `translation`; `translation-reset` and `translation-stop` requests;
+  `end` follows the last result;
+* optional pipeline (Phase 7): `"pipeline": {"stop":"drain"|"cancel",
+  "deadlines":{…}}` in `start` runs the requested stages as one CE
+  pipeline; events with topic `orchestration`; `status` gains `pipeline`;
+  `pipeline-reset`, `pipeline-restart` and `pipeline-stop` requests;
+* optional speech output (Phase 9, **test tones only**), a session of its
+  own that needs no `start`: `speech-open` (`"audio":1`) → `speech-ready`
+  (audio version, rate, channels), then `speech-say`, `speech-control`,
+  `speech-status` and `speech-close`, answered by `speech`; events with
+  topic `delivery`. **Audio to the browser** (audio version 1): binary
+  frames of an unsigned 64-bit little-endian sample position followed by
+  mono PCM16 LE; a jump in the position is silence that was not sent. A
+  client that never sends `speech-open` never gets a binary frame, so the
+  protocol version stays 1;
+* `{"type":"catalog"}` lists devices, adapters and the phrasebook;
+* optional memory (Phase 11, ADR-0037): `"memory": <MemoryPolicy>` in
+  `start` (purpose, classes, retention `session` or `bounded`, `on_full`
+  `stop` or `drop_oldest`) is the user's opt-in: it grants `Retention`
+  consent and records the session. After a graceful `end` the session
+  stays open (recording stopped) so it can be rewound; the next `start`,
+  `abort` or socket close erases it. Requests `memory-status`,
+  `memory-stop`, `timeline` (`query`), `rewind-open` (`request`),
+  `rewind-step` (`cursor`, `step`), `rewind-seek` (`cursor`,
+  `position`), `rewind-close` (`cursor`), `memory-erase` and
+  `memory-revoke` answer `{"type":"memory","op":…,"result":…}` or a
+  non-fatal `error`; memory events arrive as `ce-event`s with topic
+  `memory` (counts only, never content); `status` gains `memory`.
+* optional routing (Phase 12): `"routes": {…}` in `start` is a CE
+  `RoutePolicy` for the session, in force before the recognizer starts,
+  e.g. `{"prefer":["ce.asr.sherpa-zipformer"],"circuit":{"failure_threshold":3,"cooldown_ms":5000,"half_open_probes":1}}`
+  (example numbers are *local-development values*; the engine and the
+  bridge have no defaults for them). Decisions, circuit changes and the
+  outcome arrive as `ce-event`s with topic `route`; `status` gains
+  `routes`; `{"type":"routes"}` replies with the session's `RouteStatus`;
+  a policy that permits no registered recognizer refuses the start with
+  `route.no_eligible_route`; `end` follows the outcome. The bridge
+  registers one recognizer, so there is no other route to fall back to.
+* optional modalities (Phase 13, ADR-0039): `"modalities": <ModalityPolicy>`
+  in `start` (`enabled` from `audio`, `visual_frame`, `ocr`, `captions`;
+  `captions` `{partials, speakers}`; optional `limits`; unknown fields
+  are refused) starts them before capture opens; an invalid policy
+  refuses the start (`modality.invalid_policy`). Requests
+  `modality-status`, `modality-stop`, `modality-source` (`spec`),
+  `modality-source-state` (`source`, `state`), `modality-permission`
+  (`report`, visual frames only: the audio permission comes from consent
+  and the platform), `modality-submit` (`input`: frame metadata or an OCR
+  result, never pixels) and `modality-negotiate` (`device`, `preference`,
+  `channels`) answer `{"type":"modality","op":…,"result":…}` or a
+  non-fatal `error` (`bridge.no_modalities` when not asked for). Events
+  arrive as `ce-event`s with topic `modality` (OCR text and captions are
+  `content`); `status` gains `modality`. The audio device is shown by a
+  session id and the backend family `talktual-push`, never by name.
+  Without memory the session, and its modalities, close after `end` (and
+  on `abort`, the next `start` or socket close); their final events are
+  not forwarded, so a client ends its capture indicator there.
+
+## Public API (v1, Phase 14)
+
+The same port serves CE's versioned API at `ws://127.0.0.1:8091/api/v1`
+(ADR-0040): JSON request frames `{v: 1, id, op, project, idempotency_key?,
+body}`, response frames and resumable session streams. Other `/api/…`
+paths answer 404; the origin allowlist applies. A loopback connection acts
+as the local principal of project `local`; API keys are off until a hashing
+library is approved, and no quota is configured. Every Engine Lab
+recognition is visible to the API in project `local`, read-only. The
+TypeScript client is `src/sdk/` in the repository root (its README has
+examples).
 
 ## Verify
 
@@ -158,3 +283,9 @@ node e2e/ce-bridge.mjs       # repository root: Chromium + Talktual + bridge + r
   them in sentence case; no punctuation is added.
 * One browser tab per push opens one WebSocket and one CE session. The
   model is loaded once and shared.
+* No real translation and no real speech: both need a model or provider
+  that has not been approved. Until then the Engine Lab uses the scripted
+  adapters above; Talktual's own pages never do.
+* Six phrasebook entries are left out because the engine's fixture pairs
+  them with the wrong Spanish sentence
+  (`docs/phases/connection-1-10-report.md`, §5).

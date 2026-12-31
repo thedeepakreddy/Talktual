@@ -55,8 +55,8 @@
    "category": "general",
    "length": "medium",
    "source": "Where is the bathroom, please?",
-   "reference": "¿Dónde está la estación de tren?",
-   "provenance": "parallel by construction from fixtures/language/lid_corpus.json (same authored meaning per language)"
+   "reference": "¿Dónde está el baño, por favor?",
+   "provenance": "parallel by construction from fixtures/language/lid_corpus.json; Spanish rewritten for this pair because es-dev at this index of lid_corpus.json has a different meaning"
   },
   {
    "id": "par-esen-dev-01",
@@ -65,9 +65,9 @@
    "target_language": "en",
    "category": "general",
    "length": "medium",
-   "source": "¿Dónde está la estación de tren?",
+   "source": "¿Dónde está el baño, por favor?",
    "reference": "Where is the bathroom, please?",
-   "provenance": "parallel by construction from fixtures/language/lid_corpus.json (same authored meaning per language)"
+   "provenance": "parallel by construction from fixtures/language/lid_corpus.json; Spanish rewritten for this pair because es-dev at this index of lid_corpus.json has a different meaning"
   },
   {
    "id": "par-enfr-dev-01",
@@ -99,8 +99,8 @@
    "category": "general",
    "length": "long",
    "source": "I lost my phone on the train this morning",
-   "reference": "Perdí mi cartera en el autobús esta mañana",
-   "provenance": "parallel by construction from fixtures/language/lid_corpus.json (same authored meaning per language)"
+   "reference": "Perdí mi teléfono en el tren esta mañana",
+   "provenance": "parallel by construction from fixtures/language/lid_corpus.json; Spanish rewritten for this pair because es-dev at this index of lid_corpus.json has a different meaning"
   },
   {
    "id": "par-esen-dev-02",
@@ -109,9 +109,9 @@
    "target_language": "en",
    "category": "general",
    "length": "medium",
-   "source": "Perdí mi cartera en el autobús esta mañana",
+   "source": "Perdí mi teléfono en el tren esta mañana",
    "reference": "I lost my phone on the train this morning",
-   "provenance": "parallel by construction from fixtures/language/lid_corpus.json (same authored meaning per language)"
+   "provenance": "parallel by construction from fixtures/language/lid_corpus.json; Spanish rewritten for this pair because es-dev at this index of lid_corpus.json has a different meaning"
   },
   {
    "id": "par-enfr-dev-02",
@@ -187,8 +187,8 @@
    "category": "general",
    "length": "medium",
    "source": "We are going to the museum after lunch",
-   "reference": "Vamos al mercado después de comer",
-   "provenance": "parallel by construction from fixtures/language/lid_corpus.json (same authored meaning per language)"
+   "reference": "Vamos al museo después de comer",
+   "provenance": "parallel by construction from fixtures/language/lid_corpus.json; Spanish rewritten for this pair because es-dev at this index of lid_corpus.json has a different meaning"
   },
   {
    "id": "par-esen-dev-04",
@@ -197,9 +197,9 @@
    "target_language": "en",
    "category": "general",
    "length": "medium",
-   "source": "Vamos al mercado después de comer",
+   "source": "Vamos al museo después de comer",
    "reference": "We are going to the museum after lunch",
-   "provenance": "parallel by construction from fixtures/language/lid_corpus.json (same authored meaning per language)"
+   "provenance": "parallel by construction from fixtures/language/lid_corpus.json; Spanish rewritten for this pair because es-dev at this index of lid_corpus.json has a different meaning"
   },
   {
    "id": "par-enfr-dev-04",

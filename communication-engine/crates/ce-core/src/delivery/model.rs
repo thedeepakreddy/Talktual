@@ -558,7 +558,8 @@ pub struct DeliveryCounters {
     pub chunks_stale: u64,
     /// Frames written to the output.
     pub frames_written: u64,
-    /// Frames played by the device.
+    /// Frames of this output's audio played by the device (audio the host
+    /// queued on the stream before the output started is not counted).
     pub frames_played: u64,
     /// Ticks on which an active delivery had data ready but the output had
     /// run dry (starvation).

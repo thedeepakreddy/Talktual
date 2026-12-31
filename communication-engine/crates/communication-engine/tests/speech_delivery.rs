@@ -769,3 +769,383 @@ async fn session_close_and_shutdown_end_outputs_before_streams() {
     assert_eq!(report.sessions_closed, 1);
     gate.release();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_writer_that_already_played_audio_hands_over_at_its_position() {
+    // Audit F9-1, end to end: the host plays a chime through the writer,
+    // then moves it into a speech output while part of the chime is still
+    // queued. The speech follows the chime, completes only once its own
+    // last frame played, and the output counts only its own frames.
+    let sink = Arc::new(RecordingSink::default());
+    let s2 = sink.clone();
+    let h = audio_harness_custom(audio_config(), FakeDriver::Manual, move |b| {
+        b.synthesis_adapter(ScriptedSynthesizer::new())
+            .observability(s2)
+    })
+    .await;
+    let mut writer = h
+        .engine
+        .open_playback(h.session.id, StreamRequest::playback())
+        .await
+        .unwrap();
+    let stream = writer.info().id;
+    h.engine.start_audio(stream).await.unwrap();
+    let ch = usize::from(writer.info().format.delivered.channels);
+    let block = 480;
+    let chime = vec![0.5f32; block * ch];
+    for _ in 0..4 {
+        writer.write(chime.clone()).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    h.fake.tick(block);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    h.engine
+        .start_speech_output(writer, Some(quiet()))
+        .await
+        .unwrap();
+    let mut r = Rig { h, stream, sink };
+    let d =
+        r.h.engine
+            .deliver_speech(r.stream, request("hello"))
+            .await
+            .unwrap()
+            .delivery;
+    let cfg = voice(CreationMode::Preset).config;
+    let speech = ScriptedSynthesizer::render("hello", &cfg, 48_000);
+    let step = 1.0 / 32_768.0;
+    let audible = |v: &[f32]| v.iter().filter(|s| s.abs() > 1.5 * step).count();
+    let want = audible(&chime) * 4 + audible(&stereo(&speech));
+    let deadline = tokio::time::Instant::now() + WAIT;
+    // Tick slowly so the driver observes every step: the device plays one
+    // block, then the test looks for the end.
+    loop {
+        assert!(tokio::time::Instant::now() < deadline, "did not end");
+        r.h.fake.tick(480);
+        r.h.events
+            .wait_for(Duration::from_millis(15), |e| is_ended(d)(e))
+            .await;
+        if r.h.events.events().iter().any(|e| is_ended(d)(e)) {
+            break;
+        }
+    }
+    assert_eq!(r.outcome(d).unwrap().0, DeliveryState::Completed);
+    assert_eq!(
+        audible(&r.played()),
+        want,
+        "completion must follow the last speech frame, after the chime"
+    );
+    let status = r.h.engine.speech_output_status(r.stream).await.unwrap();
+    assert_eq!(status.counters.frames_played, speech.len() as u64);
+    assert_eq!(status.counters.frames_written, speech.len() as u64);
+    r.h.engine.shutdown().await.unwrap();
+}
+
+/// Allows every use. Its recheck (the driver's), or with `on_authorize`
+/// its first authorization (the core's), blocks until released.
+#[derive(Debug, Default)]
+struct StallOnRecheck {
+    on_authorize: bool,
+    gate: std::sync::Mutex<(bool, u32)>,
+    cv: std::sync::Condvar,
+}
+
+impl StallOnRecheck {
+    fn waiters(&self) -> u32 {
+        self.gate.lock().unwrap().1
+    }
+    fn release(&self) {
+        self.gate.lock().unwrap().0 = true;
+        self.cv.notify_all();
+    }
+    /// Releases the gate when dropped, so a failing test unwinds instead
+    /// of leaving a runtime thread blocked in the authorizer.
+    fn released_on_drop(self: &Arc<Self>) -> impl Drop {
+        struct Guard(Arc<StallOnRecheck>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.release();
+            }
+        }
+        Guard(self.clone())
+    }
+    fn stall(&self) {
+        let mut g = self.gate.lock().unwrap();
+        g.1 += 1;
+        while !g.0 {
+            g = self.cv.wait(g).unwrap();
+        }
+    }
+}
+
+impl VoiceUseAuthorizer for StallOnRecheck {
+    fn authorize_voice_use(&self, _: &VoiceUse<'_>) -> PolicyDecision {
+        if self.on_authorize {
+            self.stall();
+        }
+        PolicyDecision::Allow {
+            grant: VoiceGrantId::from_uuid(uuid::Uuid::from_u128(5)),
+        }
+    }
+    fn recheck_voice_use(&self, _: &VoiceUse<'_>) -> PolicyDecision {
+        if !self.on_authorize {
+            self.stall();
+        }
+        PolicyDecision::Allow {
+            grant: VoiceGrantId::from_uuid(uuid::Uuid::from_u128(5)),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_driver_still_ends_every_accepted_delivery_exactly_once() {
+    // Audit F9-2. The driver blocks (here: inside the authorizer's
+    // recheck) past the stall limit; housekeeping abandons it. Every
+    // accepted delivery still gets exactly one terminal event, before
+    // `OutputEnded`, and nothing of that output follows.
+    let auth = Arc::new(StallOnRecheck::default());
+    let mut r = rig_with(ScriptedSynthesizer::new(), Some(auth.clone()), quiet()).await;
+    let session = r.h.session.id;
+    r.h.engine
+        .update_consent(
+            session,
+            ConsentPurpose::VoiceProfile,
+            ConsentState::Granted { at: r.h.now() },
+        )
+        .await
+        .unwrap();
+    let long = "a personal voice speaking for quite a while";
+    let a =
+        r.h.engine
+            .deliver_speech(r.stream, profile_request(long, session))
+            .await
+            .unwrap();
+    let b =
+        r.h.engine
+            .deliver_speech(r.stream, request("queued behind it"))
+            .await
+            .unwrap();
+    // The first recheck (after 250 ms) blocks the driver.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while auth.waiters() == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "no recheck");
+        r.h.fake.tick(480);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    r.h.events
+        .wait_for(WAIT, is_output_ended)
+        .await
+        .expect("the core ends the stalled output");
+    auth.release();
+    r.h.events
+        .wait_for(Duration::from_millis(200), |_| false)
+        .await;
+    let events: Vec<DeliveryEvent> =
+        r.h.events
+            .events()
+            .iter()
+            .filter_map(|e| delivery_event(e).cloned())
+            .collect();
+    let end_at = events
+        .iter()
+        .position(|e| matches!(e, DeliveryEvent::OutputEnded { .. }))
+        .unwrap();
+    assert_eq!(end_at, events.len() - 1, "nothing follows OutputEnded");
+    for d in [a.delivery, b.delivery] {
+        let ends: Vec<&DeliveryEvent> = events
+            .iter()
+            .filter(|e| matches!(e, DeliveryEvent::Ended { delivery, .. } if *delivery == d))
+            .collect();
+        assert_eq!(
+            ends.len(),
+            1,
+            "exactly one Ended for {d}: {:?}",
+            r.delivery_names()
+        );
+        match ends[0] {
+            DeliveryEvent::Ended { outcome, error, .. } => {
+                assert_eq!(*outcome, DeliveryState::Failed);
+                assert_eq!(error.as_ref().unwrap().code, codes::INTERNAL);
+            }
+            _ => unreachable!(),
+        }
+    }
+    r.h.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_whose_reply_timed_out_never_plays() {
+    // Audit F9-3. The driver is busy past the reply timeout (here: inside
+    // the authorizer's recheck, released before the stall limit). The
+    // host is told the request timed out, so it must not play later.
+    let mut config = audio_config();
+    config.audio.operation_timeout_ms = 300;
+    let auth = Arc::new(StallOnRecheck::default());
+    let a2: Arc<dyn VoiceUseAuthorizer> = auth.clone();
+    let sink = Arc::new(RecordingSink::default());
+    let s2 = sink.clone();
+    let h = audio_harness_custom(config, FakeDriver::Manual, move |b| {
+        b.synthesis_adapter(ScriptedSynthesizer::new())
+            .observability(s2)
+            .voice_use_authorizer(a2)
+    })
+    .await;
+    let writer = h
+        .engine
+        .open_playback(h.session.id, StreamRequest::playback())
+        .await
+        .unwrap();
+    let stream = writer.info().id;
+    h.engine.start_audio(stream).await.unwrap();
+    h.engine
+        .start_speech_output(writer, Some(quiet()))
+        .await
+        .unwrap();
+    let mut r = Rig { h, stream, sink };
+    let session = r.h.session.id;
+    r.h.engine
+        .update_consent(
+            session,
+            ConsentPurpose::VoiceProfile,
+            ConsentState::Granted { at: r.h.now() },
+        )
+        .await
+        .unwrap();
+    r.h.engine
+        .deliver_speech(r.stream, profile_request("a personal voice", session))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while auth.waiters() == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "no recheck");
+        r.h.fake.tick(480);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let err =
+        r.h.engine
+            .deliver_speech(r.stream, request("too late"))
+            .await
+            .unwrap_err();
+    assert_eq!(err.code(), "delivery.reply_timed_out");
+    auth.release();
+    // The late request is accepted by the driver and cancelled at once.
+    r.play_until(true, |e| {
+        matches!(
+            delivery_event(e),
+            Some(DeliveryEvent::Ended {
+                outcome: DeliveryState::Cancelled,
+                ..
+            })
+        )
+    })
+    .await;
+    let events: Vec<DeliveryEvent> =
+        r.h.events
+            .events()
+            .iter()
+            .filter_map(|e| delivery_event(e).cloned())
+            .collect();
+    let late = events
+        .iter()
+        .filter_map(|e| match e {
+            DeliveryEvent::Accepted { delivery, .. } => Some(*delivery),
+            _ => None,
+        })
+        .nth(1)
+        .expect("the late request was accepted");
+    assert!(!events.iter().any(
+        |e| matches!(e, DeliveryEvent::PlaybackStarted { delivery, .. } if *delivery == late)
+    ));
+    r.h.engine.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_command_queue_hands_the_writer_back() {
+    // Audit F9-4. `queue.saturated` is retryable, so the host must get its
+    // writer back to retry with. The core is held inside an authorization
+    // and a second command fills the one-slot queue.
+    let mut config = audio_config();
+    config.runtime.command_queue_capacity = ce_testkit::fixtures::capacity(1);
+    config.runtime.command_admission =
+        communication_engine::contracts::resource::AdmissionPolicy::Reject;
+    let auth = Arc::new(StallOnRecheck {
+        on_authorize: true,
+        ..StallOnRecheck::default()
+    });
+    let _release = auth.released_on_drop();
+    let a2: Arc<dyn VoiceUseAuthorizer> = auth.clone();
+    let h = audio_harness_custom(config, FakeDriver::Manual, move |b| {
+        b.synthesis_adapter(ScriptedSynthesizer::new())
+            .voice_use_authorizer(a2)
+    })
+    .await;
+    let session = h.session.id;
+    let mut writers = Vec::new();
+    for _ in 0..2 {
+        let w = h
+            .engine
+            .open_playback(session, StreamRequest::playback())
+            .await
+            .unwrap();
+        h.engine.start_audio(w.info().id).await.unwrap();
+        writers.push(w);
+    }
+    let second = writers.pop().unwrap();
+    let first = writers.pop().unwrap();
+    let stream = first.info().id;
+    let second_id = second.info().id;
+    h.engine
+        .start_speech_output(first, Some(quiet()))
+        .await
+        .unwrap();
+    h.engine
+        .update_consent(
+            session,
+            ConsentPurpose::VoiceProfile,
+            ConsentState::Granted { at: h.now() },
+        )
+        .await
+        .unwrap();
+    let engine = Arc::new(h.engine);
+    let deliver = {
+        let e = engine.clone();
+        tokio::spawn(async move {
+            e.deliver_speech(stream, profile_request("held", session))
+                .await
+        })
+    };
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while auth.waiters() == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "not held");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let accepted = engine.metrics().commands_accepted;
+    let filler = {
+        let e = engine.clone();
+        tokio::spawn(async move { e.speech_output_status(stream).await })
+    };
+    while engine.metrics().commands_accepted == accepted {
+        assert!(tokio::time::Instant::now() < deadline, "not filled");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let refused = engine
+        .start_speech_output(second, Some(quiet()))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.error.code(), "queue.saturated");
+    assert!(refused.error.is_retryable());
+    let writer = refused.writer.expect("the writer is handed back");
+    assert_eq!(writer.info().id, second_id);
+    auth.release();
+    deliver.await.unwrap().unwrap();
+    filler.await.unwrap().unwrap();
+    // The retry with the same writer succeeds.
+    engine
+        .start_speech_output(writer, Some(quiet()))
+        .await
+        .unwrap();
+    Arc::try_unwrap(engine)
+        .expect("no other handle")
+        .shutdown()
+        .await
+        .unwrap();
+}

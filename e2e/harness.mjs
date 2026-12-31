@@ -291,3 +291,61 @@ export async function endCall(page) {
   if (asked) await confirm.getByRole('button', { name: 'End call' }).click();
   return asked;
 }
+
+/**
+ * The production build served by `vite preview`, without the signaling
+ * server (the Engine Lab talks only to the CE bridge).
+ */
+export async function startWeb({ webPort, outDir, cwd = root, buildEnv = {} }) {
+  const build = spawnSync('npx', ['vite', 'build', '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], {
+    cwd,
+    env: { ...process.env, ...buildEnv },
+    stdio: 'inherit',
+  });
+  if (build.status !== 0) throw new Error('vite build failed');
+  const web = `http://127.0.0.1:${webPort}`;
+  try {
+    await fetch(web);
+    throw new Error(`port ${webPort} is already serving — a previous preview is still running`);
+  } catch (e) {
+    if (String(e?.message).includes('already serving')) throw e;
+  }
+  const preview = spawn(path.join(cwd, 'node_modules/.bin/vite'), ['preview', '--outDir', outDir, '--port', String(webPort), '--strictPort', '--host', '127.0.0.1'], {
+    cwd,
+    stdio: 'ignore',
+  });
+  const end = Date.now() + 20000;
+  for (;;) {
+    try {
+      if ((await fetch(web)).ok) break;
+    } catch {
+      /* starting */
+    }
+    if (Date.now() > end) throw new Error('preview did not start');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return { web, stop: () => preview.kill() };
+}
+
+/** Path of CE's scripted bridge (cargo build --example scripted_bridge). */
+export const SCRIPTED_BRIDGE = path.join(root, 'communication-engine/adapters/talktual-bridge/target/debug/examples/scripted_bridge');
+
+/**
+ * Starts the real Talktual ↔ CE bridge with CE's scripted recognizer (every
+ * recognition returns "hello world again": test output, not recognition).
+ */
+export async function startScriptedBridge({ port, origin, bin = SCRIPTED_BRIDGE }) {
+  const log = [];
+  const proc = spawn(bin, ['--listen', `127.0.0.1:${port}`, '--allow-origin', origin], { stdio: ['ignore', 'pipe', 'pipe'] });
+  proc.stdout.on('data', (d) => log.push(String(d)));
+  proc.stderr.on('data', (d) => log.push(String(d)));
+  const t0 = Date.now();
+  while (!log.join('').includes('listening')) {
+    if (Date.now() - t0 > 30000 || proc.exitCode !== null) {
+      proc.kill('SIGINT');
+      throw new Error(`bridge did not start: ${log.join('')}`);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return { url: `ws://127.0.0.1:${port}`, banner: log.join('').trim().split('\n')[0], stop: () => proc.kill('SIGINT') };
+}

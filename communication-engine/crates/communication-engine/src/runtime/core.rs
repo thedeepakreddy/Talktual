@@ -35,9 +35,13 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 mod audio;
+mod conversation;
 mod delivery;
 mod intel;
+mod memory;
+mod modality;
 mod pipeline;
+mod route;
 mod semantic;
 mod speech;
 mod translation;
@@ -53,12 +57,16 @@ use ce_core::translation::TranslationEndReason;
 use ce_semantic::SemanticSignal;
 use ce_speech::worker::SpeechSignal;
 use ce_translate::TranslationSignal;
+use conversation::ConversationState;
 use delivery::{DELIVERY_SIGNAL_CAPACITY, DeliveryState};
 pub(crate) use delivery::{DeliveryProviders, StartRejected};
 use intel::{INTEL_SIGNAL_CAPACITY, IntelState};
+use memory::MemoryState;
+use modality::ModalityState;
 #[cfg(feature = "test-hooks")]
 pub(crate) use pipeline::TestHook;
 use pipeline::{Pipelines, Tagged};
+use route::RouteState;
 pub(crate) use semantic::SemanticProviders;
 use semantic::{SEMANTIC_SIGNAL_CAPACITY, SemanticState};
 pub(crate) use speech::SpeechProviders;
@@ -202,6 +210,10 @@ pub(crate) struct Core {
     delivery: Option<DeliveryState>,
     delivery_rx: Option<mpsc::Receiver<Tagged<DeliveryEvent>>>,
     delivery_providers: DeliveryProviders,
+    conversations: ConversationState,
+    memory: MemoryState,
+    routes: RouteState,
+    modalities: ModalityState,
 }
 
 pub(super) async fn recv_opt<T>(rx: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
@@ -305,6 +317,10 @@ impl Core {
             (None, None)
         };
         Self {
+            conversations: ConversationState::default(),
+            memory: MemoryState::default(),
+            routes: RouteState::default(),
+            modalities: ModalityState::default(),
             delivery,
             delivery_rx,
             delivery_providers: deps.delivery,
@@ -419,6 +435,9 @@ impl Core {
                 self.semantic_housekeeping();
                 self.translation_housekeeping();
                 self.intel_housekeeping();
+                self.memory_housekeeping();
+                self.modality_housekeeping();
+                self.route_housekeeping();
                 self.audio_housekeeping().await;
             }
         }
@@ -447,6 +466,17 @@ impl Core {
         privacy: DataClass,
         session_id: Option<SessionId>,
     ) -> EventId {
+        self.emit_caused(payload, privacy, session_id, None)
+    }
+
+    /// Same, naming the event that caused it.
+    fn emit_caused(
+        &mut self,
+        payload: EventPayload,
+        privacy: DataClass,
+        session_id: Option<SessionId>,
+        causation: Option<EventId>,
+    ) -> EventId {
         let correlation = session_id
             .and_then(|s| self.sessions.get(&s).map(|i| i.correlation_id))
             .or(self.current_correlation);
@@ -457,7 +487,7 @@ impl Core {
             privacy,
             session_id,
             correlation,
-            None,
+            causation,
         )
     }
 
@@ -505,6 +535,9 @@ impl Core {
         );
         // No receivers is not an error.
         let _ = self.bus.send(envelope.clone());
+        // Phase 11: the session's memory sees the event in bus order.
+        self.memory_observe(&envelope);
+        self.modality_observe(&envelope);
 
         let mut newly_saturated = Vec::new();
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -924,6 +957,7 @@ impl Core {
                         .field("command_id", envelope.id),
                 );
                 let is_shutdown = matches!(envelope.command, Command::Shutdown);
+                self.routes.begin_command(&envelope.command);
                 let result = match envelope.command.validate() {
                     Err(e) => Err(e),
                     Ok(()) => match envelope.command {
@@ -1030,6 +1064,93 @@ impl Core {
                             self.stop_speech_output(stream_id).await
                         }
                         Command::ListSynthesizers => Ok(self.list_synthesizers()),
+                        Command::StartConversation { session_id, config } => {
+                            self.start_conversation(session_id, config)
+                        }
+                        Command::StopConversation { session_id } => {
+                            self.stop_conversation(session_id)
+                        }
+                        Command::ResetConversation { session_id } => {
+                            self.reset_conversation(session_id)
+                        }
+                        Command::QueryConversation { session_id } => {
+                            self.query_conversation(session_id)
+                        }
+                        Command::AssertSpeaker {
+                            session_id,
+                            assertion,
+                        } => self.assert_speaker(session_id, assertion),
+                        Command::SubmitSpeakerEvidence {
+                            session_id,
+                            evidence,
+                        } => self.submit_speaker_evidence(session_id, *evidence),
+                        Command::CorrectConversation {
+                            session_id,
+                            correction,
+                        } => self.correct_conversation(session_id, correction),
+                        Command::StartMemory { session_id, policy } => {
+                            self.start_memory(session_id, *policy)
+                        }
+                        Command::StopMemory { session_id } => self.stop_memory(session_id),
+                        Command::QueryMemory { session_id } => self.query_memory(session_id),
+                        Command::QueryTimeline { session_id, query } => {
+                            self.query_timeline(session_id, &query)
+                        }
+                        Command::OpenRewind {
+                            session_id,
+                            request,
+                        } => self.open_rewind(session_id, &request),
+                        Command::SeekRewind {
+                            session_id,
+                            cursor,
+                            position,
+                        } => self.seek_rewind(session_id, cursor, position),
+                        Command::StepRewind {
+                            session_id,
+                            cursor,
+                            step,
+                        } => self.step_rewind(session_id, cursor, &step),
+                        Command::CloseRewind { session_id, cursor } => {
+                            self.close_rewind(session_id, cursor)
+                        }
+                        Command::EraseMemory { session_id } => self.erase_memory(session_id),
+                        Command::SetRoutePolicy { session_id, policy } => {
+                            self.set_route_policy(session_id, policy.map(|p| *p))
+                        }
+                        Command::QueryRoutes { session_id } => self.query_routes(session_id),
+                        Command::ListRouteCapabilities => Ok(self.list_route_capabilities()),
+                        Command::StartModalities { session_id, policy } => {
+                            self.start_modalities(session_id, *policy).await
+                        }
+                        Command::StopModalities { session_id } => self.stop_modalities(session_id),
+                        Command::QueryModalities { session_id } => {
+                            self.query_modalities(session_id)
+                        }
+                        Command::RegisterModalitySource { session_id, source } => {
+                            self.register_modality_source(session_id, *source)
+                        }
+                        Command::SetModalitySourceState {
+                            session_id,
+                            source,
+                            state,
+                        } => self.set_modality_source_state(session_id, source, state),
+                        Command::ReportModalityPermission { session_id, report } => {
+                            self.report_modality_permission(session_id, report)
+                        }
+                        Command::SubmitModality { session_id, input } => {
+                            self.submit_modality(session_id, *input)
+                        }
+                        Command::NegotiateDeviceFormat {
+                            session_id,
+                            device,
+                            preference,
+                            channel_mode,
+                        } => self.negotiate_device_format(
+                            session_id,
+                            device,
+                            &preference,
+                            channel_mode,
+                        ),
                         _ => Err(CeError::invalid_input(
                             "command.unsupported",
                             "command not supported by this runtime",
@@ -1037,6 +1158,7 @@ impl Core {
                     },
                 };
                 self.current_correlation = None;
+                self.routes.end_command();
                 let _ = reply.send(result);
                 is_shutdown
             }
@@ -1346,6 +1468,7 @@ impl Core {
 
     async fn close_session(&mut self, id: SessionId) -> CeResult<CommandOutcome> {
         self.set_session_state(id, SessionState::Closing)?;
+        self.routes_stopping(Some(id));
         // End the session's recognitions (final transcripts), then its
         // analyses (their final events belong to the session), then release
         // its audio devices.
@@ -1369,6 +1492,12 @@ impl Core {
         // observations used as hints) are translated.
         self.stop_all_translations(Some(id), TranslationEndReason::SourceEnded, deadline)
             .await;
+        // Phase 10: the conversation ends once its final transcripts are in.
+        self.stop_conversations(
+            Some(id),
+            ce_core::conversation::ConversationEndReason::SessionClosed,
+        );
+        self.routes_ended(Some(id));
         // Speech outputs stop before their playback streams close: live
         // deliveries are cancelled, never left playing.
         self.stop_all_speech_outputs(
@@ -1385,6 +1514,10 @@ impl Core {
         .await;
         self.pipelines_teardown_end(Some(id));
         self.close_session_streams(id).await;
+        // Phase 11: memory never outlasts its session; erased after the
+        // session's last events.
+        self.memory_session_closed(id);
+        self.modality_session_closed(id);
         self.set_session_state(id, SessionState::Closed)?;
         let session = self.sessions.remove(&id).ok_or_else(|| {
             CeError::internal("session.vanished", "session disappeared while closing")
@@ -1492,6 +1625,7 @@ impl Core {
         let _ = self.set_runtime_state(RuntimeState::Stopping);
         self.emit(EventPayload::RuntimeStopping { reason }, None);
 
+        self.routes_stopping(None);
         // Recognitions end first (final transcripts), then analyses, with an
         // explicit Shutdown reason.
         self.pipelines_teardown_begin(None);
@@ -1509,11 +1643,15 @@ impl Core {
         .await;
         self.stop_all_translations(None, TranslationEndReason::Shutdown, deadline)
             .await;
+        self.stop_conversations(None, ce_core::conversation::ConversationEndReason::Shutdown);
+        self.routes_ended(None);
         self.stop_all_speech_outputs(None, ce_core::delivery::OutputEndReason::Shutdown, deadline)
             .await;
         self.stop_analyses(None, ce_core::intel::AnalysisEndReason::Shutdown, deadline)
             .await;
         self.pipelines_teardown_end(None);
+        self.memory_shutdown();
+        self.modality_shutdown();
         let open: Vec<SessionId> = self.sessions.keys().copied().collect();
         let streams_before = self.audio_statuses().len();
         let mut sessions_closed = 0u32;

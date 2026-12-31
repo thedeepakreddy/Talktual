@@ -10,6 +10,25 @@ verified with a scripted synthesizer and the fake audio backend only (no
 real synthesizer, no audio hardware; see
 [delivery.md](docs/architecture/delivery.md) and
 [the Phase 9 verification report](docs/phases/PHASE9_VERIFICATION_REPORT.md)).
+Phase 10 conversation assembly (speakers, segments, turns, overlaps) is
+implemented and verified with synthetic and scripted evidence only (no
+diarization provider; see ADR-0036 and
+[the Phase 10 report](docs/phases/phase-10-report.md)).
+Phase 11 session memory, timeline and REWIND is implemented and verified
+with synthetic events, the fake audio backend and the bridge's scripted
+recognizer only. Memory is in-process (no disk persistence, no audio
+retained; see ADR-0037 and
+[the Phase 11 report](docs/phases/phase-11-report.md)).
+Phase 12 routing, circuits and fallback is implemented and verified with
+scripted and failing test adapters and the bridge's scripted recognizer
+only. It is off without a `RoutePolicy`, and every threshold comes from
+the host (see ADR-0038 and
+[the Phase 12 report](docs/phases/phase-12-report.md)).
+Phase 13 modalities, devices, permissions and captions is implemented and
+verified with synthetic inputs, the fake audio backend and the scripted
+recognizer only. It is off without a `ModalityPolicy`; no OCR capability
+ships and the engine never receives pixels (see ADR-0039 and
+[the Phase 13 report](docs/phases/phase-13-report.md)).
 See the
 [Phase 1](docs/phases/phase-1-report.md),
 [Phase 2](docs/phases/phase-2-report.md),
@@ -103,6 +122,78 @@ Phase 9 adds `ce-delivery` and a runtime speech-output stage (see
 * the only shipped synthesizer is scripted (test tones, not speech);
   a real TTS engine is blocked pending approval.
 
+Phase 10 adds `ce-conversation` and an inline conversation stage in the
+runtime core (see ADR-0036):
+* per session, published transcript revisions become speaker segments,
+  turns (regular, interruption, backchannel) and overlap intervals, each
+  revisioned with the revision it supersedes;
+* speaker evidence is non-biometric only: stream bindings, host or user
+  assertions (`assert_speaker`) and normalized provider labels
+  (`submit_speaker_evidence`). Without evidence a segment stays unknown;
+  labels are session-local hypotheses, never identities;
+* corrections (reassign, merge, split, retire, relabel) are explicit
+  events; all state is bounded and overflow is reported;
+* conversation events carry no text (`Personal` or `Operational`).
+
+Phase 11 adds `ce-memory` and an inline memory stage in the runtime core
+(see ADR-0037):
+* opt-in only: memory records when the session has `Retention` consent,
+  a non-`Ephemeral` retention and an explicit `MemoryPolicy` (purpose,
+  classes, retention, exhaustion behaviour). Otherwise it refuses with a
+  stable code;
+* an append-only journal of the policy's classes (transcript,
+  conversation, semantic, translation, lifecycle), each record sealed
+  with a non-cryptographic fnv1a64 checksum; `Biometric` and `Secret`
+  events are never recorded;
+* a timeline ordered by (event time, journal sequence), transcript
+  revision chains linked to speakers, media references (audio
+  `unavailable: not_retained`), a per-stream clock map (offset, drift,
+  residual, discontinuities);
+* REWIND cursors (final text or as it happened) whose windows report
+  coverage, gaps and sync uncertainty and never fabricate content;
+* bounded records and cursors, retention expiry, quarantine on checksum
+  mismatch, index rebuild, revocation and verified erasure (the engine
+  implements `DataErasure`). Memory lives in the engine process only.
+
+Phase 12 adds `ce-route` and an inline routing stage in the runtime core
+(see ADR-0038):
+* off by default: without a `RoutePolicy` adapter selection, events and
+  errors are those of the earlier phases;
+* a host default and per-session policies that may tighten but never
+  loosen privacy rules and bounds;
+* a deterministic router: privacy, consent, capability, circuit and budget
+  filter (every broken rule is reported); an explicit choice, preference
+  and registration order only order what is left. Load never reorders;
+* a governor that reads existing telemetry only (no CPU, GPU, memory or
+  thermal estimates); stale or missing telemetry never widens admission;
+* engine-wide circuits per adapter and domain, and fallback between
+  workers only before anything was published. All numbers come from the
+  host; the engine has none;
+* route events, status and refusals carry no content (`Operational`);
+  `redact_providers` hides adapter ids in them. Memory does not record
+  them.
+
+Phase 13 adds `ce-modality` and an inline modality stage in the runtime
+core (see ADR-0039):
+* opt-in per session with a `ModalityPolicy` over a closed set (audio,
+  visual frames, OCR, captions); what is not enabled is refused with a
+  typed error, and without a policy nothing changes;
+* audio wraps the Phase 2 path: its permission is derived from `Capture`
+  consent and the platform permission, so revocation stops capture through
+  the existing gate; its devices come from the device catalog under
+  session-scoped ids, without names, with hot-plug and format negotiation;
+* visual frames are references (metadata), never pixels; their permission
+  is reported per side and scope, and both sides must be granted. OCR is a
+  hypothesis about a frame still held, normalized from an adapter's
+  output; no OCR adapter ships (D-08);
+* one envelope for every observation, aligned to the session clock with
+  the Phase 11 clock-map rules (never extrapolated), per-source order with
+  gaps reported and never filled;
+* captions from the session's own transcript revisions and speaker
+  segments, under the user's preferences; health per modality and a
+  capture indicator. Nothing is persisted; memory does not record
+  modality events.
+
 ## 1. Crates and dependency direction
 
 ```
@@ -112,7 +203,29 @@ Phase 9 adds `ce-delivery` and a runtime speech-output stage (see
   SDKs,     │  EventSubscription         │  feature `tracing`: TracingSink
   tests)    └─────────────┬──────────────┘
                           │ re-exports as `contracts`
-                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`
+                          │ re-exports as `audio`, `audio_intel`, `speech`, `semantic`, `translation`, `delivery`, `conversation`, `memory`, `route`, `modality`
+            ┌─────────────▼──────────────┐
+            │ ce-modality (Phase 13)     │  modality policy, derived permissions,
+            │                            │  scoped devices, visual frame refs,
+            │                            │  OCR normalization, captions, health
+            │                            │  (pure; deps: ce-core, ce-memory)
+            └────────────────────────────┘
+            ┌─────────────▼──────────────┐
+            │ ce-route (Phase 12)        │  policy merge, router, governor,
+            │                            │  circuits, retry schedule (pure,
+            │                            │  injected time; deps: ce-core only)
+            └────────────────────────────┘
+            ┌─────────────▼──────────────┐
+            │ ce-memory (Phase 11)       │  journal, timeline index, transcript
+            │                            │  revision store, sync map, REWIND,
+            │                            │  retention, integrity, erasure
+            │                            │  (deps: ce-core, serde_json)
+            └────────────────────────────┘
+            ┌─────────────▼──────────────┐
+            │ ce-conversation (Phase 10) │  speaker attribution, floor (turns),
+            │                            │  overlaps, corrections, evaluation
+            │                            │  (deps: ce-core only)
+            └────────────────────────────┘
             ┌─────────────▼──────────────┐
             │ ce-delivery (Phase 9)      │  synthesizer boundary, scripted synthesizer,
             │                            │  chunk assembler, delivery controller, output
@@ -233,6 +346,20 @@ engine.start_translation(stream, Some(cfg)).await?;     // Phase 6 (needs builde
 engine.start_pipeline(stream, spec).await?;             // Phase 7: validated graph of the stages above
 engine.start_speech_output(writer, None).await?;        // Phase 9 (needs builder.synthesis_adapter; writer from open_playback)
 engine.deliver_speech(stream, request).await?;          // Phase 9: queued, paced, controllable speech
+engine.start_conversation(session, None).await?;        // Phase 10: speakers, turns, overlaps
+engine.assert_speaker(session, assertion).await?;       // Phase 10: who is speaking (not identity)
+engine.start_memory(session, policy).await?;            // Phase 11: needs Retention consent and a non-ephemeral session
+engine.query_timeline(session, query).await?;           // Phase 11: records in (event time, sequence) order
+engine.open_rewind(session, request).await?;            // Phase 11: then step_rewind / seek_rewind / close_rewind
+engine.erase_memory(session).await?;                    // Phase 11: verified erasure (also on revoke and session close)
+engine.set_route_policy(Some(session), Some(policy)).await?; // Phase 12: `None` session = host default; `None` policy clears
+engine.route_status(session).await?;                    // Phase 12: decisions, circuits, counters, telemetry age
+engine.capability_descriptors().await?;                 // Phase 12: what each registered adapter declares
+engine.start_modalities(session, policy).await?;        // Phase 13: opt-in modalities; then modality_status / stop_modalities
+engine.register_modality_source(session, spec).await?;  // Phase 13: a visual or OCR source (scoped id, no names)
+engine.report_modality_permission(session, r).await?;   // Phase 13: visual permission per side and scope (audio is derived)
+engine.submit_modality(session, input).await?;          // Phase 13: a frame reference or OCR output; validated and aligned
+engine.negotiate_device_format(session, id, pref, ch).await?; // Phase 13: Phase 2 rules for a scoped device
 engine.execute(Command::…).await?;                      // typed, serializable commands
 engine.shutdown().await?;                               // bounded, reports per module
 ```
@@ -269,4 +396,6 @@ translation revisions, context precedence and privacy · 0030 orchestration
 pipelines and graph validation · 0031 lifecycle epochs and stale-output
 rejection · 0032 timeline, causality and latency · 0033 control-plane
 scheduling fairness · 0034 speech delivery architecture · 0035 delivery
-policy and revocation.
+policy and revocation · 0036 conversation assembly · 0037 communication
+memory and REWIND · 0038 routing and resilience · 0039 modalities, devices,
+permissions and captions.

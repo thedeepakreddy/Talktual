@@ -43,6 +43,17 @@ reports (and that a permissive policy still hides secrets).
 * `DataErasure` is the deletion interface any future component that retains
   personal, content or biometric data must implement.
 
+**Phase 11 enforces a retention gate** (ADR-0037): session memory records
+only with the session's `retention` consent granted, a non-`ephemeral`
+session retention and an explicit memory policy whose retention does not
+outlast the session's. It never records `biometric` or `secret` events or
+audio, and keeps everything in the engine process. Withdrawing `retention`
+consent stops recording and erases the memory at once; `session` retention
+erases it when the session closes; `bounded` retention expires records.
+The engine implements `DataErasure` for session scope with a verified
+report; subject-scope erasure is refused because memory does not link
+records to subjects.
+
 **Phase 2 enforces a capture gate** (ADR-0013): audio capture requires the
 session's `capture` consent (optionally not older than
 `audio.consent_max_age_ms`) **and** platform permission. It is checked

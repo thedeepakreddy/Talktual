@@ -4,6 +4,12 @@ Status: **complete for the approved scope, with blocked items B-1 and B-2**
 (see `PHASE9_HANDOFF.md`). Verified uncommitted; the owner then approved
 committing and pushing to `main`.
 
+> **Superseded in part by the audit (2026-12-26).** This report records
+> the state that was pushed as `95e2840`. The audit (`PHASE9_AUDIT.md`)
+> found and fixed four defects (F9-1 to F9-4). Its §5 has the
+> verification of the fixed tree. The counts below are those of
+> `95e2840`.
+
 Every claim below comes from a command that was run in this session. Where
 something was not run, the report says so.
 
@@ -100,7 +106,7 @@ Evidence classes:
 * **Stalled driver.** The core-side `give_up_output` path (the driver
   stops answering for longer than `STALL_LIMIT`) has no test. It is
   reachable only if a driver thread hangs, and the driver never calls the
-  provider.
+  provider. *Closed by the audit:* tested since F9-2 (`PHASE9_AUDIT.md`).
 * **Deadlines, interrupts and corrections** are tested at controller
   level (U), not through the engine. The engine passes these controls and
   request fields straight to the same controller.

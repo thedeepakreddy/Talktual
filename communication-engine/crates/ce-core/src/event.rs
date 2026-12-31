@@ -186,6 +186,14 @@ pub enum EventPayload {
     Orchestration(crate::orchestration::OrchestrationEvent),
     /// A speech delivery or playback event (Phase 9). Operational only.
     Delivery(crate::delivery::DeliveryEvent),
+    /// A multi-speaker conversation event (Phase 10).
+    Conversation(crate::conversation::ConversationEvent),
+    /// A communication-memory event (Phase 11). Operational only.
+    Memory(crate::memory::MemoryEvent),
+    /// A routing or resilience event (Phase 12). Operational only.
+    Route(crate::route::RouteEvent),
+    /// A modality, device, permission or caption event (Phase 13).
+    Modality(crate::modality::ModalityEvent),
 }
 
 impl EventPayload {
@@ -214,6 +222,10 @@ impl EventPayload {
             EventPayload::Translation(_) => "translation",
             EventPayload::Orchestration(_) => "orchestration",
             EventPayload::Delivery(_) => "delivery",
+            EventPayload::Conversation(_) => "conversation",
+            EventPayload::Memory(_) => "memory",
+            EventPayload::Route(_) => "route",
+            EventPayload::Modality(_) => "modality",
         }
     }
 
@@ -244,6 +256,10 @@ impl EventPayload {
             EventPayload::Translation(_) => EventTopic::Translation,
             EventPayload::Orchestration(_) => EventTopic::Orchestration,
             EventPayload::Delivery(_) => EventTopic::Delivery,
+            EventPayload::Conversation(_) => EventTopic::Conversation,
+            EventPayload::Memory(_) => EventTopic::Memory,
+            EventPayload::Route(_) => EventTopic::Route,
+            EventPayload::Modality(_) => EventTopic::Modality,
         }
     }
 }
@@ -278,6 +294,14 @@ pub enum EventTopic {
     Orchestration,
     /// Speech delivery and playback (Phase 9).
     Delivery,
+    /// Speakers, turns and overlaps (Phase 10).
+    Conversation,
+    /// Communication memory and REWIND (Phase 11).
+    Memory,
+    /// Route decisions, circuits and fallbacks (Phase 12).
+    Route,
+    /// Modalities, devices, permissions and captions (Phase 13).
+    Modality,
 }
 
 /// The envelope every event travels in.

@@ -651,11 +651,14 @@ impl Driver {
                     change,
                 });
             }
-            for (scope, cause) in revocations {
-                self.controller.revoke(scope, cause, now);
-            }
             for r in requests {
                 self.handle(r, now);
+            }
+            // After the requests: a request authorized before a withdrawal
+            // can wait here with the revocation that covers it, and must
+            // not outlive it (fail closed; audit F9-3).
+            for (scope, cause) in revocations {
+                self.controller.revoke(scope, cause, now);
             }
             self.pump_synthesis(now);
             if let Err(e) = self.controller.tick(now, self.port.as_mut()) {

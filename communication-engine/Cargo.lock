@@ -58,6 +58,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "ce-api"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "ce-testkit",
+ "communication-engine",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ce-audio"
 version = "0.1.0"
 dependencies = [
@@ -75,6 +88,15 @@ dependencies = [
  "ce-audio",
  "ce-core",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "ce-conversation"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "serde_json",
  "uuid",
 ]
 
@@ -100,12 +122,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-memory"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "ce-modality"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "ce-memory",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "ce-orchestrate"
 version = "0.1.0"
 dependencies = [
  "ce-audio-intel",
  "ce-core",
  "ce-translate",
+ "uuid",
+]
+
+[[package]]
+name = "ce-route"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
  "uuid",
 ]
 
@@ -188,9 +237,13 @@ version = "0.1.0"
 dependencies = [
  "ce-audio",
  "ce-audio-intel",
+ "ce-conversation",
  "ce-core",
  "ce-delivery",
+ "ce-memory",
+ "ce-modality",
  "ce-orchestrate",
+ "ce-route",
  "ce-semantic",
  "ce-speech",
  "ce-testkit",

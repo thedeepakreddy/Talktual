@@ -936,3 +936,41 @@ fn exactly_one_terminal_event_per_accepted_delivery_under_random_operations() {
         .count();
     assert_eq!(ended, accepted.len());
 }
+
+#[test]
+fn a_writer_with_earlier_audio_paces_and_completes_from_its_own_position() {
+    // Audit F9-1. A host may play other audio through the writer before it
+    // moves it into a speech output: 3 200 frames written, 1 600 already
+    // played and 1 600 still queued. Speech must queue behind that audio,
+    // stay within the lead, and complete only once its own frames played.
+    let mut r = Rig::new(config());
+    use ce_delivery::OutputPort;
+    r.port.write(vec![0.25; 3_200]).expect("host write");
+    r.dev.play(1_600);
+    let lead = u64::from(RATE) * 120 / 1_000;
+    r.accept(Rig::intake(1, "after the chime")).unwrap();
+    r.synthesize(id(1), "after the chime");
+    let speech = render("after the chime");
+    for _ in 0..10_000 {
+        r.tick();
+        assert!(
+            r.dev.pending_frames() <= lead,
+            "device queue {} exceeds the lead {lead}",
+            r.dev.pending_frames()
+        );
+        if !r.ended(id(1)).is_empty() {
+            break;
+        }
+        r.play(BLOCK as u64);
+    }
+    assert_eq!(r.outcome(id(1)), DeliveryState::Completed);
+    assert_eq!(r.dev.pending_frames(), 0, "completed before it was played");
+    let played = r.dev.played();
+    assert_eq!(&played[3_200..], &speech[..]);
+    match r.ended(id(1))[0] {
+        DeliveryEvent::Ended { played_ms, .. } => {
+            assert_eq!(*played_ms, speech.len() as u64 * 1_000 / u64::from(RATE));
+        }
+        _ => unreachable!(),
+    }
+}

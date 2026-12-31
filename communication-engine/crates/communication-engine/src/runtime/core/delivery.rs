@@ -64,6 +64,8 @@ pub(crate) const MAX_SPEECH_OUTPUTS: usize = 8;
 /// A driver that misses its heartbeat this long is abandoned.
 const STALL_LIMIT: Duration = Duration::from_secs(2);
 const FINISHED_KEPT: usize = 16;
+/// A driver did not answer within the operation timeout.
+const REPLY_TIMED_OUT: &str = "delivery.reply_timed_out";
 
 struct Running {
     handle: OutputHandle,
@@ -73,6 +75,12 @@ struct Running {
     /// The last status the core obtained (start, query, control); used
     /// only if the driver has to be abandoned.
     last_status: SpeechOutputStatus,
+    /// Deliveries whose `Accepted` was published and whose `Ended` was
+    /// not, with the last played time seen (ms). If the driver has to be
+    /// abandoned, the core ends them on its behalf, so every accepted
+    /// delivery still gets exactly one terminal event (audit F9-2).
+    /// Bounded by the output's `max_queued` plus the current one.
+    live: BTreeMap<DeliveryId, u64>,
 }
 
 /// Speech-output bookkeeping owned by the core.
@@ -390,6 +398,7 @@ impl Core {
                     generation,
                     remote,
                     last_status: placeholder,
+                    live: BTreeMap::new(),
                 },
             );
         }
@@ -422,7 +431,7 @@ impl Core {
                 () = tokio::time::sleep_until(deadline) => {
                     return Err(CeError::new(
                         ErrorCategory::Timeout,
-                        "delivery.reply_timed_out",
+                        REPLY_TIMED_OUT,
                         "the speech output did not answer in time",
                     ));
                 }
@@ -561,8 +570,23 @@ impl Core {
             deadline_ms,
             references_profile,
         };
+        let delivery = intake.delivery;
         let rx = self.running_output(id)?.handle.deliver(intake, policy)?;
-        match self.await_output(rx).await? {
+        let reply = match self.await_output(rx).await {
+            Ok(reply) => reply,
+            Err(e) => {
+                // The host is told the request failed, so it must never
+                // play: if the driver accepts it later, it is cancelled
+                // right after (requests are handled in order; audit F9-3).
+                if e.code() == REPLY_TIMED_OUT {
+                    if let Ok(r) = self.running_output(id) {
+                        let _ = r.handle.control(DeliveryControl::Cancel { delivery });
+                    }
+                }
+                return Err(e);
+            }
+        };
+        match reply {
             Ok(receipt) => {
                 Metrics::inc(&self.metrics.deliveries_accepted, 1);
                 Ok(CommandOutcome::DeliveryAccepted { receipt })
@@ -657,14 +681,32 @@ impl Core {
                 return;
             }
         }
-        let Some(session) = self
+        let Some(running) = self
             .delivery
-            .as_ref()
-            .and_then(|s| s.running.get(&stream))
-            .map(|r| r.session)
+            .as_mut()
+            .and_then(|s| s.running.get_mut(&stream))
         else {
             return;
         };
+        let session = running.session;
+        match &signal {
+            DeliveryEvent::Accepted { delivery, .. } => {
+                running.live.insert(*delivery, 0);
+            }
+            DeliveryEvent::PlaybackProgress {
+                delivery,
+                played_ms,
+                ..
+            } => {
+                if let Some(p) = running.live.get_mut(delivery) {
+                    *p = (*p).max(*played_ms);
+                }
+            }
+            DeliveryEvent::Ended { delivery, .. } => {
+                running.live.remove(delivery);
+            }
+            _ => {}
+        }
         if let DeliveryEvent::OutputEnded { reason, status, .. } = &signal {
             let (reason, status) = (*reason, (**status).clone());
             if let Some(state) = self.delivery.as_mut() {
@@ -742,11 +784,24 @@ impl Core {
             return;
         };
         r.handle.abandon();
+        let rate = r.handle.format().sample_rate;
+        let known: BTreeMap<DeliveryId, u64> = r
+            .last_status
+            .current
+            .iter()
+            .chain(r.last_status.queued.iter())
+            .map(|d| (d.delivery, d.played_frames * 1_000 / u64::from(rate.max(1))))
+            .collect();
         let mut status = r.last_status;
         status.ended = Some(OutputEndReason::Failed);
         status.current = None;
         status.queued.clear();
         let session = r.session;
+        let live: Vec<(DeliveryId, u64)> = r
+            .live
+            .iter()
+            .map(|(d, p)| (*d, (*p).max(known.get(d).copied().unwrap_or(0))))
+            .collect();
         state.remember(stream, session, status.clone());
         state.abandoned.push(r.handle);
         Metrics::inc(&self.metrics.speech_output_failures, 1);
@@ -756,8 +811,33 @@ impl Core {
             "delivery.output_stalled"
         };
         self.log(Observation::log(Level::Warn, code).field("stream", stream));
-        // The driver sends nothing more: publish the end on its behalf.
-        // `status` is the last one the core obtained and may be stale.
+        // The driver sends nothing more: end its live deliveries and the
+        // output on its behalf (each delivery still ends exactly once).
+        // Played times are the last the core saw; `status` is the last one
+        // the core obtained and may be stale.
+        let error = CeError::internal(codes::INTERNAL, "the speech output stopped responding")
+            .with_context(
+                "cause",
+                if timed_out {
+                    "stop_timed_out"
+                } else {
+                    "stalled"
+                },
+            )
+            .report(&ce_core::privacy::RedactionPolicy::DEFAULT);
+        for (delivery, played_ms) in live {
+            self.emit(
+                EventPayload::Delivery(DeliveryEvent::Ended {
+                    stream,
+                    delivery,
+                    outcome: ce_core::delivery::DeliveryState::Failed,
+                    played_ms,
+                    residual_ms: 0,
+                    error: Some(error.clone()),
+                }),
+                Some(session),
+            );
+        }
         self.emit(
             EventPayload::Delivery(DeliveryEvent::OutputEnded {
                 stream,

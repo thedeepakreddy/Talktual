@@ -38,6 +38,10 @@ host: deliver_speech(text, CreationResult) ─► runtime core
   starts only after the previous one completed or ended. An interrupting
   request or a correction goes first.
 * **Completion** is declared only when the device has played every frame.
+* **Stream positions.** The output starts where the stream is. Audio the
+  host wrote on it before handing the writer over plays first. It is not
+  the output's: pacing and completion count from where it ends, and it is
+  not in `frames_played`.
 * **Pacing and residual.** At most `lead_ms` (default 120) of audio is
   handed to the device ahead of playback. Pause, interrupt, cancel and
   revocation therefore leave at most `lead_ms` plus one block playing
@@ -68,7 +72,13 @@ host: deliver_speech(text, CreationResult) ─► runtime core
   the output. CE never restarts or replays.
 * **Lifecycle.** Session close and shutdown stop outputs after
   translations and before streams close; live deliveries are cancelled.
-  A stalled driver is abandoned by housekeeping.
+  A stalled driver is abandoned by housekeeping. Its accepted deliveries
+  then end `failed` (`delivery.internal`), before `OutputEnded`, so every
+  accepted delivery still ends exactly once.
+* **Intake.** `deliver_speech` waits up to `audio.operation_timeout_ms`
+  for the driver to accept. When it answers `delivery.reply_timed_out`,
+  the request is cancelled. It may still appear as `accepted` and then
+  `ended { cancelled }`, but it never plays.
 
 ## Policy (fail closed)
 
@@ -87,6 +97,8 @@ host: deliver_speech(text, CreationResult) ─► runtime core
   deliveries at once; withdrawing `remote_processing` revokes everything
   on outputs with a remote synthesizer. The authorizer is re-checked every
   250 ms. Re-granting never resumes revoked work.
+* A revocation also covers a request that reached the driver together
+  with it, because the driver applies it after that batch's requests.
 
 ## Privacy
 
@@ -105,7 +117,7 @@ let engine = Engine::builder()
 let writer = engine.open_playback(session, StreamRequest::playback()).await?;
 let stream = writer.info().id;
 engine.start_audio(stream).await?;
-engine.start_speech_output(writer, None).await?; // the writer is handed back on refusal
+engine.start_speech_output(writer, None).await?; // the writer is handed back on refusal, `queue.saturated` included
 let receipt = engine.deliver_speech(stream, request).await?;
 engine.control_delivery(stream, DeliveryControl::Pause).await?;
 engine.stop_speech_output(stream).await?;

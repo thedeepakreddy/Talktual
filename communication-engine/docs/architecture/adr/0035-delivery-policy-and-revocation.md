@@ -65,3 +65,11 @@ or play a correction twice.
   denies as `restricted`.
 * The revocation latency at the device is bounded by `lead_ms`, not zero.
   This is documented and measured.
+
+## Amendment (Phase 9 audit, 2026-12-26; see `PHASE9_AUDIT.md`)
+
+* **Revocation order (F9-3).** The driver applies a batch's revocations
+  after the batch's new requests. A request authorized just before a
+  withdrawal can reach the driver together with the revocation, and it is
+  then revoked, not played. A request whose acceptance timed out is
+  cancelled for the same reason.

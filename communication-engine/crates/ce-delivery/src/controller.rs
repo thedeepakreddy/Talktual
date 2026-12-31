@@ -166,6 +166,10 @@ pub struct DeliveryController {
     utterances: BTreeMap<String, UtteranceState>,
     utterance_order: VecDeque<String>,
     recent_ended: VecDeque<(DeliveryId, DeliveryState)>,
+    /// Stream position (frames) at which this output's audio begins: what
+    /// was queued on the stream before the output took it over. Read once,
+    /// at the first tick.
+    origin: Option<u64>,
     written: u64,
     played: u64,
     next_job: u64,
@@ -216,6 +220,7 @@ impl DeliveryController {
             utterances: BTreeMap::new(),
             utterance_order: VecDeque::new(),
             recent_ended: VecDeque::new(),
+            origin: None,
             written: 0,
             played: 0,
             next_job: 0,
@@ -1114,8 +1119,16 @@ impl DeliveryController {
             return Ok(());
         }
         let progress = port.progress();
+        // Positions are stream positions: audio the host queued before the
+        // output took the stream over plays first and is not ours (audit
+        // F9-1). Nothing is written before the first tick.
+        let origin = *self.origin.get_or_insert_with(|| {
+            let queued = port.written_frames();
+            self.written = queued;
+            queued
+        });
         self.played = progress.played_frames.max(self.played);
-        self.counters.frames_played = self.played;
+        self.counters.frames_played = self.played.saturating_sub(origin);
         self.check_deadlines(now);
         self.check_synthesis_timeout(now);
         // Bounded: each iteration completes or starts one delivery.

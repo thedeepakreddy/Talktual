@@ -34,13 +34,13 @@
    "source_language": "en",
    "target_language": "es",
    "source": "Where is the bathroom, please?",
-   "target": "¿Dónde está la estación de tren?",
+   "target": "¿Dónde está el baño, por favor?",
    "provenance": "par-enes-dev-01"
   },
   {
    "source_language": "es",
    "target_language": "en",
-   "source": "¿Dónde está la estación de tren?",
+   "source": "¿Dónde está el baño, por favor?",
    "target": "Where is the bathroom, please?",
    "provenance": "par-esen-dev-01"
   },
@@ -62,13 +62,13 @@
    "source_language": "en",
    "target_language": "es",
    "source": "I lost my phone on the train this morning",
-   "target": "Perdí mi cartera en el autobús esta mañana",
+   "target": "Perdí mi teléfono en el tren esta mañana",
    "provenance": "par-enes-dev-02"
   },
   {
    "source_language": "es",
    "target_language": "en",
-   "source": "Perdí mi cartera en el autobús esta mañana",
+   "source": "Perdí mi teléfono en el tren esta mañana",
    "target": "I lost my phone on the train this morning",
    "provenance": "par-esen-dev-02"
   },
@@ -118,13 +118,13 @@
    "source_language": "en",
    "target_language": "es",
    "source": "We are going to the museum after lunch",
-   "target": "Vamos al mercado después de comer",
+   "target": "Vamos al museo después de comer",
    "provenance": "par-enes-dev-04"
   },
   {
    "source_language": "es",
    "target_language": "en",
-   "source": "Vamos al mercado después de comer",
+   "source": "Vamos al museo después de comer",
    "target": "We are going to the museum after lunch",
    "provenance": "par-esen-dev-04"
   },

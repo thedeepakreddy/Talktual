@@ -98,6 +98,37 @@ impl std::fmt::Debug for AudioState {
 }
 
 impl AudioState {
+    /// The delivered sample rate of a stream (Phase 11 clock maps).
+    pub(super) fn sample_rate(&self, stream: AudioStreamId) -> Option<u32> {
+        self.streams
+            .get(&stream)
+            .map(|s| s.info.format.delivered.sample_rate)
+    }
+
+    /// The last device catalog, if any enumeration succeeded (Phase 13).
+    pub(super) fn catalog(&self) -> Option<&DeviceCatalog> {
+        self.catalog.as_ref()
+    }
+
+    /// The platform capture permission last read (Phase 13).
+    pub(super) fn permission(&self) -> PlatformPermission {
+        self.permission
+    }
+
+    /// States of the session's capture streams that are not closed
+    /// (Phase 13).
+    pub(super) fn capture_states(&self, session: SessionId) -> Vec<AudioStreamState> {
+        self.streams
+            .values()
+            .filter(|s| {
+                s.info.session_id == session
+                    && s.info.direction == AudioDirection::Capture
+                    && s.state != AudioStreamState::Closed
+            })
+            .map(|s| s.state)
+            .collect()
+    }
+
     pub(crate) fn new(
         backend: Arc<dyn AudioBackend>,
         signal_tx: mpsc::Sender<AudioSignal>,
@@ -292,7 +323,7 @@ impl Core {
         );
     }
 
-    fn capture_authorization(&self, session: SessionId) -> CaptureAuthorization {
+    pub(super) fn capture_authorization(&self, session: SessionId) -> CaptureAuthorization {
         let permission = self
             .audio
             .as_ref()
@@ -746,6 +777,10 @@ impl Core {
             self.enforce_capture_authorization();
             self.process_deferred_audio().await;
         }
+        // Phase 13: the audio modality's permission follows `Capture`.
+        if purpose == ConsentPurpose::Capture {
+            self.modality_consent_changed(session_id);
+        }
         // Phase 9: withdrawn voice-profile or remote-processing consent
         // revokes queued and current speech deliveries it covered.
         if matches!(
@@ -753,6 +788,10 @@ impl Core {
             ConsentPurpose::VoiceProfile | ConsentPurpose::RemoteProcessing
         ) {
             self.enforce_delivery_consent(session_id);
+        }
+        // Phase 11: withdrawn retention consent erases the memory at once.
+        if purpose == ConsentPurpose::Retention {
+            self.memory_consent_changed(session_id, state);
         }
         Ok(CommandOutcome::ConsentUpdated { session: info })
     }

@@ -40,7 +40,29 @@ timeline and deadline findings, ids and counts only),
 acceptance and rejection, synthesis start, chunk rejections and gaps,
 playback start, progress, pause, resume, starvation, route changes,
 policy revocation, and exactly one `ended` per accepted delivery; never
-text or audio) and `Module(ModuleEvent)`.
+text or audio), `Conversation(ConversationEvent)` (Phase 10, topic
+`Conversation`, see ADR-0036; tag `conversation_event`; `Personal` for
+speakers, segments, turns, overlaps and corrections, `Operational` for
+started, limit reached, reset and stopped; never text; each names the
+transcript event that caused it), `Memory(MemoryEvent)` (Phase 11,
+topic `Memory`, see ADR-0037; tag `memory_event`; always `Operational`:
+started (generation, classes, retention, policy fingerprint), limit
+reached, expired (a count), quarantined (a journal sequence and the
+failure), stopped (reason and counters) and erased (reason and the
+erasure report); never content, and memory never records its own
+events), `Route(RouteEvent)` (Phase 12, topic `Route`, see ADR-0038; tag
+`route_event`; always `Operational`: decided (or refused), fallback used,
+circuit changed, saturated, recovered, rejected and exactly one outcome
+per execution that reached an adapter; never content; adapter ids are
+replaced by `adapter-<index>` under `redact_providers`; published only
+while a route policy applies, and not recorded by memory),
+`Modality(ModalityEvent)` (Phase 13, topic `Modality`, see ADR-0039;
+published only for a session whose host started modalities: started,
+observation, gap, permission changed, device changed, source changed,
+capturing (the capture indicator), health and stopped. Observations
+carrying OCR text or captions are `Content`; frame references and
+everything else are `Operational`. No device names, keys or pixels;
+session-only and not recorded by memory) and `Module(ModuleEvent)`.
 
 **Phase 7 ordering notes**:
 * Stage events of a stream's current worker are published in that

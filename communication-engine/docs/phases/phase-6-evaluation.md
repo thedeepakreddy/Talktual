@@ -206,3 +206,26 @@ micro-measurement, whose sample size supports them.
 3. Screens are heuristic (negation cues, digits, question marks).
 4. Performance numbers are engine overhead on a cloud container, not a
    device.
+
+## Correction (2026-12-27): three English–Spanish dev pairs
+
+The 2026-12 connection review (finding 1, `connection-1-10-report.md`)
+found that three en↔es dev pairs had Spanish with a different meaning:
+"Where is the bathroom, please?" was paired with "¿Dónde está la
+estación de tren?" (train station), "I lost my phone on the train this
+morning" with "Perdí mi cartera en el autobús esta mañana" (wallet, bus),
+and "We are going to the museum after lunch" with "Vamos al mercado
+después de comer" (market). The cause: the general items are aligned by
+index from `fixtures/language/lid_corpus.json`, and its Spanish items
+`es-dev-01`, `es-dev-02` and `es-dev-04` were written with other
+meanings. That file only tests language identification, where meaning
+does not count, so it is unchanged.
+
+The Spanish of `par-enes-dev-01/02/04` and `par-esen-dev-01/02/04` in
+`corpus.json` and `memory.json` now says "¿Dónde está el baño, por
+favor?", "Perdí mi teléfono en el tren esta mañana" and "Vamos al museo
+después de comer". Only the `dev` split changed. Rerun of both commands
+above on the corrected files: every `test` table is identical to the one
+recorded here, and the memory is still exact on every dev item (by
+construction). The memory used to give these three wrong answers to
+those English sentences, and the reverse; it now gives the right ones.

@@ -240,6 +240,188 @@ pub enum Command {
     /// List registered synthesizer adapters without loading any model
     /// (Phase 9).
     ListSynthesizers,
+    /// Start assembling the session's conversation (Phase 10).
+    StartConversation {
+        /// Session.
+        session_id: SessionId,
+        /// Configuration (defaults when absent).
+        config: Option<crate::conversation::ConversationConfig>,
+    },
+    /// Stop the session's conversation (Phase 10).
+    StopConversation {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Clear the session's conversation state; ids keep increasing
+    /// (Phase 10).
+    ResetConversation {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Report the session's conversation (Phase 10).
+    QueryConversation {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Assert who is speaking (Phase 10).
+    AssertSpeaker {
+        /// Session.
+        session_id: SessionId,
+        /// Assertion.
+        assertion: crate::conversation::SpeakerAssertion,
+    },
+    /// Submit normalized provider speaker evidence (Phase 10).
+    SubmitSpeakerEvidence {
+        /// Session.
+        session_id: SessionId,
+        /// Evidence.
+        evidence: Box<crate::conversation::ProviderEvidence>,
+    },
+    /// Correct the session's conversation (Phase 10).
+    CorrectConversation {
+        /// Session.
+        session_id: SessionId,
+        /// Correction.
+        correction: crate::conversation::ConversationCorrection,
+    },
+    /// Start recording the session's communication memory (Phase 11). Needs
+    /// granted `Retention` consent and a finite session retention.
+    StartMemory {
+        /// Session.
+        session_id: SessionId,
+        /// Policy (no default: the host states purpose, classes, retention
+        /// and what happens when the journal is full).
+        policy: Box<crate::memory::MemoryPolicy>,
+    },
+    /// Stop recording; what was recorded stays retrievable (Phase 11).
+    StopMemory {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Report the session's memory (Phase 11).
+    QueryMemory {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Read the session's timeline (Phase 11).
+    QueryTimeline {
+        /// Session.
+        session_id: SessionId,
+        /// Query.
+        query: Box<crate::memory::TimelineQuery>,
+    },
+    /// Open a REWIND cursor (Phase 11).
+    OpenRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Request.
+        request: crate::memory::RewindRequest,
+    },
+    /// Move a REWIND cursor (Phase 11).
+    SeekRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Cursor.
+        cursor: crate::memory::CursorId,
+        /// New position.
+        position: crate::time::MonotonicTime,
+    },
+    /// Advance a REWIND cursor by one window (Phase 11).
+    StepRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Cursor.
+        cursor: crate::memory::CursorId,
+        /// Window.
+        step: crate::memory::StepRequest,
+    },
+    /// Close a REWIND cursor (Phase 11).
+    CloseRewind {
+        /// Session.
+        session_id: SessionId,
+        /// Cursor.
+        cursor: crate::memory::CursorId,
+    },
+    /// Stop and erase the session's memory (Phase 11).
+    EraseMemory {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Set or clear a route policy (Phase 12).
+    SetRoutePolicy {
+        /// Session (`None`: the host default for every session).
+        session_id: Option<SessionId>,
+        /// Policy (`None`: clear it).
+        policy: Option<Box<crate::route::RoutePolicy>>,
+    },
+    /// Report a session's routing (Phase 12).
+    QueryRoutes {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// List the capability descriptors of every registered adapter without
+    /// loading any model (Phase 12).
+    ListRouteCapabilities,
+    /// Start the session's modalities under an explicit policy (Phase 13).
+    StartModalities {
+        /// Session.
+        session_id: SessionId,
+        /// Policy.
+        policy: Box<crate::modality::ModalityPolicy>,
+    },
+    /// Stop the session's modalities (Phase 13).
+    StopModalities {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Report the session's modalities (Phase 13).
+    QueryModalities {
+        /// Session.
+        session_id: SessionId,
+    },
+    /// Register a visual or OCR source (Phase 13).
+    RegisterModalitySource {
+        /// Session.
+        session_id: SessionId,
+        /// What it is.
+        source: Box<crate::modality::SourceSpec>,
+    },
+    /// Report a source's lifecycle (Phase 13).
+    SetModalitySourceState {
+        /// Session.
+        session_id: SessionId,
+        /// Source.
+        source: crate::modality::SourceId,
+        /// State.
+        state: crate::modality::SourceState,
+    },
+    /// Report a permission of a modality that captures, other than audio
+    /// (Phase 13).
+    ReportModalityPermission {
+        /// Session.
+        session_id: SessionId,
+        /// Report.
+        report: crate::modality::PermissionReport,
+    },
+    /// Submit one input from a registered source (Phase 13).
+    SubmitModality {
+        /// Session.
+        session_id: SessionId,
+        /// Input.
+        input: Box<crate::modality::ModalityInput>,
+    },
+    /// Negotiate a capture format for a device in the session's view
+    /// (Phase 13; the Phase 2 negotiation).
+    NegotiateDeviceFormat {
+        /// Session.
+        session_id: SessionId,
+        /// Device.
+        device: crate::modality::ScopedDeviceId,
+        /// Preference.
+        preference: crate::audio::FormatPreference,
+        /// Channel handling.
+        channel_mode: crate::audio::ChannelMode,
+    },
 }
 
 impl Command {
@@ -287,6 +469,33 @@ impl Command {
             Command::QuerySpeechOutput { .. } => "query_speech_output",
             Command::StopSpeechOutput { .. } => "stop_speech_output",
             Command::ListSynthesizers => "list_synthesizers",
+            Command::StartConversation { .. } => "start_conversation",
+            Command::StopConversation { .. } => "stop_conversation",
+            Command::ResetConversation { .. } => "reset_conversation",
+            Command::QueryConversation { .. } => "query_conversation",
+            Command::AssertSpeaker { .. } => "assert_speaker",
+            Command::SubmitSpeakerEvidence { .. } => "submit_speaker_evidence",
+            Command::CorrectConversation { .. } => "correct_conversation",
+            Command::StartMemory { .. } => "start_memory",
+            Command::StopMemory { .. } => "stop_memory",
+            Command::QueryMemory { .. } => "query_memory",
+            Command::QueryTimeline { .. } => "query_timeline",
+            Command::OpenRewind { .. } => "open_rewind",
+            Command::SeekRewind { .. } => "seek_rewind",
+            Command::StepRewind { .. } => "step_rewind",
+            Command::CloseRewind { .. } => "close_rewind",
+            Command::EraseMemory { .. } => "erase_memory",
+            Command::SetRoutePolicy { .. } => "set_route_policy",
+            Command::QueryRoutes { .. } => "query_routes",
+            Command::ListRouteCapabilities => "list_route_capabilities",
+            Command::StartModalities { .. } => "start_modalities",
+            Command::StopModalities { .. } => "stop_modalities",
+            Command::QueryModalities { .. } => "query_modalities",
+            Command::RegisterModalitySource { .. } => "register_modality_source",
+            Command::SetModalitySourceState { .. } => "set_modality_source_state",
+            Command::ReportModalityPermission { .. } => "report_modality_permission",
+            Command::SubmitModality { .. } => "submit_modality",
+            Command::NegotiateDeviceFormat { .. } => "negotiate_device_format",
         }
     }
 
@@ -315,6 +524,22 @@ impl Command {
                 spec: Some(spec), ..
             } => spec.validate(),
             Command::DeliverSpeech { request, .. } => request.validate(),
+            Command::StartConversation {
+                config: Some(config),
+                ..
+            } => config.validate(),
+            Command::SubmitSpeakerEvidence { evidence, .. } => evidence.validate(),
+            Command::StartMemory { policy, .. } => policy.validate(),
+            Command::SetRoutePolicy {
+                policy: Some(policy),
+                ..
+            } => policy.validate(),
+            Command::StartModalities { policy, .. } => policy.validate(),
+            Command::RegisterModalitySource { source, .. } => match &source.capabilities {
+                Some(c) => c.validate(),
+                None => Ok(()),
+            },
+            Command::SetModalitySourceState { state, .. } => state.validate(),
             Command::ConfirmObservation { observation, .. }
                 if observation.0.is_empty() || observation.0.len() > 128 =>
             {
@@ -455,6 +680,36 @@ pub enum CommandOutcome {
     Synthesizers {
         /// Capabilities.
         adapters: Vec<crate::delivery::SynthesisCapabilities>,
+    },
+    /// Conversation status (Phase 10).
+    Conversation {
+        /// Status.
+        status: Box<crate::conversation::ConversationStatus>,
+    },
+    /// Result of a memory command (Phase 11).
+    Memory {
+        /// Result.
+        result: Box<crate::memory::MemoryOutcome>,
+    },
+    /// The route policy now in force (Phase 12).
+    RoutePolicy {
+        /// Policy (`None`: routing is off).
+        policy: Option<Box<crate::route::RoutePolicy>>,
+    },
+    /// A session's routing (Phase 12).
+    Routes {
+        /// Status.
+        status: Box<crate::route::RouteStatus>,
+    },
+    /// Capability descriptors (Phase 12).
+    RouteCapabilities {
+        /// Descriptors.
+        descriptors: Vec<crate::route::CapabilityDescriptor>,
+    },
+    /// Result of a modality command (Phase 13).
+    Modality {
+        /// Result.
+        result: Box<crate::modality::ModalityOutcome>,
     },
 }
 

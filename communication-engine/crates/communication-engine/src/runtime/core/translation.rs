@@ -30,6 +30,7 @@ use ce_core::error::{CeError, ErrorCategory};
 use ce_core::event::EventPayload;
 use ce_core::ids::{AudioStreamId, SessionId};
 use ce_core::observability::{Level, Observation};
+use ce_core::route::RouteDomain;
 use ce_core::semantic::{Locality, SemanticObservation};
 use ce_core::speech::TranscriptRevision;
 use ce_core::translation::{
@@ -45,6 +46,7 @@ use tokio::time::Instant;
 
 use super::Core;
 use super::pipeline::{Tagged, tagged_sender, translation_end};
+use super::route::Observed;
 use crate::runtime::metrics::Metrics;
 use ce_core::orchestration::{StageEnd, StageKind};
 
@@ -160,6 +162,10 @@ impl Core {
         &self,
         cfg: &TranslationConfig,
     ) -> CeResult<Vec<(Arc<dyn TranslationFactory>, TranslationCapabilities)>> {
+        // Phase 12: under a route policy the router chooses.
+        if let Some(routed) = self.routed_translators(cfg) {
+            return routed;
+        }
         let all: Vec<(Arc<dyn TranslationFactory>, TranslationCapabilities)> = self
             .translation_providers
             .adapters
@@ -214,6 +220,9 @@ impl Core {
         id: AudioStreamId,
         config: Option<TranslationConfig>,
     ) -> CeResult<CommandOutcome> {
+        if let Some(routed) = self.route_translation(id, config.as_ref()) {
+            return routed;
+        }
         let cfg = config.unwrap_or_else(|| self.config.translation.translation.clone());
         cfg.validate()?;
         self.admit_worker_start(StageKind::Translation)?;
@@ -323,6 +332,7 @@ impl Core {
     /// Stop translating; queued inputs are discarded and results of
     /// unfinished utterances withdrawn. Waits (bounded).
     pub(super) async fn stop_translation(&mut self, id: AudioStreamId) -> CeResult<CommandOutcome> {
+        self.route_stopping(RouteDomain::Translation, id);
         {
             let state = self.translation_mut()?;
             match state.running.get(&id) {
@@ -444,8 +454,10 @@ impl Core {
                 }
                 let findings = self.observe_translation(&event);
                 let class = event.data_class();
-                self.emit_classified(EventPayload::Translation(event), class, session);
+                let observed = Observed::translation(&event);
+                let id = self.emit_classified(EventPayload::Translation(event), class, session);
                 self.report_findings(stream, findings);
+                self.route_observed(RouteDomain::Translation, stream, generation, observed, id);
             }
             TranslationSignal::Ended { stream, status } => {
                 let Some(state) = self.translation.as_mut() else {
@@ -465,6 +477,12 @@ impl Core {
                             .field("reason", format!("{reason:?}")),
                     );
                     self.note_stage_end(StageKind::Translation, stream, generation, end, false);
+                    self.route_worker_ended(
+                        RouteDomain::Translation,
+                        stream,
+                        generation,
+                        reason.into(),
+                    );
                 }
             }
         }
@@ -515,6 +533,12 @@ impl Core {
             generation,
             StageEnd::Stalled,
             false,
+        );
+        self.route_worker_given_up(
+            RouteDomain::Translation,
+            stream,
+            generation,
+            "translation.stalled",
         );
     }
 

@@ -342,6 +342,7 @@ pub struct PlaybackWriter {
     queue: Arc<PlaybackQueue>,
     shared: Arc<StreamShared>,
     next_seq: u64,
+    written_frames: u64,
 }
 
 impl PlaybackWriter {
@@ -355,6 +356,7 @@ impl PlaybackWriter {
             queue,
             shared,
             next_seq: 0,
+            written_frames: 0,
         }
     }
 
@@ -376,6 +378,19 @@ impl PlaybackWriter {
             silence_frames: self.shared.silence_frames.load(Relaxed),
             underrun_frames: self.shared.underrun_frames.load(Relaxed),
         }
+    }
+
+    /// Frames this writer queued since the stream was created (the
+    /// stream's only writer). `written_frames() − progress().played_frames`
+    /// is what is queued but not yet played, whoever wrote it.
+    pub fn written_frames(&self) -> u64 {
+        self.written_frames
+    }
+
+    fn count(&mut self, samples: usize) {
+        let ch = usize::from(self.info.format.delivered.channels.max(1));
+        self.next_seq += 1;
+        self.written_frames += (samples / ch) as u64;
     }
 
     /// Whether the stream still accepts data (not closed, revoked,
@@ -418,12 +433,13 @@ impl PlaybackWriter {
     /// Returns the write's sequence number.
     pub async fn write(&mut self, samples: Vec<f32>) -> Result<u64, CeError> {
         self.validate(&samples)?;
+        let n = samples.len();
         let mut pending = samples;
         loop {
             match self.queue.try_push(self.next_seq, pending) {
                 Err(()) => return Err(self.closed()),
                 Ok(Ok(())) => {
-                    self.next_seq += 1;
+                    self.count(n);
                     return Ok(self.next_seq - 1);
                 }
                 Ok(Err(back)) => {
@@ -437,10 +453,11 @@ impl PlaybackWriter {
     /// Queue samples without waiting; fails with `QueueSaturated` if full.
     pub fn try_write(&mut self, samples: Vec<f32>) -> Result<u64, CeError> {
         self.validate(&samples)?;
+        let n = samples.len();
         match self.queue.try_push(self.next_seq, samples) {
             Err(()) => Err(self.closed()),
             Ok(Ok(())) => {
-                self.next_seq += 1;
+                self.count(n);
                 Ok(self.next_seq - 1)
             }
             Ok(Err(_)) => Err(CeError::new(

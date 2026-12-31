@@ -84,3 +84,18 @@ No synthesis provider exists. Phase 8 ships creation contracts only.
   failure otherwise).
 * Additive public API in `ce-audio` (`progress()`) and `ce-core`
   (contracts, commands, events, latency metrics).
+
+## Amendments (Phase 9 audit, 2026-12-26; see `PHASE9_AUDIT.md`)
+
+* **Pacing positions are stream positions (F9-1).** `played` counts the
+  frames the stream has played since it was created. The driver therefore
+  anchors `written` at `PlaybackWriter::written_frames()` on its first
+  tick. Otherwise audio the host wrote before the handover would break
+  both the lead bound and "completed only when `played ≥ end`".
+* **A stalled driver still ends its deliveries (F9-2).** When housekeeping
+  abandons a driver, the core ends that driver's accepted deliveries as
+  `failed` before `OutputEnded`. The core tracks them from the events it
+  admitted.
+* **Intake timeout (F9-3).** When the wait for acceptance times out, the
+  core cancels the request, so a request the host was told failed never
+  plays.

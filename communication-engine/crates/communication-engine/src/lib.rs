@@ -48,12 +48,20 @@ use std::sync::atomic::Ordering;
 pub use ce_audio as audio;
 use ce_audio::{AudioBackend, CaptureReader, PlaybackWriter, StreamEndpoint};
 pub use ce_audio_intel as audio_intel;
+pub use ce_conversation as conversation;
 pub use ce_core as contracts;
 use ce_core::CeResult;
-use ce_core::audio::{AudioDirection, AudioStreamStatus, DeviceCatalog, StreamRequest};
+use ce_core::audio::{
+    AudioDirection, AudioStreamStatus, ChannelMode, DeviceCatalog, FormatPreference,
+    ResolvedFormat, StreamRequest,
+};
 use ce_core::capability::CapabilityInfo;
 use ce_core::command::{Command, CommandEnvelope, CommandOutcome, ShutdownReport};
 use ce_core::config::EngineConfig;
+use ce_core::conversation::{
+    ConversationConfig, ConversationCorrection, ConversationStatus, ProviderEvidence,
+    SpeakerAssertion,
+};
 use ce_core::delivery::{
     DeliveryControl, DeliveryReceipt, SpeechDeliveryRequest, SpeechOutputConfig,
     SpeechOutputStatus, SynthesisCapabilities, VoiceUseAuthorizer,
@@ -64,14 +72,25 @@ use ce_core::health::{MetricsSnapshot, RuntimeHealth};
 use ce_core::ids::AudioStreamId;
 use ce_core::ids::{CapabilityId, CommandId, CorrelationId, IdGenerator, SessionId};
 use ce_core::intel::{AnalysisConfig, AnalysisStatus};
+use ce_core::memory::{
+    CursorId, MemoryErasure, MemoryOutcome, MemoryPolicy, MemoryStatus, ReplayCursor, ReplayWindow,
+    RewindRequest, StepRequest, TimelinePage, TimelineQuery,
+};
+use ce_core::modality::{
+    ModalityInput, ModalityOutcome, ModalityPolicy, ModalityStatus, PermissionReport,
+    ScopedDeviceId, SourceId, SourceSpec, SourceState, SourceStatus,
+};
 use ce_core::module::{ModuleDescriptor, ModuleFactory};
 use ce_core::observability::{NoopSink, ObservabilitySink};
 use ce_core::orchestration::{PipelineSpec, PipelineStatus};
 use ce_core::privacy::{ConsentPurpose, ConsentState};
+use ce_core::privacy::{DataErasure, ErasureReport, ErasureScope};
 use ce_core::resource::{AdmissionPolicy, QueueKind};
+use ce_core::route::{RoutePolicy, RouteStatus};
 use ce_core::semantic::{ObservationId, SemanticCapabilities, SemanticConfig, SemanticStatus};
 use ce_core::session::{SessionConfig, SessionInfo};
 use ce_core::speech::{AsrCapabilities, RecognitionConfig, RecognitionStatus};
+use ce_core::time::MonotonicTime;
 use ce_core::time::{Clock, SystemClock};
 use ce_core::translation::{
     TerminologyProfile, TranslationCapabilities, TranslationConfig, TranslationStatus,
@@ -79,6 +98,9 @@ use ce_core::translation::{
 use ce_core::version::VersionReq;
 pub use ce_delivery as delivery;
 use ce_delivery::SynthesisFactory;
+pub use ce_memory as memory;
+pub use ce_modality as modality;
+pub use ce_route as route;
 pub use ce_semantic as semantic;
 use ce_semantic::{RulesFactory, SemanticFactory};
 pub use ce_speech as speech;
@@ -114,6 +136,11 @@ pub mod prelude {
     pub use ce_core::capability::{CapabilityDescriptor, CapabilityInfo, CapabilityRequirement};
     pub use ce_core::command::{Command, CommandOutcome, ShutdownReport};
     pub use ce_core::config::{EngineConfig, ModuleConfig, RuntimeConfig};
+    pub use ce_core::conversation::{
+        Attribution, ConversationConfig, ConversationCorrection, ConversationEvent,
+        ConversationStatus, SpeakerAssertion, SpeakerId, SpeakerLabel, SpeakerSegment,
+        SpeakerSelector, Turn, TurnKind, TurnStatus,
+    };
     pub use ce_core::delivery::{
         DeliveryControl, DeliveryEvent, DeliveryMode, DeliveryReceipt, DeliveryState,
         SpeechDeliveryRequest, SpeechOutputConfig, SpeechOutputStatus, UtteranceRef,
@@ -127,6 +154,11 @@ pub mod prelude {
     pub use ce_core::ids::{CapabilityId, EventName, ModuleId, SessionId};
     pub use ce_core::intel::{AnalysisConfig, AnalysisEvent, AnalysisStatus};
     pub use ce_core::lifecycle::{ModuleState, RuntimeState};
+    pub use ce_core::memory::{
+        CursorId, ExhaustionPolicy, MemoryClass, MemoryEvent, MemoryLimits, MemoryPolicy,
+        MemoryStatus, ReplayWindow, RevisionPolicy, RewindRequest, StepRequest, TimelineEvent,
+        TimelinePage, TimelineQuery,
+    };
     pub use ce_core::module::{Module, ModuleContext, ModuleDescriptor, ModuleFactory};
     pub use ce_core::orchestration::{
         OrchestrationEvent, PipelineSpec, PipelineState, PipelineStatus, Requirement, StageConfig,
@@ -134,6 +166,7 @@ pub mod prelude {
     };
     pub use ce_core::privacy::DataClass;
     pub use ce_core::privacy::{ConsentPurpose, ConsentState};
+    pub use ce_core::route::{RouteDomain, RouteEvent, RoutePolicy, RouteStatus};
     pub use ce_core::semantic::{
         ObservationChange, ObservationId, ObservationPayload, SemanticConfig, SemanticEvent,
         SemanticObservation, SemanticStatus,
@@ -403,6 +436,12 @@ impl Engine {
     }
 
     async fn submit(&self, msg: CoreMsg) -> CeResult<()> {
+        self.submit_or_return(msg).await.map_err(|(e, _)| e)
+    }
+
+    /// `submit`, handing the message back when it was not queued (it may
+    /// own something the caller must get back, such as a writer).
+    async fn submit_or_return(&self, msg: CoreMsg) -> Result<(), (CeError, Box<CoreMsg>)> {
         let rejected = |metrics: &Metrics| {
             Metrics::inc(&metrics.commands_rejected, 1);
             metrics.command_saturated.store(true, Ordering::Release);
@@ -417,13 +456,17 @@ impl Engine {
         match self.admission.wait() {
             None => match self.cmd_tx.try_send(msg) {
                 Ok(()) => {}
-                Err(mpsc::error::TrySendError::Full(_)) => return Err(rejected(&self.metrics)),
-                Err(mpsc::error::TrySendError::Closed(_)) => return Err(stopped()),
+                Err(mpsc::error::TrySendError::Full(msg)) => {
+                    return Err((rejected(&self.metrics), Box::new(msg)));
+                }
+                Err(mpsc::error::TrySendError::Closed(msg)) => {
+                    return Err((stopped(), Box::new(msg)));
+                }
             },
             Some(wait) => match tokio::time::timeout(wait, self.cmd_tx.reserve()).await {
                 Ok(Ok(permit)) => permit.send(msg),
-                Ok(Err(_)) => return Err(stopped()),
-                Err(_) => return Err(rejected(&self.metrics)),
+                Ok(Err(_)) => return Err((stopped(), Box::new(msg))),
+                Err(_) => return Err((rejected(&self.metrics), Box::new(msg))),
             },
         }
         Metrics::inc(&self.metrics.commands_accepted, 1);
@@ -937,6 +980,418 @@ impl Engine {
             .await
     }
 
+    async fn conversation_command(&self, command: Command) -> CeResult<ConversationStatus> {
+        match self.execute(command).await? {
+            CommandOutcome::Conversation { status } => Ok(*status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Start assembling the session's transcripts into a multi-speaker
+    /// conversation (Phase 10, ADR-0036): speaker segments, turns and
+    /// overlaps arrive as `EventPayload::Conversation`, each carrying the
+    /// transcript event that caused it. Attribution comes only from stream
+    /// bindings in `config`, host or user assertions and provider evidence;
+    /// without evidence a segment is explicitly unknown. No audio is
+    /// analysed and no voice is identified.
+    pub async fn start_conversation(
+        &self,
+        session_id: SessionId,
+        config: Option<ConversationConfig>,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::StartConversation { session_id, config })
+            .await
+    }
+
+    /// Stop the conversation: open utterances are cancelled and open turns
+    /// end; the final status is kept for queries.
+    pub async fn stop_conversation(&self, session_id: SessionId) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::StopConversation { session_id })
+            .await
+    }
+
+    /// Discard the conversation's state and start a new generation (ids
+    /// keep increasing; the stream bindings stay).
+    pub async fn reset_conversation(&self, session_id: SessionId) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::ResetConversation { session_id })
+            .await
+    }
+
+    /// Current (or final) conversation status.
+    pub async fn conversation_status(&self, session_id: SessionId) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::QueryConversation { session_id })
+            .await
+    }
+
+    /// Declare who speaks (on one stream or all) from a time on; affected
+    /// segments are re-attributed with an explicit correction.
+    pub async fn assert_speaker(
+        &self,
+        session_id: SessionId,
+        assertion: SpeakerAssertion,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::AssertSpeaker {
+            session_id,
+            assertion,
+        })
+        .await
+    }
+
+    /// Submit speaker evidence from an external provider (late evidence
+    /// re-attributes, with a correction). The engine stores the provider's
+    /// label and score as given; it does not verify them.
+    pub async fn submit_speaker_evidence(
+        &self,
+        session_id: SessionId,
+        evidence: ProviderEvidence,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::SubmitSpeakerEvidence {
+            session_id,
+            evidence: Box::new(evidence),
+        })
+        .await
+    }
+
+    /// Correct the conversation (reassign, merge, split, retire, relabel).
+    pub async fn correct_conversation(
+        &self,
+        session_id: SessionId,
+        correction: ConversationCorrection,
+    ) -> CeResult<ConversationStatus> {
+        self.conversation_command(Command::CorrectConversation {
+            session_id,
+            correction,
+        })
+        .await
+    }
+
+    async fn memory_command(&self, command: Command) -> CeResult<MemoryOutcome> {
+        match self.execute(command).await? {
+            CommandOutcome::Memory { result } => Ok(*result),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Start recording the session's communication memory (Phase 11,
+    /// ADR-0037). Needs granted `Retention` consent, a session retention
+    /// other than `Ephemeral`, and a policy whose retention does not outlast
+    /// the session's. Records are kept in process memory only; they are
+    /// erased when consent is withdrawn, the session closes or the engine
+    /// shuts down. Memory events arrive as `EventPayload::Memory`.
+    pub async fn start_memory(
+        &self,
+        session_id: SessionId,
+        policy: MemoryPolicy,
+    ) -> CeResult<MemoryStatus> {
+        match self
+            .memory_command(Command::StartMemory {
+                session_id,
+                policy: Box::new(policy),
+            })
+            .await?
+        {
+            MemoryOutcome::Status(s) => Ok(*s),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Stop recording; what was recorded stays retrievable until erased.
+    pub async fn stop_memory(&self, session_id: SessionId) -> CeResult<MemoryStatus> {
+        match self
+            .memory_command(Command::StopMemory { session_id })
+            .await?
+        {
+            MemoryOutcome::Status(s) => Ok(*s),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// The session's memory record.
+    pub async fn memory_status(&self, session_id: SessionId) -> CeResult<MemoryStatus> {
+        match self
+            .memory_command(Command::QueryMemory { session_id })
+            .await?
+        {
+            MemoryOutcome::Status(s) => Ok(*s),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Read the session's timeline by time and type.
+    pub async fn query_timeline(
+        &self,
+        session_id: SessionId,
+        query: TimelineQuery,
+    ) -> CeResult<TimelinePage> {
+        match self
+            .memory_command(Command::QueryTimeline {
+                session_id,
+                query: Box::new(query),
+            })
+            .await?
+        {
+            MemoryOutcome::Page(p) => Ok(*p),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    async fn cursor_command(&self, command: Command) -> CeResult<ReplayCursor> {
+        match self.memory_command(command).await? {
+            MemoryOutcome::Cursor(c) => Ok(*c),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Open a REWIND cursor.
+    pub async fn open_rewind(
+        &self,
+        session_id: SessionId,
+        request: RewindRequest,
+    ) -> CeResult<ReplayCursor> {
+        self.cursor_command(Command::OpenRewind {
+            session_id,
+            request,
+        })
+        .await
+    }
+
+    /// Move a REWIND cursor.
+    pub async fn seek_rewind(
+        &self,
+        session_id: SessionId,
+        cursor: CursorId,
+        position: MonotonicTime,
+    ) -> CeResult<ReplayCursor> {
+        self.cursor_command(Command::SeekRewind {
+            session_id,
+            cursor,
+            position,
+        })
+        .await
+    }
+
+    /// Advance a REWIND cursor by one window.
+    pub async fn step_rewind(
+        &self,
+        session_id: SessionId,
+        cursor: CursorId,
+        step: StepRequest,
+    ) -> CeResult<ReplayWindow> {
+        match self
+            .memory_command(Command::StepRewind {
+                session_id,
+                cursor,
+                step,
+            })
+            .await?
+        {
+            MemoryOutcome::Window(w) => Ok(*w),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Close a REWIND cursor.
+    pub async fn close_rewind(
+        &self,
+        session_id: SessionId,
+        cursor: CursorId,
+    ) -> CeResult<ReplayCursor> {
+        self.cursor_command(Command::CloseRewind { session_id, cursor })
+            .await
+    }
+
+    /// Stop and erase the session's memory; the report is verified.
+    pub async fn erase_memory(&self, session_id: SessionId) -> CeResult<MemoryErasure> {
+        match self
+            .memory_command(Command::EraseMemory { session_id })
+            .await?
+        {
+            MemoryOutcome::Erased(r) => Ok(r),
+            other => Err(unexpected_memory(&other)),
+        }
+    }
+
+    /// Set (or, with `None`, clear) the route policy of one session, or
+    /// the default for every session (`session_id: None`), and return the
+    /// policy now in force (Phase 12, ADR-0038). A session's policy can
+    /// tighten the default's privacy rules and bounds, never loosen them.
+    ///
+    /// Without a policy the engine selects adapters as before Phase 12.
+    /// With one, every later start of a recognition or translation is
+    /// decided by the router (`EventPayload::Route`); workers that already
+    /// run are not changed. Circuit, retry and budget values have no
+    /// default: what the policy leaves out is not applied.
+    pub async fn set_route_policy(
+        &self,
+        session_id: Option<SessionId>,
+        policy: Option<RoutePolicy>,
+    ) -> CeResult<Option<RoutePolicy>> {
+        let command = Command::SetRoutePolicy {
+            session_id,
+            policy: policy.map(Box::new),
+        };
+        match self.execute(command).await? {
+            CommandOutcome::RoutePolicy { policy } => Ok(policy.map(|p| *p)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// A session's routing: policy in force, adapters, circuits, recent
+    /// decisions, resource snapshot and counters.
+    pub async fn route_status(&self, session_id: SessionId) -> CeResult<RouteStatus> {
+        match self.execute(Command::QueryRoutes { session_id }).await? {
+            CommandOutcome::Routes { status } => Ok(*status),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Every registered recognizer, translation adapter, semantic adapter
+    /// and synthesizer as the router describes it, from the adapters' own
+    /// declarations; no model is loaded.
+    pub async fn capability_descriptors(
+        &self,
+    ) -> CeResult<Vec<ce_core::route::CapabilityDescriptor>> {
+        match self.execute(Command::ListRouteCapabilities).await? {
+            CommandOutcome::RouteCapabilities { descriptors } => Ok(descriptors),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn modality_command(&self, command: Command) -> CeResult<ModalityOutcome> {
+        match self.execute(command).await? {
+            CommandOutcome::Modality { result } => Ok(*result),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn modality_status_command(&self, command: Command) -> CeResult<ModalityStatus> {
+        match self.modality_command(command).await? {
+            ModalityOutcome::Status(status) => Ok(*status),
+            other => Err(unexpected_modality(&other)),
+        }
+    }
+
+    async fn modality_source_command(&self, command: Command) -> CeResult<SourceStatus> {
+        match self.modality_command(command).await? {
+            ModalityOutcome::Source(status) => Ok(*status),
+            other => Err(unexpected_modality(&other)),
+        }
+    }
+
+    /// Start the session's modalities under an explicit policy (Phase 13,
+    /// ADR-0039). Only the modalities the policy enables run. Audio needs an
+    /// audio backend; its permission is derived from `Capture` consent and
+    /// the platform permission, so it always agrees with the capture gate.
+    /// Visual permissions are reported by the host
+    /// ([`Engine::report_modality_permission`]) and start unknown, so no
+    /// frame is accepted before both sides are granted. Modality events
+    /// arrive as `EventPayload::Modality`; nothing is persisted.
+    pub async fn start_modalities(
+        &self,
+        session_id: SessionId,
+        policy: ModalityPolicy,
+    ) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::StartModalities {
+            session_id,
+            policy: Box::new(policy),
+        })
+        .await
+    }
+
+    /// Stop the session's modalities and release every frame they held.
+    pub async fn stop_modalities(&self, session_id: SessionId) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::StopModalities { session_id })
+            .await
+    }
+
+    /// The session's modalities: health, permissions, devices, sources,
+    /// captions and limits.
+    pub async fn modality_status(&self, session_id: SessionId) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::QueryModalities { session_id })
+            .await
+    }
+
+    /// Register a visual or OCR source the host captures from. The engine
+    /// never opens a camera or a screen itself.
+    pub async fn register_modality_source(
+        &self,
+        session_id: SessionId,
+        source: SourceSpec,
+    ) -> CeResult<SourceStatus> {
+        self.modality_source_command(Command::RegisterModalitySource {
+            session_id,
+            source: Box::new(source),
+        })
+        .await
+    }
+
+    /// Report a source's lifecycle (connected, disconnected or failed).
+    /// A source that is not connected accepts no input and its held frames
+    /// are released.
+    pub async fn set_modality_source_state(
+        &self,
+        session_id: SessionId,
+        source: SourceId,
+        state: SourceState,
+    ) -> CeResult<SourceStatus> {
+        self.modality_source_command(Command::SetModalitySourceState {
+            session_id,
+            source,
+            state,
+        })
+        .await
+    }
+
+    /// Report the user or platform side of a non-audio modality's
+    /// permission, for the session or one source. Audio permission is
+    /// derived and cannot be reported (`modality.derived_permission`).
+    pub async fn report_modality_permission(
+        &self,
+        session_id: SessionId,
+        report: PermissionReport,
+    ) -> CeResult<ModalityStatus> {
+        self.modality_status_command(Command::ReportModalityPermission { session_id, report })
+            .await
+    }
+
+    /// Submit one frame or OCR result from a registered source:
+    /// `Accepted` with the normalized observation, or `Duplicate` when the
+    /// same source sequence was already applied.
+    pub async fn submit_modality(
+        &self,
+        session_id: SessionId,
+        input: ModalityInput,
+    ) -> CeResult<ModalityOutcome> {
+        self.modality_command(Command::SubmitModality {
+            session_id,
+            input: Box::new(input),
+        })
+        .await
+    }
+
+    /// Negotiate a capture format for a device in the session's modality
+    /// view, with the Phase 2 negotiation; nothing is opened.
+    pub async fn negotiate_device_format(
+        &self,
+        session_id: SessionId,
+        device: ScopedDeviceId,
+        preference: FormatPreference,
+        channel_mode: ChannelMode,
+    ) -> CeResult<ResolvedFormat> {
+        match self
+            .modality_command(Command::NegotiateDeviceFormat {
+                session_id,
+                device,
+                preference,
+                channel_mode,
+            })
+            .await?
+        {
+            ModalityOutcome::Format(format) => Ok(*format),
+            other => Err(unexpected_modality(&other)),
+        }
+    }
+
     /// **Test only** (feature `test-hooks`): from now on, keep a clone of
     /// every translation worker's own signal sender so tests can inject
     /// through a replaced worker's real forwarder (Phase 7 audit AUD-03).
@@ -995,12 +1450,14 @@ impl Engine {
             config,
             reply,
         };
-        if let Err(error) = self.submit(msg).await {
-            // The message (and the writer in it) was not queued.
-            return Err(StartSpeechOutputError {
-                error,
-                writer: None,
-            });
+        if let Err((error, msg)) = self.submit_or_return(msg).await {
+            // Not queued: the writer is still in the message; hand it back
+            // (audit F9-4: `queue.saturated` is retryable).
+            let writer = match *msg {
+                CoreMsg::StartSpeechOutput { writer, .. } => Some(*writer),
+                _ => None,
+            };
+            return Err(StartSpeechOutputError { error, writer });
         }
         match rx.await {
             Ok(Ok(CommandOutcome::SpeechOutput { status })) => Ok(*status),
@@ -1107,6 +1564,61 @@ impl Drop for Engine {
         if self.core.is_some() {
             self.root.cancel();
         }
+    }
+}
+
+fn unexpected_modality(outcome: &ModalityOutcome) -> CeError {
+    CeError::internal(
+        "runtime.unexpected_outcome",
+        "runtime returned an unexpected modality outcome",
+    )
+    .with_context("outcome", format!("{outcome:?}"))
+}
+
+fn unexpected_memory(outcome: &MemoryOutcome) -> CeError {
+    CeError::internal(
+        "runtime.unexpected_outcome",
+        "runtime returned an unexpected memory outcome",
+    )
+    .with_context("outcome", format!("{outcome:?}"))
+}
+
+/// Erasure of retained data (Phase 11). The engine retains data only in
+/// session memory, so a session scope erases that session's memory and a
+/// session without memory (never started, already erased, or closed, which
+/// erases it) reports nothing erased, verified. Subject scopes are refused:
+/// memory is not indexed by data subject.
+impl DataErasure for Engine {
+    fn erase<'a>(
+        &'a self,
+        scope: &'a ErasureScope,
+    ) -> ce_core::BoxFuture<'a, Result<ErasureReport, CeError>> {
+        Box::pin(async move {
+            match scope {
+                ErasureScope::Subject { .. } => Err(CeError::invalid_input(
+                    ce_core::memory::codes::SUBJECT_SCOPE_UNSUPPORTED,
+                    "memory is not indexed by data subject",
+                )),
+                ErasureScope::Session { session_id } => {
+                    match self.erase_memory(*session_id).await {
+                        Ok(r) => Ok(ErasureReport {
+                            items_erased: r.total(),
+                            verified: r.verified,
+                        }),
+                        Err(e)
+                            if e.code() == ce_core::memory::codes::NOT_FOUND
+                                || e.code() == ce_core::memory::codes::SESSION_NOT_OPEN =>
+                        {
+                            Ok(ErasureReport {
+                                items_erased: 0,
+                                verified: true,
+                            })
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            }
+        })
     }
 }
 
