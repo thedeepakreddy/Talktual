@@ -21,15 +21,21 @@ async fn main() -> ExitCode {
     let mut listen = "127.0.0.1:8091".to_owned();
     let mut extra_origins = Vec::new();
     let mut print_config = false;
+    let mut cfg = BridgeConfig::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--listen" => listen = args.next().unwrap_or(listen),
             "--allow-origin" => extra_origins.extend(args.next()),
             "--print-config" => print_config = true,
+            "--services" => cfg.services = args.next(),
+            "--rate-limit-per-minute" => {
+                cfg.requests_per_minute = args.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
+            "--trust-proxy" => cfg.trust_proxy = true,
             other => {
                 eprintln!(
-                    "unknown argument: {other} (usage: scripted_bridge [--listen ADDR] [--allow-origin ORIGIN]... [--print-config])"
+                    "unknown argument: {other} (usage: scripted_bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services URL] [--rate-limit-per-minute N] [--trust-proxy] [--print-config])"
                 );
                 return ExitCode::FAILURE;
             }
@@ -41,7 +47,6 @@ async fn main() -> ExitCode {
     let factory =
         ScriptedFactory::new(vec![UtteranceScript::progressive("hello world again", 200)])
             .with_capabilities(move |c| c.languages = LanguageSupport::Fixed(vec![en.clone()]));
-    let mut cfg = BridgeConfig::default();
     cfg.allowed_origins.extend(extra_origins);
     if print_config {
         // The same settings as the bridge binary; the recognizer differs.

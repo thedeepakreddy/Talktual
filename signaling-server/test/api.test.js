@@ -315,6 +315,21 @@ describe("abuse controls", () => {
       // capabilities is exempt
       assert.equal((await fetch(srv.http + "/api/capabilities")).status, 200);
     }));
+
+  test("with ENGINE_BRIDGE, the engine bridge's loopback requests are not counted (it limits its own clients)", () =>
+    withServer({ rateLimitPerMinute: 1, engineBridge: true }, async (srv) => {
+      const statuses = [];
+      for (let i = 0; i < 3; i++) {
+        statuses.push((await postJson(srv.http, "/api/translate", { text: "hi", from: "en", to: "en" })).status);
+      }
+      assert.deepEqual(statuses, [200, 200, 200]);
+      // Anything forwarded by a proxy is a browser's request and is counted.
+      const fwd = [];
+      for (let i = 0; i < 2; i++) {
+        fwd.push((await postJson(srv.http, "/api/translate", { text: "hi", from: "en", to: "en" }, { "X-Forwarded-For": "203.0.113.9" })).status);
+      }
+      assert.deepEqual(fwd, [200, 429]);
+    }));
 });
 
 describe("VoiceMirror TTS hints (Phase 3)", () => {

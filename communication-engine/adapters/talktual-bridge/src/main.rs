@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! CE_SHERPA_MODEL_DIR=… talktual-bridge [--listen 127.0.0.1:8091] [--allow-origin http://localhost:5173]…
+//!     [--services http://127.0.0.1:8080] [--rate-limit-per-minute N] [--trust-proxy]
 //! talktual-bridge [--allow-origin …]… --print-config   # the effective settings, then exit
 //! ```
 
@@ -27,9 +28,18 @@ async fn main() -> ExitCode {
             "--allow-origin" => extra_origins.extend(args.next()),
             "--log-finals" => cfg.log_finals = args.next().map(Into::into),
             "--print-config" => print_config = true,
+            "--services" => cfg.services = args.next(),
+            "--rate-limit-per-minute" => match args.next().map(|v| v.parse::<u32>()) {
+                Some(Ok(n)) => cfg.requests_per_minute = n,
+                _ => {
+                    eprintln!("--rate-limit-per-minute needs a number");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--trust-proxy" => cfg.trust_proxy = true,
             "-h" | "--help" => {
                 println!(
-                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--log-finals FILE.jsonl] [--print-config]\nenv: CE_SHERPA_MODEL_DIR"
+                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--log-finals FILE.jsonl] [--print-config]\nenv: CE_SHERPA_MODEL_DIR"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -82,6 +92,10 @@ async fn main() -> ExitCode {
         "talktual-bridge listening on ws://{listen} (origins: {:?})",
         cfg.allowed_origins
     );
+    match &cfg.services {
+        Some(s) => println!("Talktual services (translation, voice) at {s}"),
+        None => println!("no --services: translation and voice are the test adapters only"),
+    }
     if let Some(p) = &cfg.log_finals {
         println!(
             "NOTE: transcripts are being written to {} (--log-finals)",

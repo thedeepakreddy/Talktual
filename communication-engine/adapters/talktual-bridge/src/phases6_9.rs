@@ -23,6 +23,8 @@ use communication_engine::translation::{
     MemoryFactory, ScriptedFactory, TranslationMemory, scripted_capabilities,
 };
 
+use ce_core::speech::LanguageTag;
+use ce_core::time::{Clock, SystemClock};
 use tokio::sync::mpsc;
 
 use crate::protocol::{AUDIO_VERSION, ClientMsg, PipelineStart, Segmentation, ServerMsg};
@@ -122,6 +124,8 @@ pub(crate) struct SpeechPort {
 struct OpenPort {
     session: SessionId,
     stream: AudioStreamId,
+    /// The synthesizer's adapter id.
+    synthesizer: String,
     audio: mpsc::Receiver<Vec<u8>>,
 }
 
@@ -150,22 +154,37 @@ impl SpeechPort {
     }
 }
 
-/// The voice of every request: the scripted synthesizer's preset. It
-/// belongs to nobody and refers to no profile.
-fn test_voice() -> CreationResult {
+/// The voice of every request: the synthesizer's preset (the scripted
+/// synthesizer's, or the Talktual server's configured voice). It belongs to
+/// nobody and refers to no profile.
+fn preset_voice(synthesizer: &str) -> CreationResult {
+    let services = synthesizer == crate::services::SERVICES_ID;
     CreationResult {
         mode: CreationMode::Preset,
         config: VoiceCreationConfig {
-            preset: Some("neutral".into()),
+            preset: Some(if services { "server" } else { "neutral" }.into()),
             ..VoiceCreationConfig::default()
         },
         artifact: None,
         quality: None,
         provenance: VoiceProvenance {
-            adapter: SCRIPTED_ADAPTER.into(),
+            adapter: if services {
+                synthesizer
+            } else {
+                SCRIPTED_ADAPTER
+            }
+            .into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            implementation: ImplementationKind::Scripted,
-            locality: VoiceLocality::InProcess,
+            implementation: if services {
+                ImplementationKind::Provider
+            } else {
+                ImplementationKind::Scripted
+            },
+            locality: if services {
+                VoiceLocality::Remote
+            } else {
+                VoiceLocality::InProcess
+            },
             config_fingerprint: "0000000000000000".into(),
         },
         profile: None,
@@ -189,6 +208,19 @@ impl Bridge {
         };
         let stream = writer.info().id;
         self.engine.start_audio(stream).await?;
+        if config.allow_remote {
+            // The client asked for a remote synthesizer: the user allowed
+            // Talktual's cloud voice before the output was opened.
+            self.engine
+                .update_consent(
+                    session,
+                    ConsentPurpose::RemoteProcessing,
+                    ConsentState::Granted {
+                        at: SystemClock::new().wall(),
+                    },
+                )
+                .await?;
+        }
         let status = self
             .engine
             .start_speech_output(writer, Some(config))
@@ -202,6 +234,7 @@ impl Bridge {
         let port = OpenPort {
             session,
             stream,
+            synthesizer: status.synthesizer.clone(),
             audio,
         };
         Ok((port, status))
@@ -245,7 +278,11 @@ impl Bridge {
                 }
             };
         }
-        let Some(id) = port.open.as_ref().map(|p| p.stream) else {
+        let Some((id, synthesizer)) = port
+            .open
+            .as_ref()
+            .map(|p| (p.stream, p.synthesizer.clone()))
+        else {
             return vec![error(
                 "bridge.no_speech_output",
                 "no speech output is open",
@@ -255,10 +292,14 @@ impl Bridge {
         let e = &self.engine;
         let (op, result) = match msg {
             ClientMsg::SpeechSay(say) => {
+                let language = match say.lang.as_deref().map(LanguageTag::parse).transpose() {
+                    Ok(l) => l,
+                    Err(e) => return refuse(e),
+                };
                 let request = SpeechDeliveryRequest {
                     text: say.text,
-                    language: None,
-                    voice: test_voice(),
+                    language,
+                    voice: preset_voice(&synthesizer),
                     authorization: None,
                     utterance: say.utterance,
                     replaces: None,

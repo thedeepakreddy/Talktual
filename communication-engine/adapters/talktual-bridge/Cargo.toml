@@ -24,6 +24,9 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 serde = { version = "1.0.200", features = ["derive"] }
 serde_json = "1.0.120"
+# Loopback HTTP to the Talktual server (no TLS: same machine; ADR in
+# docs/engine_connection/ADR-services-http.md). Already in the lock file.
+ureq = { version = "2.12", default-features = false }
 
 [dev-dependencies]
 ce-audio-intel = { path = "../../crates/ce-audio-intel" }

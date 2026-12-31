@@ -203,6 +203,22 @@ pub struct SpeechSay {
     /// Drop it unless it starts within this time.
     #[serde(default)]
     pub deadline_ms: Option<u32>,
+    /// Language of the text (BCP-47), for the synthesizer.
+    #[serde(default)]
+    pub lang: Option<String>,
+}
+
+/// What a session recognizes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Input {
+    /// Microphone audio (binary frames), recognized by the engine's
+    /// recognizer.
+    #[default]
+    Audio,
+    /// Text the browser's recognizer heard (`text` messages), in any of
+    /// Talktual's languages; no audio is sent.
+    Text,
 }
 
 /// Client → bridge text messages.
@@ -251,6 +267,23 @@ pub enum ClientMsg {
         /// Modalities of the session (Phase 13).
         #[serde(default)]
         modalities: Option<Box<ModalityPolicy>>,
+        /// What the session recognizes.
+        #[serde(default)]
+        input: Input,
+        /// The user allowed Talktual's cloud services for this session
+        /// (remote processing consent): translation and speech through
+        /// the Talktual server.
+        #[serde(default)]
+        cloud: bool,
+    },
+    /// Text the browser heard (`input: "text"` sessions): the whole phrase
+    /// so far; `final` when it is complete.
+    Text {
+        /// The phrase so far.
+        text: String,
+        /// The phrase is complete.
+        #[serde(default, rename = "final")]
+        last: bool,
     },
     /// Graceful end.
     Stop,
@@ -527,6 +560,24 @@ pub enum ServerMsg {
         /// `SpeechOutputStatus` (its `scripted` says these are test tones).
         status: serde_json::Value,
     },
+    /// A final translation of an utterance (`input: "text"` sessions).
+    Translated {
+        /// Utterance.
+        utterance: u64,
+        /// The translation.
+        text: String,
+        /// Target language.
+        target: String,
+        /// Adapter that produced it.
+        adapter: String,
+    },
+    /// No translation for an utterance (`input: "text"` sessions).
+    Untranslated {
+        /// Utterance.
+        utterance: u64,
+        /// Why (CE reason, snake case).
+        reason: String,
+    },
     /// Reply to a speech message, and its status every second (Phase 9).
     Speech {
         /// The message answered: `say`, `control`, `status` or `close`.
@@ -616,6 +667,29 @@ mod tests {
                 memory: None,
                 routes: None,
                 modalities: None,
+                input: Input::Audio,
+                cloud: false,
+            }
+        );
+        let m: ClientMsg = serde_json::from_str(
+            r#"{"type":"start","lang":"hi","sampleRate":16000,"input":"text","cloud":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            m,
+            ClientMsg::Start {
+                input: Input::Text,
+                cloud: true,
+                ..
+            }
+        ));
+        let m: ClientMsg =
+            serde_json::from_str(r#"{"type":"text","text":"hi","final":true}"#).unwrap();
+        assert_eq!(
+            m,
+            ClientMsg::Text {
+                text: "hi".into(),
+                last: true
             }
         );
         let m: ClientMsg =

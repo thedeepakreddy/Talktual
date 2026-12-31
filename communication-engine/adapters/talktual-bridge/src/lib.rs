@@ -30,6 +30,7 @@ mod catalog;
 pub mod phases6_9;
 pub mod protocol;
 pub mod push_backend;
+pub mod services;
 pub mod speaker;
 
 use std::net::SocketAddr;
@@ -45,7 +46,7 @@ use ce_core::privacy::RetentionPolicy;
 use ce_core::route::{RouteDomain, RouteEvent, RoutePolicy};
 use ce_core::semantic::SemanticEvent;
 use ce_core::speech::{
-    LanguageDecision, RecognitionConfig, RevisionStatus, SegmentationMode, SpeechEvent,
+    LanguageDecision, LanguageTag, RecognitionConfig, RevisionStatus, SegmentationMode, SpeechEvent,
 };
 use ce_core::time::{Clock, MonotonicTime, SystemClock};
 use ce_speech::AsrFactory;
@@ -57,8 +58,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use protocol::{ClientMsg, PROTOCOL, Segmentation, ServerMsg, decode_pcm};
+use protocol::{ClientMsg, Input, PROTOCOL, Segmentation, ServerMsg, decode_pcm};
 use push_backend::PushBackend;
+use services::{CLOCK_MS, CLOCK_RATE, Heard, HostText, Inbox, Services};
 
 /// The engine settings the bridge runs with.
 pub fn engine_config() -> communication_engine::contracts::config::EngineConfig {
@@ -78,7 +80,7 @@ pub fn engine_config() -> communication_engine::contracts::config::EngineConfig 
 pub fn config_text(cfg: &BridgeConfig) -> String {
     let engine = serde_json::to_string(&engine_config()).unwrap_or_default();
     format!(
-        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\napi {:?}\n",
+        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\nservices {:?} rate_limit_per_minute={} trust_proxy={}\napi {:?}\n",
         cfg.allowed_origins,
         cfg.stop_timeout.as_millis(),
         cfg.recognition,
@@ -87,6 +89,9 @@ pub fn config_text(cfg: &BridgeConfig) -> String {
         } else {
             "off"
         },
+        cfg.services,
+        cfg.requests_per_minute,
+        cfg.trust_proxy,
         api_config(),
     )
 }
@@ -105,6 +110,17 @@ pub struct BridgeConfig {
     /// JSONL file, for scoring a human test. **Off by default**: it stores
     /// transcript text on disk.
     pub log_finals: Option<std::path::PathBuf>,
+    /// The Talktual server (`http://127.0.0.1:8080`): its translation and
+    /// speech become the `talktual.services` adapters. Off by default.
+    pub services: Option<String>,
+    /// Per client address: `text` finals and `speech-say` requests allowed
+    /// per minute (0: no limit). Mirrors the server's
+    /// `RATE_LIMIT_PER_MINUTE`, which the bridge's own requests (from
+    /// loopback) are not counted against.
+    pub requests_per_minute: u32,
+    /// Take the client address from the last `X-Forwarded-For` entry (one
+    /// trusted proxy in front, e.g. Render).
+    pub trust_proxy: bool,
 }
 
 impl Default for BridgeConfig {
@@ -122,6 +138,9 @@ impl Default for BridgeConfig {
             stop_timeout: Duration::from_secs(10),
             recognition: RecognitionConfig::default(),
             log_finals: None,
+            services: None,
+            requests_per_minute: 0,
+            trust_proxy: false,
         }
     }
 }
@@ -169,6 +188,9 @@ pub struct Bridge {
     language_ok: Box<dyn Fn(&str) -> bool + Send + Sync>,
     log: Option<std::sync::Mutex<std::fs::File>>,
     gateway: Arc<Gateway>,
+    host_text: HostText,
+    services: bool,
+    budget: Mutex<std::collections::HashMap<std::net::IpAddr, (std::time::Instant, u32)>>,
 }
 
 impl std::fmt::Debug for Bridge {
@@ -194,11 +216,21 @@ impl Bridge {
             ce_core::speech::LanguageSupport::Unknown => None,
         };
         let backend = PushBackend::new();
+        let host_text = HostText::default();
+        let services = cfg.services.as_deref().map(Services::new).transpose()?;
         let builder = Engine::builder()
             .config(engine_config())
             .audio_backend(Arc::new(backend.clone()))
-            .asr_adapter(factory);
-        let engine = phases6_9::register(builder)?.build()?;
+            .asr_adapter(factory)
+            .asr_adapter(host_text.clone());
+        let mut builder = phases6_9::register(builder)?;
+        if let Some(s) = &services {
+            // After the test adapters: nothing uses these unless it names them.
+            builder = builder
+                .translation_adapter(s.translator())
+                .synthesis_adapter(s.synthesizer());
+        }
+        let engine = builder.build()?;
         engine.start().await?;
         let gateway = Arc::new(
             Gateway::new(api_config(), Arc::new(SystemClock::new())).map_err(|_| {
@@ -234,6 +266,9 @@ impl Bridge {
         Ok(Arc::new(Self {
             log,
             gateway,
+            host_text,
+            services: services.is_some(),
+            budget: Mutex::new(std::collections::HashMap::new()),
             engine,
             backend,
             open_lock: tokio::sync::Mutex::new(()),
@@ -267,6 +302,8 @@ impl Bridge {
         let allowed = self.cfg.allowed_origins.clone();
         let api = Arc::new(Mutex::new(false));
         let api_cb = api.clone();
+        let forwarded = Arc::new(Mutex::new(None::<std::net::IpAddr>));
+        let forwarded_cb = forwarded.clone();
         // The callback's signature (and its large error type) is fixed by
         // tungstenite's handshake API.
         #[allow(clippy::result_large_err)]
@@ -278,6 +315,13 @@ impl Bridge {
                 *r.status_mut() = StatusCode::FORBIDDEN;
                 return Err(r);
             }
+            // The proxy in front (if trusted) appends the client address.
+            *forwarded_cb.lock().unwrap_or_else(|p| p.into_inner()) = req
+                .headers()
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit(',').next())
+                .and_then(|v| v.trim().parse().ok());
             let path = req.uri().path();
             if path == API_PATH {
                 *api_cb.lock().unwrap_or_else(|p| p.into_inner()) = true;
@@ -298,6 +342,10 @@ impl Bridge {
         }
         let (mut tx, mut rx) = ws.split();
         let mut session = Session::default();
+        let client = match *forwarded.lock().unwrap_or_else(|p| p.into_inner()) {
+            Some(ip) if self.cfg.trust_proxy => ip,
+            _ => peer.ip(),
+        };
         let mut speech = phases6_9::SpeechPort::default();
         let mut events = match self.engine.subscribe() {
             Ok(s) => s,
@@ -317,7 +365,7 @@ impl Bridge {
                                 "this connection is already recognizing",
                                 false,
                             )],
-                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, translation, pipeline, memory, routes, modalities }) => {
+                            Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, translation, pipeline, memory, routes, modalities, input, cloud }) => {
                                 match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
                                     Err(e) => vec![error(e.code(), &e.to_string(), true)],
                                     Ok(_) if speaker.is_some() && !conversation => vec![error(
@@ -338,10 +386,13 @@ impl Bridge {
                                         session.routes = routes;
                                         session.modality = modalities.is_some();
                                         session.modality_policy = modalities;
+                                        session.input = input;
+                                        session.cloud = cloud;
                                         self.begin(&mut session, &lang, sample_rate, segmentation).await
                                     }
                                 }
                             }
+                            Ok(ClientMsg::Text { text, last }) => self.heard(&session, client, text, last),
                             Ok(ClientMsg::Info) => vec![ServerMsg::Info {
                                 protocol: PROTOCOL,
                                 recognizers: to_json(&self.engine.recognizers().await.unwrap_or_default()),
@@ -390,7 +441,13 @@ impl Bridge {
                             | ClientMsg::SpeechSay(_)
                             | ClientMsg::SpeechControl { .. }
                             | ClientMsg::SpeechStatus
-                            | ClientMsg::SpeechClose)) => self.speech(&mut speech, m).await,
+                            | ClientMsg::SpeechClose)) => {
+                                if matches!(m, ClientMsg::SpeechSay(_)) && !self.allow(client) {
+                                    vec![error("bridge.rate_limited", "too many requests; try again in a minute", false)]
+                                } else {
+                                    self.speech(&mut speech, m).await
+                                }
+                            }
                             Ok(m @ (ClientMsg::MemoryStatus
                             | ClientMsg::MemoryStop
                             | ClientMsg::Timeline { .. }
@@ -543,7 +600,20 @@ impl Bridge {
                 false,
             )];
         }
-        if !(self.language_ok)(lang) {
+        let text = s.input == Input::Text;
+        if text && s.stages.pipeline.is_some() {
+            return vec![error(
+                "bridge.bad_message",
+                "a text session does not run as a pipeline",
+                true,
+            )];
+        }
+        if text && LanguageTag::parse(lang).is_err() {
+            return vec![error("language-unsupported", "not a language tag", true)];
+        }
+        // The browser recognizes text sessions; the engine's recognizer
+        // only audio ones.
+        if !text && !(self.language_ok)(lang) {
             return vec![error(
                 "language-unsupported",
                 "the speech model does not support this language",
@@ -559,8 +629,21 @@ impl Bridge {
         }
         // A session kept for its memory ends here (its memory is erased).
         self.end(s).await;
+        // A text session's audio is only a clock, at a fixed rate.
+        let (sample_rate, segmentation) = if text {
+            (CLOCK_RATE, Segmentation::Continuous)
+        } else {
+            (sample_rate, segmentation)
+        };
         s.rate = sample_rate;
+        s.lang = lang.to_owned();
         match self.open(s, sample_rate, segmentation).await {
+            Ok(()) if text => vec![ServerMsg::Ready {
+                protocol: PROTOCOL,
+                adapter: services::HOST_TEXT_ID.into(),
+                model: None,
+                segmentation,
+            }],
             Ok(()) => vec![ServerMsg::Ready {
                 protocol: PROTOCOL,
                 adapter: self.adapter.clone(),
@@ -640,6 +723,19 @@ impl Bridge {
                 },
             )
             .await?;
+        if s.cloud {
+            // The user allowed Talktual's cloud services in Talktual before
+            // this session started (remote processing consent).
+            self.engine
+                .update_consent(
+                    info.id,
+                    ConsentPurpose::RemoteProcessing,
+                    ConsentState::Granted {
+                        at: SystemClock::new().wall(),
+                    },
+                )
+                .await?;
+        }
         if let Some(policy) = s.memory_policy.take() {
             // Phase 11: the user opted in to memory with this `start`; it
             // records from before the stream opens, so the whole session
@@ -714,6 +810,10 @@ impl Bridge {
             // Phase 7: the same stages, started as one.
             return self.open_pipeline(s, id, seg, rcfg).await;
         }
+        if s.input == Input::Text {
+            rcfg = HostText::recognition(&rcfg, &s.lang)?;
+            s.inbox = Some(Inbox::default());
+        }
         match seg {
             Segmentation::Continuous if s.analysis => {
                 rcfg.segmentation = SegmentationMode::Continuous;
@@ -740,8 +840,85 @@ impl Bridge {
                 .start_translation(id, Some(cfg.as_ref().clone()))
                 .await?;
         }
-        self.engine.start_recognition(id, Some(rcfg)).await?;
+        match &s.inbox {
+            Some(inbox) => {
+                // The recognizer created by this start reads this inbox.
+                let _g = self.open_lock.lock().await;
+                self.host_text.arm(inbox.clone());
+                let started = self.engine.start_recognition(id, Some(rcfg)).await;
+                self.host_text.disarm();
+                started?;
+            }
+            None => {
+                self.engine.start_recognition(id, Some(rcfg)).await?;
+            }
+        }
         Ok(())
+    }
+
+    /// Count one paid request of `client`; false over the budget.
+    fn allow(&self, client: std::net::IpAddr) -> bool {
+        let limit = self.cfg.requests_per_minute;
+        if limit == 0 {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        let mut b = self.budget.lock().unwrap_or_else(|p| p.into_inner());
+        if b.len() > 10_000 {
+            b.retain(|_, (t, _)| now.duration_since(*t) < Duration::from_secs(60));
+        }
+        let e = b.entry(client).or_insert((now, 0));
+        if now.duration_since(e.0) >= Duration::from_secs(60) {
+            *e = (now, 0);
+        }
+        e.1 += 1;
+        e.1 <= limit
+    }
+
+    /// Text the browser heard (`input: "text"` sessions).
+    fn heard(
+        &self,
+        s: &Session,
+        client: std::net::IpAddr,
+        text: String,
+        last: bool,
+    ) -> Vec<ServerMsg> {
+        let (Some(inbox), Some(slot)) = (&s.inbox, &s.slot) else {
+            return vec![error(
+                "bridge.not_text",
+                "this connection has no text session",
+                false,
+            )];
+        };
+        if text.chars().count() > 2_000 {
+            return vec![error(
+                "bridge.text_too_long",
+                "at most 2000 characters",
+                false,
+            )];
+        }
+        // A final is translated: it counts against the client's budget.
+        if last && self.services && s.cloud && !self.allow(client) {
+            return vec![error(
+                "bridge.rate_limited",
+                "too many requests; try again in a minute",
+                false,
+            )];
+        }
+        if !inbox.push(Heard { text, last }) {
+            return vec![ServerMsg::Warning {
+                kind: "text_backlog".into(),
+            }];
+        }
+        // Silence clocks the recognizer: one call per piece of text.
+        let clock = vec![0i16; (CLOCK_RATE * CLOCK_MS / 1_000) as usize];
+        if slot.push_i16(&clock) {
+            Vec::new()
+        } else {
+            vec![ServerMsg::Warning {
+                kind: "audio_after_stop".into(),
+            }]
+        }
     }
 
     /// Map an engine event to client messages.
@@ -837,6 +1014,31 @@ impl Bridge {
                 s.route_ended = true;
                 s.finish()
             }
+            EventPayload::Translation(TranslationEvent::Result(r))
+                if s.input == Input::Text
+                    && r.source.stream == stream
+                    && r.state == TranslationState::Final =>
+            {
+                vec![ServerMsg::Translated {
+                    utterance: r.source.utterance,
+                    text: r.text.clone(),
+                    target: r.target.to_string(),
+                    adapter: r.provenance.adapter.clone(),
+                }]
+            }
+            EventPayload::Translation(TranslationEvent::Unavailable {
+                stream: st,
+                utterance,
+                revision_status: RevisionStatus::Final,
+                reason,
+                ..
+            }) if s.input == Input::Text && *st == stream => vec![ServerMsg::Untranslated {
+                utterance: *utterance,
+                reason: serde_json::to_value(reason)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| format!("{reason:?}").to_lowercase()),
+            }],
             other if s.stages.note(stream, other) => s.finish(),
             _ => Vec::new(),
         }
@@ -1111,6 +1313,7 @@ impl Bridge {
         // Already stopped, erased or revoked: nothing to stop.
         let _ = self.engine.stop_memory(sid).await;
         s.slot = None;
+        s.inbox = None;
         s.stream = None;
         s.speech_ended = false;
         s.semantic_ended = false;
@@ -1121,6 +1324,7 @@ impl Bridge {
 
     async fn end(&self, s: &mut Session) {
         s.slot = None;
+        s.inbox = None;
         s.stream = None;
         s.speech_ended = false;
         s.semantic_ended = false;
@@ -1165,6 +1369,14 @@ struct Session {
     utterance_at: Option<std::time::Instant>,
     first_partial_ms: Option<u64>,
     stop_at: Option<std::time::Instant>,
+    /// What the session recognizes.
+    input: Input,
+    /// Remote processing consent (Talktual's cloud services).
+    cloud: bool,
+    /// The session's language tag.
+    lang: String,
+    /// Heard text (text sessions).
+    inbox: Option<Inbox>,
 }
 
 impl Session {

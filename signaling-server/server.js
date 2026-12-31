@@ -90,6 +90,12 @@ function loadConfig(env = process.env) {
       .filter(Boolean),
     /** Per-IP request budget for /api/* per minute. 0 disables the limiter. */
     rateLimitPerMinute: toInt(env.RATE_LIMIT_PER_MINUTE, 0),
+    /**
+     * The Communication Engine bridge runs on this machine (ENGINE_BRIDGE=1)
+     * and applies RATE_LIMIT_PER_MINUTE to its own clients; its requests
+     * reach this server from loopback and are not counted again here.
+     */
+    engineBridge: env.ENGINE_BRIDGE === "1",
     /** Express "trust proxy" setting; set to 1 behind Render/Heroku-style proxies. */
     trustProxy: env.TRUST_PROXY === undefined ? false : env.TRUST_PROXY === "true" ? true : toInt(env.TRUST_PROXY, env.TRUST_PROXY),
     heartbeatMs: toInt(env.HEARTBEAT_MS, 30000),
@@ -224,6 +230,9 @@ const LANGUAGE_NAMES = {
 };
 
 const iso2 = (lang) => String(lang || "").split("-")[0].toLowerCase();
+/** A request from the engine bridge on this machine: loopback socket, not forwarded by a proxy. */
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const isEngineBridge = (req) => LOOPBACK.has(req.socket?.remoteAddress) && !req.headers["x-forwarded-for"];
 const isSupportedLanguage = (lang) => typeof lang === "string" && Object.hasOwn(LANGUAGE_NAMES, iso2(lang));
 const languageName = (lang) => LANGUAGE_NAMES[iso2(lang)] || iso2(lang);
 
@@ -286,6 +295,7 @@ function createServer(overrides = {}) {
   if (cfg.rateLimitPerMinute > 0) {
     app.use("/api", (req, res, next) => {
       if (req.method === "OPTIONS" || req.path === "/capabilities") return next();
+      if (cfg.engineBridge && isEngineBridge(req)) return next();
       const now = Date.now();
       const key = req.ip || "unknown";
       let b = buckets.get(key);
