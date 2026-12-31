@@ -20,7 +20,7 @@ export async function loadChromium() {
 }
 
 /** Fake translation (MyMemory wire format) and Scribe STT. */
-export function makeFakeFetch({ dict = {}, providerCalls = [], sttText = 'hello there' } = {}) {
+export function makeFakeFetch({ dict = {}, providerCalls = [], sttText = 'hello there', ttsPcmMs = 0 } = {}) {
   return async (url, init) => {
     const u = new URL(String(url));
     if (u.hostname === 'api.elevenlabs.io' && u.pathname === '/v1/speech-to-text') {
@@ -28,7 +28,12 @@ export function makeFakeFetch({ dict = {}, providerCalls = [], sttText = 'hello 
       return new Response(JSON.stringify({ text: sttText, language_code: 'en' }), { status: 200 });
     }
     if (u.hostname === 'api.elevenlabs.io') {
-      providerCalls.push({ kind: 'tts' });
+      providerCalls.push({ kind: 'tts', format: u.searchParams.get('output_format') });
+      // A quiet constant level stands in for the voice (24 kHz PCM16).
+      if (ttsPcmMs > 0 && u.searchParams.get('output_format') === 'pcm_24000') {
+        const pcm = new Int16Array(24 * ttsPcmMs).fill(800);
+        return new Response(new Uint8Array(pcm.buffer), { status: 200 });
+      }
       return new Response('tts disabled in e2e', { status: 500 });
     }
     const q = u.searchParams.get('q');
@@ -334,9 +339,9 @@ export const SCRIPTED_BRIDGE = path.join(root, 'communication-engine/adapters/ta
  * Starts the real Talktual ↔ CE bridge with CE's scripted recognizer (every
  * recognition returns "hello world again": test output, not recognition).
  */
-export async function startScriptedBridge({ port, origin, bin = SCRIPTED_BRIDGE }) {
+export async function startScriptedBridge({ port, origin, bin = SCRIPTED_BRIDGE, args = [] }) {
   const log = [];
-  const proc = spawn(bin, ['--listen', `127.0.0.1:${port}`, '--allow-origin', origin], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(bin, ['--listen', `127.0.0.1:${port}`, '--allow-origin', origin, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stdout.on('data', (d) => log.push(String(d)));
   proc.stderr.on('data', (d) => log.push(String(d)));
   const t0 = Date.now();

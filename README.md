@@ -141,6 +141,7 @@ See [.env.example](.env.example) for the full list. The ones that matter most:
 
 - **Frontend:** static site (Vercel, Render). Vite inlines `VITE_*` variables at build time, so rebuild after changing them. Never put a secret in a `VITE_*` variable.
 - **Backend:** Node web service. Serves the WebSocket signaling endpoint and the HTTP API proxy on one port. Set `ALLOWED_ORIGINS`, `RATE_LIMIT_PER_MINUTE` and (behind a proxy) `TRUST_PROXY=1`.
+- **Backend with the Communication Engine (recommended):** one Docker web service from `deploy/engine/Dockerfile` (build context: repository root). It runs the server and the engine bridge together; browsers reach the engine at `/engine` on the same host, and calls and AIR then translate and speak through the engine (Talktual's own providers, keys stay on the server). Set the same variables as above; `ALLOWED_ORIGINS` must list the frontend, or the engine refuses the browser and Talktual uses the server directly. See [docs/engine_connection/PLAN.md](docs/engine_connection/PLAN.md).
 
 ## Limitations and troubleshooting
 

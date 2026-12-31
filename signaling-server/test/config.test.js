@@ -41,6 +41,19 @@ describe("validateEnv (Phase 1 condition: production settings)", () => {
     for (const env of cases) assert.equal(validateEnv(env).errors.length, 1, JSON.stringify(env));
   });
 
+  test("TRUST_PROXY=false means no proxy (it used to crash the server at start)", () => {
+    const { loadConfig } = require("../server");
+    assert.equal(loadConfig({ TRUST_PROXY: "false" }).trustProxy, false);
+    assert.equal(loadConfig({ TRUST_PROXY: "true" }).trustProxy, true);
+    assert.equal(loadConfig({ TRUST_PROXY: "1" }).trustProxy, 1);
+  });
+
+  test("ENGINE_BRIDGE must be a loopback host:port", () => {
+    assert.deepEqual(validateEnv({ ENGINE_BRIDGE: "127.0.0.1:8091" }).errors, []);
+    assert.equal(validateEnv({ ENGINE_BRIDGE: "10.0.0.5:8091" }).errors.length, 1);
+    assert.equal(validateEnv({ ENGINE_BRIDGE: "yes" }).errors.length, 1);
+  });
+
   test("accepts valid TRUST_PROXY forms", () => {
     for (const TRUST_PROXY of ["true", "false", "1", "2", "loopback", "10.0.0.0/8", "10.0.0.1, 192.168.0.0/16"]) {
       assert.deepEqual(validateEnv({ TRUST_PROXY }).errors, [], TRUST_PROXY);

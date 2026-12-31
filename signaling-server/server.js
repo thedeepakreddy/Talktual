@@ -10,6 +10,8 @@
 const express = require("express");
 const cors = require("cors");
 const http = require("http");
+const net = require("net");
+const proxyAddr = require("proxy-addr");
 const { Readable } = require("stream");
 const { WebSocketServer } = require("ws");
 const multer = require("multer");
@@ -91,13 +93,14 @@ function loadConfig(env = process.env) {
     /** Per-IP request budget for /api/* per minute. 0 disables the limiter. */
     rateLimitPerMinute: toInt(env.RATE_LIMIT_PER_MINUTE, 0),
     /**
-     * The Communication Engine bridge runs on this machine (ENGINE_BRIDGE=1)
-     * and applies RATE_LIMIT_PER_MINUTE to its own clients; its requests
-     * reach this server from loopback and are not counted again here.
+     * Where the Communication Engine bridge listens on this machine
+     * (ENGINE_BRIDGE=127.0.0.1:8091). When set, browsers reach it through
+     * this server at /engine, and its own requests to /api/* (from loopback)
+     * are not rate limited again: it applies the same budget to its clients.
      */
-    engineBridge: env.ENGINE_BRIDGE === "1",
+    engineBridge: parseEngineBridge(env.ENGINE_BRIDGE),
     /** Express "trust proxy" setting; set to 1 behind Render/Heroku-style proxies. */
-    trustProxy: env.TRUST_PROXY === undefined ? false : env.TRUST_PROXY === "true" ? true : toInt(env.TRUST_PROXY, env.TRUST_PROXY),
+    trustProxy: env.TRUST_PROXY === undefined || env.TRUST_PROXY === "" || env.TRUST_PROXY === "false" ? false : env.TRUST_PROXY === "true" ? true : toInt(env.TRUST_PROXY, env.TRUST_PROXY),
     heartbeatMs: toInt(env.HEARTBEAT_MS, 30000),
     cleanupMs: toInt(env.CLEANUP_MS, 30000),
   };
@@ -156,6 +159,10 @@ function validateEnv(env = process.env, { production = false } = {}) {
     else if (o.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(o)) {
       warnings.push(`ALLOWED_ORIGINS entry "${o}" uses http:// — browsers need https for the microphone outside localhost`);
     }
+  }
+
+  if (parseEngineBridge(env.ENGINE_BRIDGE) === null) {
+    errors.push("ENGINE_BRIDGE must be a loopback address with a port, e.g. 127.0.0.1:8091");
   }
 
   const tp = env.TRUST_PROXY;
@@ -230,6 +237,16 @@ const LANGUAGE_NAMES = {
 };
 
 const iso2 = (lang) => String(lang || "").split("-")[0].toLowerCase();
+/** Browsers reach the engine bridge here (WebSocket). */
+const ENGINE_PATH = "/engine";
+
+/** ENGINE_BRIDGE: a loopback host:port, or "" (off). Anything else is refused at startup (config check). */
+function parseEngineBridge(v) {
+  if (!v) return "";
+  const m = /^(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(String(v).trim());
+  return m && Number(m[2]) > 0 && Number(m[2]) < 65536 ? `${m[1]}:${m[2]}` : null;
+}
+
 /** A request from the engine bridge on this machine: loopback socket, not forwarded by a proxy. */
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const isEngineBridge = (req) => LOOPBACK.has(req.socket?.remoteAddress) && !req.headers["x-forwarded-for"];
@@ -331,6 +348,8 @@ function createServer(overrides = {}) {
       // captions are only offered when a real provider is configured.
       liveCaptions: translator !== "mymemory",
       voiceHints: cfg.voiceMirrorEnabled,
+      // The Communication Engine is reachable at /engine on this server.
+      engine: Boolean(cfg.engineBridge),
     });
   });
 
@@ -695,10 +714,60 @@ function createServer(overrides = {}) {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({
-    server,
+    noServer: true,
     maxPayload: cfg.maxWsPayloadBytes,
     verifyClient: (info) => originAllowed(info.origin || info.req.headers.origin),
   });
+  server.on("upgrade", (req, socket, head) => {
+    const path = (req.url || "/").split("?")[0];
+    if (path === ENGINE_PATH) return proxyEngine(req, socket, head);
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
+  });
+
+  /**
+   * /engine: a byte-for-byte pass-through to the engine bridge on this
+   * machine. The bridge checks the Origin itself (its --allow-origin list);
+   * this server adds the client's address for the bridge's rate limit.
+   */
+  function proxyEngine(req, socket, head) {
+    const origin = req.headers.origin;
+    if (!cfg.engineBridge || (origin && !originAllowed(origin))) {
+      socket.end("HTTP/1.1 " + (cfg.engineBridge ? "403 Forbidden" : "404 Not Found") + "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    const [host, port] = [cfg.engineBridge.slice(0, cfg.engineBridge.lastIndexOf(":")).replace(/^\[|\]$/g, ""), Number(cfg.engineBridge.slice(cfg.engineBridge.lastIndexOf(":") + 1))];
+    const upstream = net.connect({ host, port }, () => {
+      const lines = [`GET / HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        const k = req.rawHeaders[i];
+        if (k.toLowerCase() === "x-forwarded-for") continue;
+        lines.push(`${k}: ${req.rawHeaders[i + 1]}`);
+      }
+      // One address, from this server's view (req.ip honours TRUST_PROXY).
+      let client = req.socket.remoteAddress || "";
+      try {
+        client = proxyAddr(req, app.get("trust proxy fn"));
+      } catch {
+        /* keep the socket address */
+      }
+      lines.push(`X-Forwarded-For: ${client}`);
+      upstream.write(lines.join("\r\n") + "\r\n\r\n");
+      if (head && head.length) upstream.write(head);
+      socket.pipe(upstream).pipe(socket);
+    });
+    const close = () => {
+      socket.destroy();
+      upstream.destroy();
+    };
+    upstream.on("error", () => {
+      if (!socket.destroyed) socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      upstream.destroy();
+    });
+    upstream.setTimeout(0);
+    socket.on("error", close);
+    socket.on("close", () => upstream.destroy());
+    upstream.on("close", () => socket.destroy());
+  }
 
   // sessionId -> Session. A session has up to two *seats*. A seat survives an
   // unexpected socket drop for `resumeGraceMs` and can be reclaimed with its

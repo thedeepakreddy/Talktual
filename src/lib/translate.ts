@@ -4,6 +4,7 @@
 
 import { API_BASE } from "./config";
 import type { TranslationRequest, TranslationResult, TranslationErrorCode } from "../engine/ports";
+import { EngineUnavailable, EngineUntranslated, engineLink } from "./engineLink";
 
 export type TranslatorId = "gemini" | "deepl" | "mymemory";
 
@@ -13,6 +14,8 @@ export interface Capabilities {
   translator: TranslatorId;
   /** True when the translator is cheap/fast enough to run on interim text. */
   liveCaptions: boolean;
+  /** The Communication Engine is reachable at /engine on the server. */
+  engine?: boolean;
 }
 
 /**
@@ -42,6 +45,8 @@ const MAX_CACHE = 500;
 export function clearTranslationCache(): void {
   cache.clear();
   inFlight.clear();
+  // Engine sessions hold the phrases in flight: end them too.
+  engineLink().close();
 }
 
 function key(text: string, from: string, to: string) {
@@ -124,6 +129,27 @@ async function fetchTranslation(
   timedOut: () => boolean,
   callerSignal?: AbortSignal
 ): Promise<string> {
+  // The engine on the server, when it is there: it orders the phrases,
+  // translates them with the same providers and reports what it could not.
+  if (engineLink().usable()) {
+    try {
+      const text = await engineLink().translate(trimmed, from, to, combined);
+      remember(k, text);
+      return text;
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        if (callerSignal?.aborted && !timedOut()) throw err;
+        throw new TranslationError("Translation timed out", "timeout");
+      }
+      if (err instanceof EngineUntranslated) {
+        throw err.rateLimited
+          ? new TranslationError("Too many requests", "http", 429)
+          : new TranslationError(`Translation unavailable (${err.reason})`, "http", 502);
+      }
+      if (!(err instanceof EngineUnavailable)) throw err;
+      // Not reachable: the direct path below (Settings shows the engine state).
+    }
+  }
   let res: Response;
   try {
     res = await fetch(`${API_BASE}/api/translate`, {
@@ -152,11 +178,21 @@ async function fetchTranslation(
 }
 
 let capsPromise: Promise<Capabilities> | null = null;
+let knownCaps: Capabilities | null = null;
+
+/** The server's capabilities, if they have been fetched (no request is made). */
+export function knownCapabilities(): Capabilities | null {
+  return knownCaps;
+}
 
 export function getCapabilities(): Promise<Capabilities> {
   if (!capsPromise) {
     capsPromise = fetch(`${API_BASE}/api/capabilities`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((c: Capabilities) => {
+        knownCaps = c;
+        return c;
+      })
       .catch((): Capabilities => ({
         tts: false,
         stt: false,

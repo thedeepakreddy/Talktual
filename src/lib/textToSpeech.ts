@@ -9,6 +9,7 @@
 
 import { API_BASE } from "./config";
 import { audioContext } from "./audio";
+import { engineLink, type FramePlayer } from "./engineLink";
 
 import type { PlaybackItem, PlaybackListener, PlaybackPort, TtsRoute } from "../engine/ports";
 import type { RenderHints } from "../voicemirror/types";
@@ -303,6 +304,22 @@ async function playOne(
   // paying a round trip per segment.
   if (Date.now() < serverTtsSkipUntil) return speakInBrowser(text, lang, state, hints);
 
+  // The engine on the server speaks with the same server voice, in order and
+  // cancellable. Voice hints need the direct path (the engine's voice is the
+  // server's preset).
+  if (!hints && engineLink().usable() && (await audioContextRunning(AUDIO_RESUME_WAIT_MS))) {
+    const r = await engineLink().speak(text, lang, enginePlayer(state), state.controller.signal);
+    if (state.aborted || r === "cancelled") return { engine: "cancelled" };
+    if (r === "ok") return { engine: "server" };
+    if (r === "failed") {
+      // The engine reached the server and it could not speak: asking it again
+      // directly would fail the same way.
+      serverTtsSkipUntil = Date.now() + SERVER_FAILURE_BACKOFF_MS;
+      return speakInBrowser(text, lang, state, hints);
+    }
+    // Unavailable: the direct path below.
+  }
+
   const req = new AbortController();
   const forward = () => req.abort();
   state.controller.signal.addEventListener("abort", forward);
@@ -359,6 +376,52 @@ async function playOne(
   } finally {
     state.controller.signal.removeEventListener("abort", forward);
   }
+}
+
+/** Plays engine audio frames into this item's gain, at their positions. */
+function enginePlayer(state: PlaybackState): FramePlayer {
+  const ac = audioContext();
+  const gain = ac.createGain();
+  if (state.volume !== undefined && gain.gain) gain.gain.value = state.volume;
+  gain.connect(ac.destination);
+  state.gain = gain;
+  const LEAD = 0.12;
+  const MAX_AHEAD = 1;
+  let origin: number | null = null;
+  let end = 0;
+  return {
+    push(frame, sampleRate) {
+      if (state.aborted) return;
+      const view = new DataView(frame);
+      const count = Math.floor((frame.byteLength - 8) / 2);
+      if (count <= 0) return;
+      const offset = Number(view.getBigUint64(0, true)) / sampleRate;
+      let at = origin == null ? -1 : origin + offset;
+      if (at < ac.currentTime || at > ac.currentTime + MAX_AHEAD) {
+        at = ac.currentTime + LEAD;
+        origin = at - offset;
+      }
+      const buffer = ac.createBuffer(1, count, sampleRate);
+      const out = buffer.getChannelData(0);
+      for (let i = 0; i < count; i++) out[i] = view.getInt16(8 + i * 2, true) / 0x8000;
+      const node = ac.createBufferSource();
+      node.buffer = buffer;
+      node.connect(gain);
+      node.start(at);
+      state.sources.push(node);
+      end = Math.max(end, at + count / sampleRate);
+    },
+    remaining: () => Math.max(0, end - ac.currentTime),
+    stop() {
+      state.sources.forEach((n) => {
+        try {
+          n.stop();
+        } catch {
+          /* already finished */
+        }
+      });
+    },
+  };
 }
 
 async function speakInBrowser(text: string, lang: string, state: PlaybackState, hints?: RenderHints): Promise<Outcome> {

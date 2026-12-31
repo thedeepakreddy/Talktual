@@ -12,9 +12,18 @@ import { clearTranslationCache, getCapabilities } from '../lib/translate';
 import { playbackController } from '../lib/textToSpeech';
 import { micPermission, unlockAudio } from '../lib/audio';
 import { ASR_ENGINE } from '../lib/config';
+import { engineLink, type EngineState } from '../lib/engineLink';
 import type { Disclosure } from '../engine/privacy';
 
 /** Microphone permissions given on this device: AIR's and the call recognizers'. */
+/** What the Communication Engine on the server is doing for this page. */
+const ENGINE_STATUS: Record<EngineState, string> = {
+  off: 'Translation and voice go through the Communication Engine on the server when cloud processing is on.',
+  connecting: 'Connecting to the Communication Engine…',
+  connected: 'Translation and voice run through the Communication Engine on the server.',
+  unavailable: 'The Communication Engine is not reachable right now: translation and voice use the server directly.',
+};
+
 const PERMISSION_KEYS = [ambientConsentKey('browser-speech'), 'talktual.consent.v1.browser-speech', 'talktual.consent.v1.server-stt', 'talktual.consent.v1.ce-local'];
 const read = (k: string) => {
   try {
@@ -81,6 +90,8 @@ export function SettingsPage({ language, onLanguageChange }: { language: Languag
   const [cleared, setCleared] = useState(false);
   const [translator, setTranslator] = useState<string | null>(null);
   const [serverTts, setServerTts] = useState(false);
+  const [engineOffered, setEngineOffered] = useState(false);
+  const [engine, setEngine] = useState<EngineState>(() => engineLink().current);
   const [sample, setSample] = useState<'idle' | 'playing'>('idle');
   const sampleId = useRef<string | null>(null);
 
@@ -92,8 +103,10 @@ export function SettingsPage({ language, onLanguageChange }: { language: Languag
       .then((c) => {
         setTranslator(c.translator);
         setServerTts(c.tts);
+        setEngineOffered(c.engine === true);
       })
       .catch(() => {});
+    const offEngine = engineLink().onState(setEngine);
     const pc = playbackController();
     const off = pc.onStatus((id, status) => {
       if (id !== sampleId.current) return;
@@ -102,6 +115,7 @@ export function SettingsPage({ language, onLanguageChange }: { language: Languag
     });
     return () => {
       off();
+      offEngine();
       if (sampleId.current) pc.cancelAll();
     };
   }, []);
@@ -249,6 +263,11 @@ export function SettingsPage({ language, onLanguageChange }: { language: Languag
       )}
 
       <Section title="About">
+        {engineOffered && (
+          <p className="py-3 text-label text-fg-muted" data-testid="engine-status">
+            {ENGINE_STATUS[engine]}
+          </p>
+        )}
         <p className="py-3 text-label text-fg-muted">Talktual by AskDeepakAI. AIR listens to people near you: use it where listening is appropriate.</p>
       </Section>
 

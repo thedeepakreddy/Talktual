@@ -21,7 +21,8 @@ describe("health and capabilities", () => {
       const res = await fetch(srv.http + "/api/capabilities");
       const body = await res.json();
       // voiceHints: additive Phase 3 field (VoiceMirror prototype, off by default)
-      assert.deepEqual(body, { tts: false, stt: false, translator: "gemini", liveCaptions: true, voiceHints: false });
+      // engine: additive (the Communication Engine at /engine, off by default)
+      assert.deepEqual(body, { tts: false, stt: false, translator: "gemini", liveCaptions: true, voiceHints: false, engine: false });
       assert.ok(!JSON.stringify(body).includes("gm-secret-test"));
     }));
 
@@ -317,7 +318,7 @@ describe("abuse controls", () => {
     }));
 
   test("with ENGINE_BRIDGE, the engine bridge's loopback requests are not counted (it limits its own clients)", () =>
-    withServer({ rateLimitPerMinute: 1, engineBridge: true }, async (srv) => {
+    withServer({ rateLimitPerMinute: 1, engineBridge: "127.0.0.1:1" }, async (srv) => {
       const statuses = [];
       for (let i = 0; i < 3; i++) {
         statuses.push((await postJson(srv.http, "/api/translate", { text: "hi", from: "en", to: "en" })).status);
@@ -377,5 +378,74 @@ describe("VoiceMirror TTS hints (Phase 3)", () => {
         assert.equal(r.status, 400, JSON.stringify(voice));
       }
       assert.equal(srv.fetchCalls.length, 0);
+    }));
+});
+
+describe("Communication Engine pass-through (/engine)", () => {
+  const WebSocket = require("ws");
+  /** A stand-in bridge: echoes text and records what it was sent. */
+  async function fakeBridge() {
+    const seen = [];
+    const wss = new WebSocket.WebSocketServer({ port: 0, host: "127.0.0.1" });
+    wss.on("connection", (ws, req) => {
+      seen.push({ url: req.url, xff: req.headers["x-forwarded-for"], origin: req.headers.origin });
+      ws.on("message", (d) => ws.send("echo:" + d.toString()));
+    });
+    await new Promise((r) => wss.on("listening", r));
+    return { wss, seen, addr: `127.0.0.1:${wss.address().port}` };
+  }
+  const open = (url, opts) =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(url, opts);
+      ws.on("open", () => resolve(ws));
+      ws.on("error", reject);
+      ws.on("unexpected-response", (_req, res) => reject(new Error(String(res.statusCode))));
+    });
+
+  test("off by default: /engine is 404 and capabilities say no engine", () =>
+    withServer({}, async (srv) => {
+      await assert.rejects(open(srv.wsUrl + "/engine"), /404/);
+      assert.equal((await (await fetch(srv.http + "/api/capabilities")).json()).engine, false);
+    }));
+
+  test("on: frames pass through both ways; the bridge sees the browser's origin and address", async () => {
+    const b = await fakeBridge();
+    try {
+      await withServer({ engineBridge: b.addr }, async (srv) => {
+        assert.equal((await (await fetch(srv.http + "/api/capabilities")).json()).engine, true);
+        const ws = await open(srv.wsUrl + "/engine", { headers: { Origin: "https://app.example", "X-Forwarded-For": "198.51.100.1" } });
+        const reply = new Promise((r) => ws.once("message", (d) => r(d.toString())));
+        ws.send("hello");
+        assert.equal(await reply, "echo:hello");
+        ws.close();
+        assert.equal(b.seen.length, 1);
+        assert.equal(b.seen[0].url, "/");
+        assert.equal(b.seen[0].origin, "https://app.example");
+        // Without TRUST_PROXY a client's own X-Forwarded-For is replaced, not passed on.
+        assert.equal(b.seen[0].xff, "127.0.0.1");
+        // Signaling still works on the same server.
+        const sig = await open(srv.wsUrl);
+        sig.close();
+      });
+    } finally {
+      b.wss.close();
+    }
+  });
+
+  test("a disallowed origin is refused before reaching the bridge", async () => {
+    const b = await fakeBridge();
+    try {
+      await withServer({ engineBridge: b.addr, allowedOrigins: ["https://ok.example"] }, async (srv) => {
+        await assert.rejects(open(srv.wsUrl + "/engine", { headers: { Origin: "https://evil.example" } }), /403/);
+        assert.equal(b.seen.length, 0);
+      });
+    } finally {
+      b.wss.close();
+    }
+  });
+
+  test("a bridge that is down gives 502, not a hang", () =>
+    withServer({ engineBridge: "127.0.0.1:1" }, async (srv) => {
+      await assert.rejects(open(srv.wsUrl + "/engine"), /502|ECONNRESET|socket hang up/);
     }));
 });
