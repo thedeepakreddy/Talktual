@@ -147,7 +147,7 @@ try {
     await lab.getByRole('heading', { name: 'Engine Lab' }).waitFor();
     await lab.getByLabel('Bridge address').fill(`ws://127.0.0.1:${BRIDGE_PORT}`);
     await lab.getByRole('button', { name: 'Connect', exact: true }).click();
-    await lab.getByText(/Connected · 1 recognizer/).waitFor({ timeout: 10000 });
+    await lab.getByText(/Connected · 2 recognizer/).waitFor({ timeout: 10000 });
     const hold = lab.getByRole('button', { name: 'Hold to talk' });
     await hold.hover();
     await lab.mouse.down();

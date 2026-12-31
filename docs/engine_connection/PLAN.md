@@ -55,6 +55,19 @@ browser (Talktual)                 server (one service)
 | Lens (camera) | Not in the app | needs OCR, which the engine does not have |
 | Profile voices (Phase 8) | Not in the app | blocked by Phase 8 policy |
 
+## Security of the public engine
+
+* The bridge listens on 127.0.0.1 only. Browsers reach it through the
+  server's `/engine`, which forwards only the engine protocol (always path
+  `/`): the bridge's `/api/v1` and its local principal are not reachable
+  from outside.
+* With `ALLOWED_ORIGINS` set, `/engine` refuses other sites and clients
+  without an `Origin` (scripts). The bridge checks the origin again.
+* Per client address: `RATE_LIMIT_PER_MINUTE` counts translated phrases
+  and voice requests; at most `ENGINE_MAX_CONNECTIONS_PER_CLIENT` (default
+  24) open engine connections, then 429. One browser uses at most five.
+  The engine itself holds at most 64 sessions.
+
 ## Slices
 
 | # | Slice | Status |
@@ -65,6 +78,8 @@ browser (Talktual)                 server (one service)
 | E4 | Front end: fallback, Settings status | done |
 | E5 | Server `/engine` pass-through; `deploy/engine` (Dockerfile, start script) | done; start script run locally; image not built here (no Docker daemon in this environment) |
 | E6 | Browser e2e with the real server and bridge (`e2e/engine.mjs`, 7 steps) | done |
+| E7 | Hardening: Origin required at `/engine`, connections per client capped | done (server and bridge tests) |
+| E8 | CI: `web.yml` (type-check, unit, server, build); `bridge` job (bridge tests with the real adapter, then `e2e/engine.mjs`) | added; commands run locally, first GitHub run pending |
 
 ## Deploy (owner)
 

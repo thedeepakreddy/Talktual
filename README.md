@@ -113,8 +113,8 @@ Without `VITE_ASR_ENGINE=ce`, Talktual behaves exactly as before.
 | `npm test` | Client unit/component tests (Vitest + jsdom) |
 | `npm run test:server` | Server API + signaling tests (`node:test`, providers stubbed) |
 | `npm run build` | Production build |
-| `npm run test:all` | All four of the above — the CI gate |
-| `npm run test:e2e` | Browser suites against the production build and a real server: smoke, relay-only recovery, emulated compatibility (needs Playwright + Chromium installed) |
+| `npm run test:all` | All four of the above — the CI gate (`.github/workflows/web.yml`) |
+| `npm run test:e2e` | Browser suites against the production build and a real server: smoke, the app through the Communication Engine, relay-only recovery, emulated compatibility and more (needs Playwright + Chromium, and the scripted bridge: `cargo build --example scripted_bridge` in `communication-engine/adapters/talktual-bridge`) |
 | `node e2e/privacy-probe.mjs` | Checks that nothing listens in an idle call |
 | `node e2e/ce-lab.mjs` / `node e2e/ce-api.mjs` / `node e2e/ce-bridge.mjs` | Engine Lab and API through the scripted bridge; the call and Lab with the real recognizer (needs `CE_SHERPA_MODEL_DIR`). See [the testing guide](communication-engine/docs/release/testing-guide.md) |
 | `node e2e/latency.mjs . 30` / `node e2e/perf.mjs` | Emulated turn latency / server benchmark |

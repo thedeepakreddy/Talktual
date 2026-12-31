@@ -379,3 +379,55 @@ async fn a_remote_voice_needs_allow_remote() {
         .await;
     assert_eq!(e["type"], "error", "{e}");
 }
+
+/// A public deployment caps open connections per client address: over the
+/// cap the handshake is refused (429), and a closed connection frees its slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connections_per_client_are_capped_and_released() {
+    let en = LanguageTag::parse("en").unwrap();
+    let factory = ScriptedFactory::new(vec![UtteranceScript::progressive("hello", 100)])
+        .with_capabilities(move |c| c.languages = LanguageSupport::Fixed(vec![en.clone()]));
+    let cfg = BridgeConfig {
+        max_connections_per_client: 2,
+        trust_proxy: true,
+        ..BridgeConfig::default()
+    };
+    let bridge = Bridge::start(factory, cfg).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(bridge.serve(listener));
+
+    let from = |ip: &str| {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut r = url.as_str().into_client_request().unwrap();
+        r.headers_mut()
+            .insert("x-forwarded-for", ip.parse().unwrap());
+        r
+    };
+    let (mut a, _) = tokio_tungstenite::connect_async(from("203.0.113.7"))
+        .await
+        .unwrap();
+    let (_b, _) = tokio_tungstenite::connect_async(from("203.0.113.7"))
+        .await
+        .unwrap();
+    match tokio_tungstenite::connect_async(from("203.0.113.7")).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 429),
+        other => panic!("expected 429, got {other:?}"),
+    }
+    // Another client is not affected.
+    let (_c, _) = tokio_tungstenite::connect_async(from("198.51.100.9"))
+        .await
+        .unwrap();
+
+    // Closing one connection frees its slot (once the bridge has seen the close).
+    a.close(None).await.unwrap();
+    while a.next().await.is_some() {}
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match tokio_tungstenite::connect_async(from("203.0.113.7")).await {
+            Ok(_) => break,
+            Err(_) if tokio::time::Instant::now() < deadline => tokio::task::yield_now().await,
+            Err(e) => panic!("slot not released: {e}"),
+        }
+    }
+}

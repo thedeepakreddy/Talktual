@@ -63,7 +63,7 @@ try {
     await page.getByRole('heading', { name: 'Engine Lab' }).waitFor();
     await page.getByLabel('Bridge address').fill(bridge.url);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await page.getByText(/Connected · 1 recognizer/).waitFor({ timeout: 15000 });
+    await page.getByText(/Connected · 2 recognizer/).waitFor({ timeout: 15000 });
     await panel.getByRole('button', { name: 'Connect to the API' }).click();
     await panel.getByText('v1 (1.0)').waitFor({ timeout: 10000 });
     const text = await panel.innerText();

@@ -437,6 +437,8 @@ describe("Communication Engine pass-through (/engine)", () => {
     try {
       await withServer({ engineBridge: b.addr, allowedOrigins: ["https://ok.example"] }, async (srv) => {
         await assert.rejects(open(srv.wsUrl + "/engine", { headers: { Origin: "https://evil.example" } }), /403/);
+        // A script without an Origin is refused too when there is an allowlist.
+        await assert.rejects(open(srv.wsUrl + "/engine"), /403/);
         assert.equal(b.seen.length, 0);
       });
     } finally {

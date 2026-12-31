@@ -333,7 +333,7 @@ export async function startWeb({ webPort, outDir, cwd = root, buildEnv = {} }) {
 }
 
 /** Path of CE's scripted bridge (cargo build --example scripted_bridge). */
-export const SCRIPTED_BRIDGE = path.join(root, 'communication-engine/adapters/talktual-bridge/target/debug/examples/scripted_bridge');
+export const SCRIPTED_BRIDGE = process.env.CE_SCRIPTED_BRIDGE || path.join(root, 'communication-engine/adapters/talktual-bridge/target/debug/examples/scripted_bridge');
 
 /**
  * Starts the real Talktual ↔ CE bridge with CE's scripted recognizer (every

@@ -1,0 +1,10 @@
+# Keep the Docker build context small: no build output, dependencies or local files.
+**/target
+**/node_modules
+dist
+e2e/.dist*
+.git
+*.log
+.env
+.env.*
+!.env.example

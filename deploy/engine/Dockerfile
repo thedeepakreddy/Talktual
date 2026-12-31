@@ -4,7 +4,8 @@
 # The speech model and native libraries come from the project's own
 # checksum-verified fetch script (ADR-0023); no key is baked in.
 
-FROM rust:1.89-bookworm AS bridge
+FROM rust:1-bookworm AS bridge
+# communication-engine/rust-toolchain.toml pins the toolchain; rustup installs it.
 WORKDIR /src
 COPY communication-engine communication-engine
 RUN communication-engine/adapters/ce-asr-sherpa/scripts/fetch-model.sh /models

@@ -18,6 +18,9 @@ for o in "${origins[@]}"; do
 done
 # The server does not count the bridge's requests; the bridge counts its clients'.
 [[ -n "${RATE_LIMIT_PER_MINUTE:-}" ]] && args+=(--rate-limit-per-minute "$RATE_LIMIT_PER_MINUTE")
+# One browser opens at most five engine connections (four language pairs and
+# the voice); the default leaves room for a few people behind one address.
+args+=(--max-connections-per-client "${ENGINE_MAX_CONNECTIONS_PER_CLIENT:-24}")
 
 "${TALKTUAL_BRIDGE_BIN:-/app/bin/talktual-bridge}" "${args[@]}" &
 bridge=$!

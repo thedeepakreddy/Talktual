@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! CE_SHERPA_MODEL_DIR=… talktual-bridge [--listen 127.0.0.1:8091] [--allow-origin http://localhost:5173]…
-//!     [--services http://127.0.0.1:8080] [--rate-limit-per-minute N] [--trust-proxy]
+//!     [--services http://127.0.0.1:8080] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N]
 //! talktual-bridge [--allow-origin …]… --print-config   # the effective settings, then exit
 //! ```
 
@@ -37,9 +37,16 @@ async fn main() -> ExitCode {
                 }
             },
             "--trust-proxy" => cfg.trust_proxy = true,
+            "--max-connections-per-client" => match args.next().map(|v| v.parse::<u32>()) {
+                Some(Ok(n)) => cfg.max_connections_per_client = n,
+                _ => {
+                    eprintln!("--max-connections-per-client needs a number");
+                    return ExitCode::FAILURE;
+                }
+            },
             "-h" | "--help" => {
                 println!(
-                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--log-finals FILE.jsonl] [--print-config]\nenv: CE_SHERPA_MODEL_DIR"
+                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N] [--log-finals FILE.jsonl] [--print-config]\nenv: CE_SHERPA_MODEL_DIR"
                 );
                 return ExitCode::SUCCESS;
             }

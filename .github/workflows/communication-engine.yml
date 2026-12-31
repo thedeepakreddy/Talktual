@@ -1,12 +1,12 @@
 name: communication-engine
 
-# Runs only when the Rust Communication Engine (or this workflow) changes, so
-# the existing Talktual web/server pipeline is unaffected.
+# Runs when the Rust Communication Engine, this workflow, or the app's side of
+# the engine connection changes.
 on:
   push:
-    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml"]
+    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml", "signaling-server/**", "src/lib/engineLink.ts", "e2e/engine.mjs", "e2e/harness.mjs"]
   pull_request:
-    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml"]
+    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml", "signaling-server/**", "src/lib/engineLink.ts", "e2e/engine.mjs", "e2e/harness.mjs"]
 
 permissions:
   contents: read
@@ -46,3 +46,49 @@ jobs:
         run: |
           rustup toolchain install 1.85.0 --profile minimal
           cargo +1.85.0 check --workspace --all-targets --all-features
+
+  # The Talktual bridge (its own lockfile, outside the workspace) with the
+  # real recognizer adapter, then the browser test of the app through the
+  # engine (real server, real bridge, stubbed providers). Closes R-12.
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: communication-engine/adapters/talktual-bridge
+    steps:
+      - uses: actions/checkout@v4
+      - name: Model paths
+        run: |
+          echo "SHERPA_ONNX_ARCHIVE_DIR=$HOME/ce-models/native" >> "$GITHUB_ENV"
+          echo "CE_SHERPA_MODEL_DIR=$HOME/ce-models/sherpa-onnx-streaming-zipformer-en-2023-06-26" >> "$GITHUB_ENV"
+      - name: Install ALSA headers (cpal backend on Linux)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Model and native libraries (checksum-verified, ADR-0023)
+        uses: actions/cache@v4
+        with:
+          path: ~/ce-models
+          key: ce-models-${{ hashFiles('communication-engine/adapters/ce-asr-sherpa/scripts/fetch-model.sh') }}
+      - run: ../ce-asr-sherpa/scripts/fetch-model.sh "$HOME/ce-models"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: communication-engine/adapters/talktual-bridge
+      - run: cargo fmt --check
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked --example scripted_bridge
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: App dependencies and a browser
+        working-directory: .
+        run: |
+          npm ci
+          npm ci --prefix signaling-server
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Browser test through the engine
+        working-directory: .
+        env:
+          CE_SCRIPTED_BRIDGE: communication-engine/adapters/talktual-bridge/target/release/examples/scripted_bridge
+        run: node e2e/engine.mjs

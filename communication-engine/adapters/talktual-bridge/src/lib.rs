@@ -80,7 +80,7 @@ pub fn engine_config() -> communication_engine::contracts::config::EngineConfig 
 pub fn config_text(cfg: &BridgeConfig) -> String {
     let engine = serde_json::to_string(&engine_config()).unwrap_or_default();
     format!(
-        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\nservices {:?} rate_limit_per_minute={} trust_proxy={}\napi {:?}\n",
+        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\nservices {:?} rate_limit_per_minute={} trust_proxy={} max_connections_per_client={}\napi {:?}\n",
         cfg.allowed_origins,
         cfg.stop_timeout.as_millis(),
         cfg.recognition,
@@ -92,6 +92,7 @@ pub fn config_text(cfg: &BridgeConfig) -> String {
         cfg.services,
         cfg.requests_per_minute,
         cfg.trust_proxy,
+        cfg.max_connections_per_client,
         api_config(),
     )
 }
@@ -121,6 +122,10 @@ pub struct BridgeConfig {
     /// Take the client address from the last `X-Forwarded-For` entry (one
     /// trusted proxy in front, e.g. Render).
     pub trust_proxy: bool,
+    /// Open connections allowed per client address (0: no limit). A public
+    /// deployment sets it so one client cannot hold every engine session.
+    /// Over the limit the handshake is refused with 429.
+    pub max_connections_per_client: u32,
 }
 
 impl Default for BridgeConfig {
@@ -141,6 +146,7 @@ impl Default for BridgeConfig {
             services: None,
             requests_per_minute: 0,
             trust_proxy: false,
+            max_connections_per_client: 0,
         }
     }
 }
@@ -191,6 +197,25 @@ pub struct Bridge {
     host_text: HostText,
     services: bool,
     budget: Mutex<std::collections::HashMap<std::net::IpAddr, (std::time::Instant, u32)>>,
+    open: Arc<Mutex<std::collections::HashMap<std::net::IpAddr, u32>>>,
+}
+
+/// One admitted connection of a client; released when dropped.
+struct Slot {
+    open: Arc<Mutex<std::collections::HashMap<std::net::IpAddr, u32>>>,
+    ip: std::net::IpAddr,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut open = self.open.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = open.get_mut(&self.ip) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                open.remove(&self.ip);
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Bridge {
@@ -269,6 +294,7 @@ impl Bridge {
             host_text,
             services: services.is_some(),
             budget: Mutex::new(std::collections::HashMap::new()),
+            open: Arc::new(Mutex::new(std::collections::HashMap::new())),
             engine,
             backend,
             open_lock: tokio::sync::Mutex::new(()),
@@ -304,6 +330,11 @@ impl Bridge {
         let api_cb = api.clone();
         let forwarded = Arc::new(Mutex::new(None::<std::net::IpAddr>));
         let forwarded_cb = forwarded.clone();
+        let cap = self.cfg.max_connections_per_client;
+        let trust_proxy = self.cfg.trust_proxy;
+        let open = self.open.clone();
+        let admitted = Arc::new(Mutex::new(None::<std::net::IpAddr>));
+        let admitted_cb = admitted.clone();
         // The callback's signature (and its large error type) is fixed by
         // tungstenite's handshake API.
         #[allow(clippy::result_large_err)]
@@ -316,12 +347,31 @@ impl Bridge {
                 return Err(r);
             }
             // The proxy in front (if trusted) appends the client address.
-            *forwarded_cb.lock().unwrap_or_else(|p| p.into_inner()) = req
+            let xff: Option<std::net::IpAddr> = req
                 .headers()
                 .get("x-forwarded-for")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.rsplit(',').next())
                 .and_then(|v| v.trim().parse().ok());
+            *forwarded_cb.lock().unwrap_or_else(|p| p.into_inner()) = xff;
+            if cap > 0 {
+                let ip = match xff {
+                    Some(ip) if trust_proxy => ip,
+                    _ => peer.ip(),
+                };
+                let mut open = open.lock().unwrap_or_else(|p| p.into_inner());
+                let n = open.entry(ip).or_insert(0);
+                if *n >= cap {
+                    if *n == 0 {
+                        open.remove(&ip);
+                    }
+                    let mut r = ErrorResponse::new(Some("too many connections".into()));
+                    *r.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+                    return Err(r);
+                }
+                *n += 1;
+                *admitted_cb.lock().unwrap_or_else(|p| p.into_inner()) = Some(ip);
+            }
             let path = req.uri().path();
             if path == API_PATH {
                 *api_cb.lock().unwrap_or_else(|p| p.into_inner()) = true;
@@ -332,7 +382,17 @@ impl Bridge {
             }
             Ok(resp)
         };
-        let Ok(ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else {
+        let accepted = tokio_tungstenite::accept_hdr_async(tcp, check).await;
+        // Held for the connection's life (also released if the handshake failed).
+        let _slot = admitted
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+            .map(|ip| Slot {
+                open: self.open.clone(),
+                ip,
+            });
+        let Ok(ws) = accepted else {
             return;
         };
         if *api.lock().unwrap_or_else(|p| p.into_inner()) {

@@ -731,7 +731,9 @@ function createServer(overrides = {}) {
    */
   function proxyEngine(req, socket, head) {
     const origin = req.headers.origin;
-    if (!cfg.engineBridge || (origin && !originAllowed(origin))) {
+    // Browsers always send Origin on a WebSocket. With an allowlist, a client
+    // without one (a script) is refused: the engine is for this app's pages.
+    if (!cfg.engineBridge || !originAllowed(origin)) {
       socket.end("HTTP/1.1 " + (cfg.engineBridge ? "403 Forbidden" : "404 Not Found") + "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }

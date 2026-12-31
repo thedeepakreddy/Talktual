@@ -71,7 +71,7 @@ try {
     await page.getByRole('heading', { name: 'Engine Lab' }).waitFor();
     await page.getByLabel('Bridge address').fill(bridge.url);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await page.getByText(/Connected · 1 recognizer/).waitFor({ timeout: 15000 });
+    await page.getByText(/Connected · 2 recognizer/).waitFor({ timeout: 15000 });
     await page.getByText('Hands-free').first().click();
     for (const name of [
       'Run audio intelligence (Phase 3)',

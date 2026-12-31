@@ -33,9 +33,13 @@ async fn main() -> ExitCode {
                 cfg.requests_per_minute = args.next().and_then(|v| v.parse().ok()).unwrap_or(0);
             }
             "--trust-proxy" => cfg.trust_proxy = true,
+            "--max-connections-per-client" => {
+                cfg.max_connections_per_client =
+                    args.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
             other => {
                 eprintln!(
-                    "unknown argument: {other} (usage: scripted_bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services URL] [--rate-limit-per-minute N] [--trust-proxy] [--print-config])"
+                    "unknown argument: {other} (usage: scripted_bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services URL] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N] [--print-config])"
                 );
                 return ExitCode::FAILURE;
             }
