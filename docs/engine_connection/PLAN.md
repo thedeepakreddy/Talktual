@@ -79,7 +79,7 @@ browser (Talktual)                 server (one service)
 | E5 | Server `/engine` pass-through; `deploy/engine` (Dockerfile, start script) | done; start script run locally; image not built here (no Docker daemon in this environment) |
 | E6 | Browser e2e with the real server and bridge (`e2e/engine.mjs`, 7 steps) | done |
 | E7 | Hardening: Origin required at `/engine`, connections per client capped | done (server and bridge tests) |
-| E8 | CI: `web.yml` (type-check, unit, server, build); `bridge` job (bridge tests with the real adapter, then `e2e/engine.mjs`) | added; commands run locally, first GitHub run pending |
+| E8 | CI: `web.yml` (type-check, unit, server, build); `bridge` job (bridge tests with the real adapter, then `e2e/engine.mjs`) | done; first GitHub run green on `5f2f9d4` (all 8 jobs) |
 
 ## Deploy (owner)
 

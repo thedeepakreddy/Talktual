@@ -70,7 +70,7 @@ Open items from `risks.md`:
 * **R-1** — the real model is untried with a human voice;
 * **R-3** — no authentication beyond loopback;
 * **R-6** — no soak;
-* **R-12** — the bridge is not in CI;
+* **R-12** — closed 2026-12-31: the bridge is in CI (`risks.md`);
 * **R-9, R-14** — O-1 and O-2, not traced (low).
 
 Accepted for owner testing only: **R-2**, the local principal.
@@ -89,7 +89,7 @@ Accepted for owner testing only: **R-2**, the local principal.
   3. the owner's authorization (A-7);
   4. for any use beyond one computer, authentication and TLS (R-3, S-1, S-2,
      S-3);
-  5. a soak run (R-6) and the bridge in CI (R-12).
+  5. a soak run (R-6). (The bridge in CI, R-12, is done.)
 
 ## Decisions only the owner can make
 
