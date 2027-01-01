@@ -83,8 +83,10 @@ browser (Talktual)                 server (one service)
 
 ## Deploy (owner)
 
-1. Create one Docker web service from this repository, Dockerfile
-   `deploy/engine/Dockerfile`, build context the repository root.
+1. Render: **New + → Blueprint**, pick this repository; `render.yaml`
+   describes the service. Elsewhere: one Docker web service from this
+   repository, Dockerfile `deploy/engine/Dockerfile`, build context the
+   repository root.
 2. Environment: `ALLOWED_ORIGINS` (the frontend origin, required for the
    engine), `RATE_LIMIT_PER_MINUTE`, `TRUST_PROXY=1`, and the provider keys as
    today (`GEMINI_API_KEY`/`DEEPL_API_KEY`, `ELEVENLABS_API_KEY`).

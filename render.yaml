@@ -1,0 +1,25 @@
+# Render Blueprint: the Talktual server with the Communication Engine, one
+# Docker web service. In Render: New + → Blueprint → this repository.
+# Render asks for the values marked `sync: false` (keys are never stored here).
+services:
+  - type: web
+    name: talktual-engine
+    runtime: docker
+    dockerfilePath: ./deploy/engine/Dockerfile
+    dockerContext: .
+    plan: free            # "starter" stays awake; free sleeps after ~15 idle minutes
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ALLOWED_ORIGINS    # your website, e.g. https://your-site.example (no trailing /)
+        sync: false
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "600"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DEEPL_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
