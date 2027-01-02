@@ -8,6 +8,7 @@
 // directly (`node server.js`) loads .env and listens, exactly as before.
 
 const express = require("express");
+const fs = require("fs");
 const cors = require("cors");
 const http = require("http");
 const net = require("net");
@@ -39,6 +40,54 @@ function parseVoiceCatalog(raw) {
     out[k] = v;
   }
   return out;
+}
+
+/** Always part of the engine on this server (recognition, native runtime). */
+const ENGINE_CREDITS = Object.freeze([
+  { kind: "recognition", name: "Streaming Zipformer, English (sherpa-onnx-streaming-zipformer-en-2023-06-26)", licence: "Apache-2.0", credit: "k2-fsa / Next-gen Kaldi" },
+  { kind: "library", name: "sherpa-onnx", licence: "Apache-2.0", credit: "k2-fsa / Next-gen Kaldi" },
+  { kind: "library", name: "ONNX Runtime", licence: "MIT", credit: "Microsoft" },
+]);
+/** With the own models: their runtime and the pronunciation program (D-27). */
+const OWN_MODEL_LIBRARIES = Object.freeze([
+  { kind: "library", name: "candle", licence: "MIT OR Apache-2.0", credit: "Hugging Face" },
+  { kind: "program", name: "eSpeak NG (pronunciation, run as a separate program)", licence: "GPL-3.0-or-later", credit: "eSpeak NG contributors" },
+]);
+const CATALOG_MAX_BYTES = 1024 * 1024;
+const CATALOG_MAX_ENTRIES = 512;
+const creditText = (v) => typeof v === "string" && v.trim().length > 0 && v.length <= 400 && !/[\u0000-\u001f]/.test(v);
+
+/**
+ * The own models' credits from their catalogue (own-models.json), or null
+ * if it cannot be read or any entry lacks a licence or credit.
+ */
+function readCatalogCredits(file, log = () => {}) {
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > CATALOG_MAX_BYTES) throw new Error("not a file or too large");
+    const c = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (c === null || typeof c !== "object" || c.version !== 1) throw new Error("unknown catalogue version");
+    const translation = Array.isArray(c.translation) ? c.translation : [];
+    const voices = Array.isArray(c.voices) ? c.voices : [];
+    if (translation.length + voices.length > CATALOG_MAX_ENTRIES) throw new Error("too many entries");
+    const items = [];
+    const seen = new Set();
+    for (const t of translation) {
+      if (!t || !creditText(t.licence) || !creditText(t.credit) || !creditText(t.from) || !creditText(t.to)) throw new Error("translation entry without licence or credit");
+      const key = `${t.credit}\u0000${t.licence}`;
+      if (seen.has(key)) continue; // a group model serves several directions
+      seen.add(key);
+      items.push({ kind: "translation", name: `${t.from} → ${t.to}`, licence: t.licence, credit: t.credit });
+    }
+    for (const v of voices) {
+      if (!v || !creditText(v.licence) || !creditText(v.credit) || !creditText(v.id) || !creditText(v.lang)) throw new Error("voice entry without licence or credit");
+      items.push({ kind: "voice", name: `${v.id} (${v.lang})`, licence: v.licence, credit: v.credit });
+    }
+    return Object.freeze(items);
+  } catch (err) {
+    log(`credits: own models catalogue unreadable (${err.message})`);
+    return null;
+  }
 }
 
 function loadConfig(env = process.env) {
@@ -99,6 +148,9 @@ function loadConfig(env = process.env) {
      * are not rate limited again: it applies the same budget to its clients.
      */
     engineBridge: parseEngineBridge(env.ENGINE_BRIDGE),
+    // The own models' catalogue (start.sh sets it when the bridge runs them):
+    // its licences and credits are shown on the app's credits page.
+    ownModelsCatalog: env.OWN_MODELS_CATALOG || undefined,
     /** Express "trust proxy" setting; set to 1 behind Render/Heroku-style proxies. */
     trustProxy: env.TRUST_PROXY === undefined || env.TRUST_PROXY === "" || env.TRUST_PROXY === "false" ? false : env.TRUST_PROXY === "true" ? true : toInt(env.TRUST_PROXY, env.TRUST_PROXY),
     heartbeatMs: toInt(env.HEARTBEAT_MS, 30000),
@@ -351,6 +403,24 @@ function createServer(overrides = {}) {
       // The Communication Engine is reachable at /engine on this server.
       engine: Boolean(cfg.engineBridge),
     });
+  });
+
+  // ==========================================
+  // CREDITS
+  // ==========================================
+  // What the engine runs on this server, with licences and authors
+  // (attribution is a licence condition for the CC-BY voices).
+  let ownCredits;
+  app.get("/api/credits", (_req, res) => {
+    const items = [];
+    let incomplete = false;
+    if (cfg.engineBridge) items.push(...ENGINE_CREDITS);
+    if (cfg.ownModelsCatalog) {
+      if (ownCredits === undefined) ownCredits = readCatalogCredits(cfg.ownModelsCatalog, log);
+      if (ownCredits) items.push(...ownCredits, ...OWN_MODEL_LIBRARIES);
+      else incomplete = true; // never a partial list passed off as complete
+    }
+    res.json({ items, ...(incomplete ? { incomplete: true } : {}) });
   });
 
   app.get("/health", (_req, res) => res.json({ ok: true }));
@@ -1002,7 +1072,7 @@ function createServer(overrides = {}) {
   return { app, server, wss, sessions, config: cfg, activeTranslator, close };
 }
 
-module.exports = { createServer, loadConfig, validateEnv, LANGUAGE_NAMES, SESSION_ID_RE };
+module.exports = { createServer, loadConfig, validateEnv, readCatalogCredits, LANGUAGE_NAMES, SESSION_ID_RE };
 
 if (require.main === module) {
   require("dotenv").config({ quiet: true });

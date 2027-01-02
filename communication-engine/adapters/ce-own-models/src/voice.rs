@@ -83,6 +83,21 @@ struct SherpaVoice {
     tts: sherpa_onnx::OfflineTts,
     rate: u32,
     config: PiperConfig,
+    /// Speaker id inside the model.
+    speaker: i32,
+}
+
+/// The speaker of `voice` in its model: required for a multi-speaker
+/// model (never a silent default: each speaker is a different person),
+/// absent or 0 for a single-speaker one.
+fn speaker_of(config: &PiperConfig, voice: &Voice) -> Result<i32, &'static str> {
+    match (config.num_speakers, voice.speaker) {
+        (1, None | Some(0)) => Ok(0),
+        (1, Some(_)) => Err("the catalogue names a speaker, but the voice has one speaker"),
+        (_, None) => Err("the voice has several speakers and the catalogue names none"),
+        (n, Some(s)) if s < n => i32::try_from(s).map_err(|_| "the speaker is out of range"),
+        _ => Err("the catalogue's speaker is not in the voice"),
+    }
 }
 
 impl VoiceLoader for PiperLoader {
@@ -100,6 +115,7 @@ impl VoiceLoader for PiperLoader {
                 "the voice config's espeak-ng voice differs from the catalogue's",
             ));
         }
+        let speaker = speaker_of(&config, voice).map_err(|m| load_error("own.voice_load", m))?;
         // The prepared files must exist and match the config (piper::prepare).
         let prepared = paths.sherpa_model.is_file()
             && std::fs::read_to_string(&paths.tokens).is_ok_and(|t| t == config.tokens_text());
@@ -136,7 +152,12 @@ impl VoiceLoader for PiperLoader {
                     "the voice model's sample rate differs from its config",
                 )
             })?;
-        Ok(Box::new(SherpaVoice { tts, rate, config }))
+        Ok(Box::new(SherpaVoice {
+            tts,
+            rate,
+            config,
+            speaker,
+        }))
     }
 }
 
@@ -152,6 +173,7 @@ impl VoiceEngine for SherpaVoice {
         }
         let config = sherpa_onnx::GenerationConfig {
             speed,
+            sid: self.speaker,
             phoneme_codepoints: Some(vec![codepoints]),
             ..Default::default()
         };
@@ -562,5 +584,45 @@ impl SynthesisStream for OwnStream {
         };
         self.sequence += 1;
         Ok(Some(chunk))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(speakers: u32) -> PiperConfig {
+        PiperConfig::parse(&format!(
+            r#"{{"audio":{{"sample_rate":22050}},"espeak":{{"voice":"hu"}},"num_speakers":{speakers},
+            "phoneme_id_map":{{" ":[3],"_":[0],"^":[1],"$":[2],"a":[14]}}}}"#
+        ))
+        .unwrap()
+    }
+
+    fn voice(speaker: Option<u32>) -> Voice {
+        Voice {
+            lang: "hu".into(),
+            id: "v".into(),
+            path: "p".into(),
+            model: "m.onnx".into(),
+            espeak: "hu".into(),
+            f0_hz: None,
+            speaker,
+            licence: "l".into(),
+            credit: "c".into(),
+        }
+    }
+
+    #[test]
+    fn a_multi_speaker_voice_needs_its_speaker_named() {
+        assert_eq!(speaker_of(&config(1), &voice(None)), Ok(0));
+        assert_eq!(speaker_of(&config(1), &voice(Some(0))), Ok(0));
+        assert!(speaker_of(&config(1), &voice(Some(1))).is_err());
+        // Never a silent default: each speaker is a different person.
+        assert!(speaker_of(&config(40), &voice(None)).is_err());
+        assert_eq!(speaker_of(&config(40), &voice(Some(0))), Ok(0));
+        assert_eq!(speaker_of(&config(40), &voice(Some(39))), Ok(39));
+        assert!(speaker_of(&config(40), &voice(Some(40))).is_err());
+        assert!(speaker_of(&config(40), &voice(Some(u32::MAX))).is_err());
     }
 }

@@ -5,6 +5,7 @@ import { Page } from '../components/shell/AppShell';
 import { Button, Row, Section, Segmented, Switch } from '../components/ui';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { ConsentSheet } from '../components/ConsentSheet';
+import { CreditsSheet } from '../components/CreditsSheet';
 import { getThemePref, setThemePref, type ThemePref } from '../theme';
 import { getModePref, getVoicePrefs, setModePref, setVoicePrefs, type VoicePrefs } from '../app/prefs';
 import { ambientConsentKey, ambientDisclosure } from '../ambient/disclosure';
@@ -84,6 +85,7 @@ export function SettingsPage({ language, onLanguageChange }: { language: Languag
   const [onDevice, setOnDevice] = useState(() => getModePref() === 'local-only');
   const [voice, setVoice] = useState<VoicePrefs>(() => getVoicePrefs());
   const [picker, setPicker] = useState(false);
+  const [credits, setCredits] = useState(false);
   const [permission, setPermission] = useState(() => PERMISSION_KEYS.some(read));
   const [mic, setMic] = useState<string>('…');
   const [disclosure, setDisclosure] = useState<Disclosure | null>(null);
@@ -268,9 +270,11 @@ export function SettingsPage({ language, onLanguageChange }: { language: Languag
             {ENGINE_STATUS[engine]}
           </p>
         )}
+        <Row label="Credits and licences" onClick={() => setCredits(true)} ariaLabel="Show the credits and licences of the models and voices" />
         <p className="py-3 text-label text-fg-muted">Talktual by AskDeepakAI. AIR listens to people near you: use it where listening is appropriate.</p>
       </Section>
 
+      <CreditsSheet open={credits} onClose={() => setCredits(false)} />
       <LanguagePicker open={picker} title="Your language" selected={language} onSelect={onLanguageChange} onClose={() => setPicker(false)} />
       <ConsentSheet open={disclosure !== null} disclosure={disclosure} granted onAllow={() => setDisclosure(null)} onDecline={() => setDisclosure(null)} />
     </Page>

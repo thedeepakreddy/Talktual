@@ -8,8 +8,12 @@
 //!
 //! At run time [`PiperConfig::codepoints`] turns espeak-ng phonemes into
 //! what the voice was trained on: NFD-decomposed codepoints (German `ç`
-//! is `c` + U+0327), with the voice's vowel clusters (diphthongs such as
-//! `aɪ`, Piper 1.5 voices) merged into one symbol each. sherpa-onnx maps
+//! is `c` + U+0327) for voices whose symbols include combining marks
+//! (Piper 1.0 and later decompose), the phonemes as espeak-ng writes them
+//! for older voices without such marks (Piper 0.2: their `ç` is one
+//! symbol, and decomposing would leave a bare `c`), with the voice's vowel
+//! clusters (diphthongs such as `aɪ`, Piper 1.5 voices) merged into one
+//! symbol each. sherpa-onnx maps
 //! one codepoint to one id, so each cluster is given a private-use
 //! codepoint (from U+E000, in id order) in the tokens file.
 //!
@@ -30,6 +34,10 @@ use crate::catalog::{Catalog, Voice};
 const CLUSTER_BASE: u32 = 0xE000;
 /// Private-use range (no voice symbol may be in it).
 const PRIVATE_USE: std::ops::RangeInclusive<u32> = 0xE000..=0xF8FF;
+/// Combining Diacritical Marks, the block espeak-ng's IPA marks come from.
+const COMBINING_MARKS: std::ops::RangeInclusive<u32> = 0x0300..=0x036F;
+/// Most speakers accepted in one model.
+const MAX_SPEAKERS: u32 = 10_000;
 /// Largest id accepted in a phoneme map.
 const MAX_ID: i64 = 100_000;
 /// Largest voice config read, bytes.
@@ -108,6 +116,9 @@ pub struct PiperConfig {
     pub noise_w: f32,
     /// Inference length scale (1 = as trained).
     pub length_scale: f32,
+    /// Whether phonemes are NFD-decomposed first (the voice has combining
+    /// marks among its symbols).
+    decompose: bool,
     /// Symbol → id; a cluster's symbol is its private-use codepoint.
     tokens: BTreeMap<char, i64>,
     /// Cluster (as codepoints) → its private-use codepoint, longest first.
@@ -145,8 +156,10 @@ impl PiperConfig {
         if !voice_ok {
             return Err(config_error("the voice's espeak-ng voice name is invalid"));
         }
-        if raw.num_speakers != 1 {
-            return Err(config_error("only single-speaker voices are supported"));
+        if !(1..=MAX_SPEAKERS).contains(&raw.num_speakers) {
+            return Err(config_error(
+                "the voice's number of speakers is out of range",
+            ));
         }
         let inference = &raw.inference;
         let scales_ok = [inference.noise_scale, inference.noise_w]
@@ -233,6 +246,9 @@ impl PiperConfig {
             espeak_voice: raw.espeak.voice,
             num_speakers: raw.num_speakers,
             language,
+            decompose: tokens
+                .keys()
+                .any(|c| COMBINING_MARKS.contains(&u32::from(*c))),
             noise_scale: raw.inference.noise_scale,
             noise_w: raw.inference.noise_w,
             length_scale: raw.inference.length_scale,
@@ -278,8 +294,14 @@ impl PiperConfig {
     /// The voice's codepoints for espeak-ng phonemes: NFD-decomposed,
     /// clusters merged, symbols the voice does not have dropped.
     pub fn codepoints(&self, phonemes: &str) -> Vec<i32> {
-        let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd().normalize(phonemes);
-        let chars: Vec<char> = nfd.chars().collect();
+        let chars: Vec<char> = if self.decompose {
+            icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+                .normalize(phonemes)
+                .chars()
+                .collect()
+        } else {
+            phonemes.chars().collect()
+        };
         let mut out = Vec::with_capacity(chars.len());
         let mut i = 0;
         while i < chars.len() {
@@ -580,6 +602,41 @@ mod tests {
         assert_eq!(c.codepoints("aX"), vec!['a' as i32]);
     }
 
+    /// Piper 0.2 voices: no combining marks among the symbols, `ç` one
+    /// symbol (decomposing would leave a bare `c`).
+    fn old_voice() -> PiperConfig {
+        PiperConfig::parse(&config("").replace(r#""\u0327":[140],"#, "")).unwrap()
+    }
+
+    #[test]
+    fn older_voices_without_combining_marks_keep_the_phonemes_as_written() {
+        let c = old_voice();
+        assert_eq!(c.codepoints("ɪç"), vec!['ɪ' as i32, 'ç' as i32]);
+        // An already decomposed ç from espeak-ng: the mark is unknown to
+        // the voice and dropped, as Piper 0.2 did.
+        assert_eq!(c.codepoints("c\u{327}"), vec!['c' as i32]);
+        // Voices with marks decompose (both spellings give the same ids).
+        let new = PiperConfig::parse(&config("")).unwrap();
+        assert_eq!(new.codepoints("ɪç"), new.codepoints("ɪc\u{327}"));
+        assert_eq!(new.codepoints("ɪç"), vec!['ɪ' as i32, 'c' as i32, 0x327]);
+        // Empty and unknown-only input.
+        assert!(c.codepoints("").is_empty());
+        assert!(new.codepoints("XYZ").is_empty());
+    }
+
+    #[test]
+    fn multi_speaker_voices_parse() {
+        let c =
+            PiperConfig::parse(&config("").replace(r#""num_speakers":1"#, r#""num_speakers":40"#))
+                .unwrap();
+        assert_eq!(c.num_speakers, 40);
+        assert!(
+            c.metadata()
+                .iter()
+                .any(|(k, v)| *k == "n_speakers" && v == "40")
+        );
+    }
+
     #[test]
     fn without_clusters_the_letters_stay_apart() {
         let c = PiperConfig::parse(&config("")).unwrap();
@@ -616,7 +673,9 @@ mod tests {
             config("").replace(r#""phoneme_type":"espeak""#, r#""phoneme_type":"text""#),
             config("").replace(r#""a":[14]"#, r#""a":[14,15]"#),
             config("").replace(r#""$":[2],"#, ""),
-            config("").replace(r#""num_speakers":1"#, r#""num_speakers":4"#),
+            config("").replace(r#""num_speakers":1"#, r#""num_speakers":0"#),
+            config("").replace(r#""num_speakers":1"#, r#""num_speakers":10001"#),
+            config("").replace(r#""num_speakers":1"#, r#""num_speakers":-1"#),
             config("").replace(r#""voice":"de""#, r#""voice":"de;rm""#),
             config("").replace(r#""a":[14]"#, "\"\u{e005}\":[14]"),
             config("").replace("0.333", "9"),

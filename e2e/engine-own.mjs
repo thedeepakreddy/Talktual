@@ -16,6 +16,8 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { loadChromium, startStack, pairPeers, talk, startScriptedBridge, SCRIPTED_BRIDGE } from './harness.mjs';
 
 if (!fs.existsSync(SCRIPTED_BRIDGE)) {
@@ -43,10 +45,18 @@ const bridgePort = Number(process.env.E2E_BRIDGE_PORT || 8098);
 const web = `http://127.0.0.1:${webPort}`;
 
 const bridge = await startScriptedBridge({ port: bridgePort, origin: web, args: ['--own-stub', '--trust-proxy'] });
+// The catalogue start.sh hands the server with own models (credits page).
+const catalogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'own-e2e-'));
+const catalog = path.join(catalogDir, 'own-models.json');
+fs.writeFileSync(catalog, JSON.stringify({
+  version: 1,
+  translation: [{ from: 'en', to: 'es', path: 'mt/stub', licence: 'Apache-2.0', credit: 'Stub translation model (e2e)' }],
+  voices: [{ id: 'es_ES-stub', lang: 'es', path: 'voices/stub', licence: 'CC-BY-4.0', credit: 'Stub voice (e2e)' }],
+}));
 const stack = await startStack({
   apiPort,
   webPort,
-  serverOverrides: { engineBridge: `127.0.0.1:${bridgePort}`, elevenLabsApiKey: 'e2e-fake-key' },
+  serverOverrides: { engineBridge: `127.0.0.1:${bridgePort}`, elevenLabsApiKey: 'e2e-fake-key', ownModelsCatalog: catalog },
   fetchOpts: { ttsPcmMs: 400, dict: { 'en|es': { 'hello there': 'PROVIDER hola' }, 'es|en': { gracias: 'PROVIDER thanks' } } },
 });
 const chromium = await loadChromium();
@@ -106,6 +116,25 @@ try {
     assert.deepEqual(providerCalls('translate'), []);
     assert.deepEqual(providerCalls('tts'), [], 'no provider voice for the language the own voice lacks');
     assert.deepEqual(direct.host, [], 'the host page did not call the server directly');
+  });
+
+  await step('Settings → Credits and licences lists the own models and voices with their licences', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${stack.web}/#/settings`);
+      await page.getByRole('button', { name: /credits and licences/i }).click();
+      const dialog = page.getByRole('dialog', { name: 'Credits and licences' });
+      await dialog.getByText('es_ES-stub (es)').waitFor({ timeout: 10000 });
+      const voices = dialog.getByRole('region', { name: 'Voices' });
+      assert.ok(await voices.getByText('Licence: CC-BY-4.0').isVisible());
+      assert.ok(await dialog.getByRole('region', { name: 'Translation' }).getByText('Stub translation model (e2e)').isVisible());
+      assert.ok(await dialog.getByRole('region', { name: 'Programs' }).getByText('Licence: GPL-3.0-or-later').isVisible(), 'eSpeak NG credited');
+      assert.equal(await dialog.getByTestId('credits-incomplete').count(), 0);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+    } finally {
+      await page.close();
+    }
   });
 } catch (err) {
   exitCode = 1;

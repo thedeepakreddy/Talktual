@@ -18,6 +18,8 @@ own=0
 if [[ -n "${CE_OWN_MODELS_DIR:-}" || -f "$own_dir/own-models.json" ]]; then
   args+=(--own-models "$own_dir")
   own=1
+  # The server shows the models' licences and credits (credits page).
+  export OWN_MODELS_CATALOG="$own_dir/own-models.json"
 fi
 # The server's providers (translation and voice APIs) behind the engine:
 # ENGINE_SERVICES=on|off|auto. auto (the default) uses them only when there

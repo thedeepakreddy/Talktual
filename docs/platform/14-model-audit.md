@@ -256,7 +256,7 @@ Options (owner decision D-27):
 That fits the 24 GB Oracle server. An 8 GB server needs the bounded load-on-first-use cache from [13 §4](13-lean-launch.md).
 
 **Obligations that come with it:**
-- A credits page in the app and repository listing each model, author, licence and source. CC-BY and CC-BY-SA voices and SenseVoice require attribution, and SenseVoice must keep its name.
+- A credits page in the app and repository listing each model, author, licence and source. CC-BY and CC-BY-SA voices and SenseVoice require attribution, and SenseVoice must keep its name. *In the app since L2:* Settings → Credits and licences, from the catalogue of the models the server runs (`/api/credits`); in the repository: the credits table in `communication-engine/adapters/ce-own-models/README.md`.
 - The licence text and checksum of every model are stored with it in the model registry.
 
 ## 7. What this changes in the lean plan

@@ -45,11 +45,25 @@ open voice (D-28). Nothing here is deployed.
   GPL-3.0, not linked). It is bounded: 4 at a time, 5 s each, and capped
   input and output sizes.
 * The phonemes are NFD-normalised (so German "ç" is c + U+0327, as in
-  training), then Piper 1.5's vowel clusters are merged into single
-  symbols.
+  training) for voices whose symbols include combining marks (Piper 1.0
+  and later). Older voices (Piper 0.2, e.g. de_DE-kerstin, uk_UA-lada,
+  sv_SE-nst) have no combining marks and one symbol for "ç"; their
+  phonemes are kept as espeak-ng writes them, since decomposing would
+  leave a bare "c". Then Piper 1.5's vowel clusters are merged into
+  single symbols.
+* Voices with other phonemes are refused: Japanese (`japanese`, e.g.
+  ja_JP-kokoro), Chinese (`pinyin`, zh_CN-chaowen) and character voices
+  (`text`, uk_UA-ukrainian_tts). Japanese and Chinese therefore use the
+  device's voice (as in D-28) until a reading for them is built.
 * The clusters matter. Without them, the recognizer heard "down" as
   "done", "go" as "both" and "brown cow" as "bronz coat"; with them, all
   correct (evidence `docs/phases/evidence/lean-l1/`).
+
+### Multi-speaker voices
+* A model with several speakers (e.g. ta_IN-google, 40 speakers; the only
+  usable Tamil voice) needs the speaker named in the catalogue
+  (`speaker`). There is no default: each speaker is a different person.
+  Several catalogue entries may share one model, one speaker each.
 
 ### Voice choice (no cloning)
 * The voice is the config's `preset` voice id if given. Otherwise it is

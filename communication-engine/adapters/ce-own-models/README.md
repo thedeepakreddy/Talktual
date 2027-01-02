@@ -80,7 +80,11 @@ It is local only, not CI.
 ## Credits (installed for testing)
 
 Attribution is required for the CC-BY voices wherever they are heard. The
-app must show these credits before the voices are deployed (L3).
+app shows them in Settings → Credits and licences: the server reads the
+catalogue that the bridge runs (`OWN_MODELS_CATALOG`, set by
+`deploy/engine/start.sh`) and serves `/api/credits`. A catalogue entry
+without a licence or credit makes the page say the list is incomplete; it
+never shows a shorter list as complete.
 
 | Model | Licence | Credit |
 |---|---|---|

@@ -15,6 +15,9 @@ use serde::Deserialize;
 pub const CATALOG_FILE: &str = "own-models.json";
 /// Catalogue format version this crate reads.
 pub const CATALOG_VERSION: u32 = 1;
+/// Largest speaker number accepted (multi-speaker models have up to a few
+/// hundred).
+const MAX_SPEAKER: u32 = 10_000;
 /// Most translation directions or voices in one catalogue.
 pub const MAX_ENTRIES: usize = 512;
 
@@ -55,6 +58,11 @@ pub struct Voice {
     /// register). Measured at load when absent.
     #[serde(default)]
     pub f0_hz: Option<f32>,
+    /// Speaker inside a multi-speaker model (required there; absent or 0
+    /// for a single-speaker model). Several entries may share one model,
+    /// one speaker each.
+    #[serde(default)]
+    pub speaker: Option<u32>,
     /// Licence, as published (dataset and base model).
     pub licence: String,
     /// Credit line for the credits page.
@@ -151,6 +159,9 @@ impl Catalog {
             if v.f0_hz.is_some_and(|f| !(50.0..=500.0).contains(&f)) {
                 return Err(invalid("a voice pitch is 50..=500 Hz"));
             }
+            if v.speaker.is_some_and(|s| s > MAX_SPEAKER) {
+                return Err(invalid("a voice speaker is out of range"));
+            }
         }
         for (i, v) in c.voices.iter().enumerate() {
             if c.voices[..i].iter().any(|w| w.id == v.id) {
@@ -205,6 +216,21 @@ mod tests {
     }
 
     #[test]
+    fn voices_may_share_a_model_one_speaker_each() {
+        let two = GOOD.replace(
+            r#""credit":"z"}]"#,
+            r#""credit":"z","speaker":0},{"lang":"hu","id":"hu-2","path":"voice/anna","model":"hu.onnx","espeak":"hu","speaker":3,"licence":"CC0","credit":"z"}]"#,
+        );
+        let c = Catalog::parse(&two, Path::new("/m")).unwrap();
+        let speakers: Vec<_> = c.voices_of("hu").map(|v| v.speaker).collect();
+        assert_eq!(speakers, vec![Some(0), Some(3)]);
+        assert_eq!(
+            Catalog::parse(GOOD, Path::new("/m")).unwrap().voices[0].speaker,
+            None
+        );
+    }
+
+    #[test]
     fn refuses_bad_entries() {
         for bad in [
             GOOD.replace("mt/opus-mt-en-hu", "../escape"),
@@ -217,6 +243,9 @@ mod tests {
             GOOD.replace("\"version\":1", "\"version\":2"),
             GOOD.replace("\"espeak\":\"hu\"", "\"espeak\":\"hu\",\"f0_hz\":20"),
             GOOD.replace("\"licence\":\"CC0\",", ""),
+            GOOD.replace("\"espeak\":\"hu\"", "\"espeak\":\"hu\",\"speaker\":10001"),
+            GOOD.replace("\"espeak\":\"hu\"", "\"espeak\":\"hu\",\"speaker\":-1"),
+            GOOD.replace("\"espeak\":\"hu\"", "\"espeak\":\"hu\",\"speaker\":\"3\""),
             GOOD.replace(
                 "{\"from\":\"en\",\"to\":\"te\"",
                 "{\"from\":\"en\",\"to\":\"hu\"",
