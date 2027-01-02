@@ -1,0 +1,45 @@
+Own translator (talktual.own) with the real OPUS-MT models, release build, x86-64 CPU.
+Each line: time for that sentence (model already loaded after the first) | source => translation.
+QX<n>Q are the app's protected-name tokens (Phase 5 intelligence), kept by the model and restored by the app.
+
+## en -> hu
+# load 327 ms
+  201 ms | Where is the nearest pharmacy? => Hol van a legközelebbi gyógyszertár?
+  486 ms | The train to Vienna leaves at 14:35 from platform 7. => A Bécsbe tartó vonat 14:35-kor indul a 7-es vágányról.
+  366 ms | How much does this cost? It costs 1500 forints. => Mennyibe kerül ez? 1500 forintba kerül.
+  199 ms | The ticket is 25.50 euros. => A jegy 25.50 euró.
+  276 ms | My phone number is 06 30 123 4567. => A telefonszámom 06 30 123 4567.
+  243 ms | Room 212, second floor. => 212-es szoba, második emelet.
+  212 ms | About 1,000,000 people live here. => Körülbelül 1 millió ember él itt.
+  331 ms | I am meeting QX0Q at the station. => Az állomáson találkozom QX0Q-val.
+  578 ms | Please call QX0Q and QX1Q tomorrow. => Kérem, hívja fel a QX0Q-t és a QX1Q-t holnap.
+
+## hu -> en
+# load 313 ms
+  239 ms | Hol van a legközelebbi gyógyszertár? => Where's the nearest pharmacy?
+  248 ms | A vonat 14:35-kor indul a 7-es vágányról. => Train leaves at 14:35 from platform 7.
+  242 ms | Ez 1500 forintba kerül. => This will cost 1500 forints.
+  272 ms | Kérek egy kávét tejjel. => I'll have a coffee with milk.
+
+## de -> en
+# load 338 ms
+  338 ms | Ich treffe QX0Q am Bahnhof. => I'm meeting QX0Q at the station.
+  209 ms | Das kostet 25,50 Euro. => That's 25.50 euros.
+  207 ms | Der Zug fährt um 7:45 Uhr ab. => The train leaves at 7:45.
+
+## hu -> de (pivot through English: two passes, the English is never shown)
+# load 0 ms
+ 1089 ms | Hol van a pályaudvar? => Wo ist der Bahnhof?
+  401 ms | A jegy 2500 forintba kerül. => Das Ticket kostet 2500 HUF.
+
+## de -> hu (pivot through English)
+# load 0 ms
+ 1016 ms | Wo ist die nächste Apotheke? => Hol van a legközelebbi gyógyszertár?
+  500 ms | Das Zimmer kostet 80 Euro pro Nacht. => A szoba 80 euróba kerül éjszakánként.
+
+## The engine's number check on these outputs
+(pinned in ce-translate fidelity::tests::number_check_on_real_model_outputs)
+Every number above is kept (digits, or a target-format mark: 25,50 -> 25.50)
+and passes, except "About 1,000,000 people" -> "1 millió ember": right, but
+written with a word, so the caption is marked "check the numbers" (a false
+alarm; ADR-0047 "Not done").

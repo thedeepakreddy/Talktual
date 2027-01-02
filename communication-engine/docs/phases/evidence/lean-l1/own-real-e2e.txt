@@ -1,0 +1,8 @@
+Chromium 159.0.8154.112 — model loaded in 2283 ms
+  ✔ an English and a Hungarian page join a call (2550ms)
+  ✔ EN → HU: the own model translates it (1302ms) — "Hol van a legközelebbi gyógyszertár?" after 1302 ms
+  ✔ the Hungarian page hears it in the own Hungarian voice (373ms) — 5 audio frames so far
+  ✔ HU → EN: translated back and spoken in the own English voice (1784ms) — "I'll have a coffee with milk." after 1784 ms
+
+4/4 real own-model steps passed
+exit 0

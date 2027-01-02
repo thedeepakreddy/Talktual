@@ -80,7 +80,10 @@ is listed under *Not done*.
 * **Next tier on mismatch**: the lean launch has no second translation
   tier for covered pairs, so a mismatch is marked, not retried.
 * **Numbers written in words** ("seven") and non-ASCII digits
-  (Arabic-Indic, Devanagari and others) are not checked.
+  (Arabic-Indic, Devanagari and others) are not checked. A number the
+  translation rightly writes with a word is a false alarm: OPUS-MT gave
+  "1,000,000 people" as "1 millió ember", which is marked "check the
+  numbers".
 * **Which tier per language**: measured in L2 against today's free
   default. A language keeps its current path until its own model passes.
 

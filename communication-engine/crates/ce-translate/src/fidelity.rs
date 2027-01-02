@@ -371,6 +371,44 @@ mod tests {
         assert!(!numbers_missing("٧:٣٠", "1:30"));
     }
 
+    /// Real OPUS-MT outputs from the L1 samples
+    /// (`docs/phases/evidence/lean-l1/own-real-samples.txt`).
+    #[test]
+    fn number_check_on_real_model_outputs() {
+        let kept = [
+            (
+                "The train to Vienna leaves at 14:35 from platform 7.",
+                "A Bécsbe tartó vonat 14:35-kor indul a 7-es vágányról.",
+            ),
+            (
+                "How much does this cost? It costs 1500 forints.",
+                "Mennyibe kerül ez? 1500 forintba kerül.",
+            ),
+            ("The ticket is 25.50 euros.", "A jegy 25.50 euró."),
+            (
+                "My phone number is 06 30 123 4567.",
+                "A telefonszámom 06 30 123 4567.",
+            ),
+            ("Room 212, second floor.", "212-es szoba, második emelet."),
+            ("Das kostet 25,50 Euro.", "That's 25.50 euros."),
+            ("Der Zug fährt um 7:45 Uhr ab.", "The train leaves at 7:45."),
+            ("A jegy 2500 forintba kerül.", "Das Ticket kostet 2500 HUF."),
+            (
+                "Das Zimmer kostet 80 Euro pro Nacht.",
+                "A szoba 80 euróba kerül éjszakánként.",
+            ),
+        ];
+        for (source, output) in kept {
+            assert!(!numbers_missing(source, output), "{source} => {output}");
+        }
+        // A false alarm (ADR-0047): the number is right but written with a
+        // word ("1 millió"), so the caption is marked "check the numbers".
+        assert!(numbers_missing(
+            "About 1,000,000 people live here.",
+            "Körülbelül 1 millió ember él itt."
+        ));
+    }
+
     #[test]
     fn fidelity_checks_flag_but_never_edit() {
         assert!(numbers_missing(

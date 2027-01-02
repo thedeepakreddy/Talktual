@@ -1,0 +1,42 @@
+ARM64 (aarch64-unknown-linux-gnu) build and runs under qemu-user emulation on x86-64.
+Emulation: correctness only; the times below say nothing about ARM speed.
+
+## cross-build (adapters/talktual-bridge/scripts/cross-build-arm64.sh, incremental)
+/root/arm-target/aarch64-unknown-linux-gnu/release/talktual-bridge
+
+real	0m35.561s
+user	1m54.893s
+sys	0m3.226s
+
+## binaries
+~/arm-target/aarch64-unknown-linux-gnu/release/talktual-bridge:    ELF 64-bit LSB pie executable, ARM aarch64, version 1 (GNU/Linux), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=c3f5e6ee2f8de54c50a042826cdc026f55741291, for GNU/Linux 3.7.0, not stripped
+~/arm-target/aarch64-unknown-linux-gnu/release/examples/translate: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (GNU/Linux), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=aad03dc44e67012683a3d0fe00f48d3b7bb615e5, for GNU/Linux 3.7.0, not stripped
+~/arm-target/aarch64-unknown-linux-gnu/release/examples/speak:     ELF 64-bit LSB pie executable, ARM aarch64, version 1 (GNU/Linux), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=4d3d3b8d4726589a7c7e280797e82613def2a1e1, for GNU/Linux 3.7.0, not stripped
+50822464 bytes talktual-bridge
+
+## bridge --print-config (emulated)
+onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0
+engine {"config_version":1,"runtime":{"command_queue_capacity":64,"command_admission":{"policy":"wait_up_to","timeout_ms":500},"event_ingress_capacity":256,"event_broadcast_capacity":1024,"module_mailbox_capacity":128,"module_mailbox_overflow":"drop_newest","module_task_queue_capacity":16,"max_tasks_per_module":32,"module_operation_timeout_ms":5000,"shutdown_timeout_ms":10000,"max_sessions":64,"redaction":{"max_visible":"operational"}},"modules":{},"audio":{"block_ms":10,"capture_ring_ms":5000,"capture_queue_blocks":64,"capture_queue_overflow":"drop_oldest","playback_ring_ms":250,"playback_queue_blocks":64,"playback_max_write_ms":1000,"worker_poll_ms":2,"open_timeout_ms":5000,"operation_timeout_ms":2000,"enumerate_timeout_ms":5000,"max_streams":8,"consent_max_age_ms":null,"device_poll_interval_ms":null,"pressure_report_interval_ms":250,"housekeeping_interval_ms":500},"analysis":{"vad":"spectral","hop_ms":10,"activity":{"profile":"balanced","onset_threshold":0.6,"offset_threshold":0.4,"onset_min_ms":40,"offset_hangover_ms":240},"segment":{"close_silence_ms":700,"endpoint_tiers_ms":[250,500],"max_segment_ms":30000,"min_silence_report_ms":200},"quality":{"enabled":true,"window_ms":1000,"clip_level":0.999},"conditions":{"enabled":true,"sustained_silence_ms":2000,"noise_floor_dbfs":-50.0,"overload_dbfs":-6.0,"clipping_ratio":0.001},"adaptive_policy":true,"budget":{"queue_blocks":50,"max_load":0.5,"degrade_after":5,"recover_after":100,"stall_timeout_ms":2000,"degrade":true}},"speech":{"recognition":{"adapter":null,"segmentation":"activity_hints","chunk_ms":100,"preroll_ms":1000,"lead_in_ms":500,"partials":true,"partial_interval_ms":200,"stability":{"stable_after_hypotheses":3,"stable_after_ms":800,"holdback_words":1},"finalization":{"on_segment_end":true,"on_endpoint_tier":null,"on_adapter_endpoint":true,"max_utterance_ms":20000,"trailing_ms":200},"language":{"mode":"auto"},"language_id":{"enabled":true,"min_letters":10,"min_score":0.15,"session_min_utterances":2,"session_min_share":0.6,"split_check":true},"word_timings":true,"budget":{"queue_blocks":200,"hint_queue":256,"max_load":0.8,"degrade_after":10,"recover_after":100,"stall_timeout_ms":5000,"load_timeout_ms":60000,"degrade":true}},"max_concurrent_recognitions":8},"semantic":{"semantic":{"adapter":null,"entities":true,"relations":true,"references":true,"acts":true,"act_labels":null,"min_certainty":"low","context":{"scope":"session","max_items":32,"max_bytes":8192,"max_tokens":512,"ttl_ms":120000,"max_utterance_distance":2,"min_certainty":"medium"},"policy":{"allow_local_service":false,"allow_remote":false},"reference_date":null,"profile":null,"budget":{"queue":64,"max_input_chars":4096,"deadline_ms":250,"max_observations":64,"max_consecutive_errors":5,"stall_timeout_ms":5000,"partials":true}},"max_concurrent":4},"translation":{"translation":{"adapter":null,"fallback":[],"target":null,"source":{"policy":"detected"},"partials":"off","terminology":null,"context":{"use_semantic":true,"max_hints":16,"max_utterance_distance":1,"max_hint_chars":512},"privacy":{"allow_remote":false},"budget":{"queue":32,"max_input_chars":2000,"max_output_chars":4000,"deadline_ms":2000,"max_consecutive_errors":5,"stall_timeout_ms":5000,"max_retries":0}},"max_concurrent":4},"orchestration":{"max_pipelines":8,"observer_utterances":256,"max_abandoned_workers":16}}
+bridge origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173", "http://localhost:8080", "http://127.0.0.1:8080"] stop_timeout_ms=10000 recognition=RecognitionConfig { adapter: None, segmentation: ActivityHints, chunk_ms: 100, preroll_ms: 1000, lead_in_ms: 500, partials: true, partial_interval_ms: 200, stability: StabilityPolicy { stable_after_hypotheses: 3, stable_after_ms: 800, holdback_words: 1 }, finalization: FinalizationPolicy { on_segment_end: true, on_endpoint_tier: None, on_adapter_endpoint: true, max_utterance_ms: 20000, trailing_ms: 200 }, language: Auto, language_id: LanguageIdConfig { enabled: true, min_letters: 10, min_score: 0.15, session_min_utterances: 2, session_min_share: 0.6, split_check: true }, word_timings: true, budget: RecognitionBudget { queue_blocks: 200, hint_queue: 256, max_load: 0.8, degrade_after: 10, recover_after: 100, stall_timeout_ms: 5000, load_timeout_ms: 60000, degrade: true } } log_finals=off
+services None own_models Some("~/own-models") espeak "espeak-ng" rate_limit_per_minute=0 trust_proxy=false max_connections_per_client=0
+api GatewayConfig { local: Some(LocalPrincipal { project: ProjectId("local"), scopes: {SystemRead, SessionsRead, SessionsWrite, StreamsRead, ContentRead, UsageRead, AuditRead, CredentialsManage} }), credentials: None, max_frame_bytes: 65536, max_list: 100, stream_capacity: 256, max_streams: 64, max_sessions: 256, max_credentials_per_project: 16, idempotency_capacity: 1024, usage_recent: 512, usage_dedupe: 8192, audit_recent: 512, quotas: QuotaConfig { limits: [] } }
+exit 0
+
+## bridge --prepare-own-models (emulated)
+onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0
+prepared for sherpa-onnx: hu_HU-anna-medium, de_DE-thorsten-medium, en_US-joe-medium, en_GB-cori-medium
+
+## translate en -> hu (emulated)
+onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0
+# load 556 ms
+ 2619 ms | Where is the nearest pharmacy? => Hol van a legközelebbi gyógyszertár?
+ 5409 ms | The train leaves at 14:35 from platform 7. => A vonat 14:35-kor indul a 7-es vágányról.
+
+## speak hu and en (emulated), then transcribe the English WAV on x86-64
+onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0
+voice load 36597 ms
+first audio 18734 ms, all 18735 ms, audio 1.87 s, pitch Some(193.69943) Hz
+onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0
+voice load 39697 ms
+first audio 18015 ms, all 36284 ms, audio 3.22 s, pitch Some(89.72245) Hz
+arm-joe2.wav | MY BOAT IS DOWN BY THE OLD ROAD I WOULD LIKE A COFFEE PLEASE

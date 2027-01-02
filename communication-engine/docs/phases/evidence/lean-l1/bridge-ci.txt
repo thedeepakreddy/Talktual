@@ -1,0 +1,116 @@
+    Finished `release` profile [optimized] target(s) in 0.15s
+   Compiling ce-translate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-translate)
+   Compiling communication-engine v0.1.0 (/home/user/Talktual/communication-engine/crates/communication-engine)
+   Compiling ce-own-models v0.1.0 (/home/user/Talktual/communication-engine/adapters/ce-own-models)
+   Compiling ce-api v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-api)
+   Compiling talktual-bridge v0.1.0 (/home/user/Talktual/communication-engine/adapters/talktual-bridge)
+    Finished `release` profile [optimized] target(s) in 1m 26s
+     Running unittests src/lib.rs (target/release/deps/talktual_bridge-5668da59d7b8ca73)
+
+running 10 tests
+test own::tests::default_voice_prefers_own ... ok
+test services::tests::host_text_needs_an_inbox ... ok
+test own::tests::default_translation_prefers_own_with_explicit_fallback ... ok
+test protocol::tests::messages_round_trip_in_the_documented_shape ... ok
+test services::tests::inbox_is_bounded ... ok
+test services::tests::services_url_is_local_http_only ... ok
+test speaker::tests::a_frame_is_its_position_and_its_samples ... ok
+test services::tests::translator_covers_every_pair_of_the_server ... ok
+test speaker::tests::sound_is_played_in_real_time_and_silence_is_skipped ... ok
+test speaker::tests::a_client_that_does_not_read_stalls_the_device ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running unittests src/main.rs (target/release/deps/talktual_bridge-2ce618b7a58c3214)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api.rs (target/release/deps/api-7489a4167b829f65)
+
+running 3 tests
+test the_config_text_is_stable_and_names_no_path ... ok
+test other_api_paths_and_foreign_origins_are_refused ... ok
+test the_api_runs_a_session_and_follows_a_lab_recognition ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/bridge.rs (target/release/deps/bridge-56c9356ffb0c9e1d)
+
+running 11 tests
+test a_push_streams_through_ce_and_returns_partials_and_a_final ... ok
+test concurrent_pushes_are_independent_sessions ... ok
+test a_conversation_attributes_turns_to_the_speakers_the_user_names ... ok
+test diagnostics_expose_every_phase_for_the_engine_lab ... ok
+test origins_languages_rates_and_abort_are_enforced ... ok
+test memory_records_the_session_and_rewinds_it_after_the_end ... ok
+test the_real_model_and_semantics_find_the_time_in_a_fixture ... ignored, needs the sherpa-onnx model (CE_SHERPA_MODEL_DIR)
+test the_real_model_recognizes_a_fixture_streamed_like_talktual_does ... ignored, needs the sherpa-onnx model (CE_SHERPA_MODEL_DIR)
+test modalities_report_devices_permissions_captions_and_frames ... ok
+test semantics_interpret_the_session_transcripts_when_asked ... ok
+test routes_are_decided_reported_and_enforced ... ok
+
+test result: ok. 9 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.17s
+
+     Running tests/own.rs (target/release/deps/own-56536cf6ec546e39)
+
+running 7 tests
+test a_pair_the_own_models_lack_is_untranslated_not_invented ... ok
+test other_languages_and_bad_shapes_are_refused ... ok
+test without_any_translator_the_default_is_refused ... ok
+test without_any_voice_the_default_is_refused ... ok
+test a_changed_number_is_marked_for_checking ... ok
+test default_translation_is_the_own_translator_without_cloud_consent ... ok
+test the_own_voice_speaks_shaped_towards_the_speaker ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+     Running tests/phases6_9.rs (target/release/deps/phases6_9-9d12ca572f0017ca)
+
+running 17 tests
+test a_client_cannot_choose_a_voice ... ok
+test a_closed_socket_ends_the_speech_output ... ok
+test a_conversation_can_be_corrected_and_reset ... ok
+test a_translation_is_checked_against_the_glossary ... ok
+test pipeline_deadlines_reach_the_engine ... ok
+test a_confirmed_observation_becomes_a_user_confirmed_fact ... ok
+test an_optional_stage_that_cannot_run_degrades_the_pipeline_only ... ok
+test a_pipeline_runs_every_stage_and_survives_reset_and_restart ... ok
+test speech_and_recognition_are_independent ... ok
+test the_catalog_lists_devices_adapters_and_the_phrasebook ... ok
+test pipeline_stop_ends_the_test_in_the_chosen_mode_with_everything_on ... ok
+test speech_reaches_the_client_as_versioned_audio ... ok
+test speech_is_paused_corrected_interrupted_and_cancelled ... ok
+test the_conversation_follows_a_restarted_pipeline ... ok
+test translation_is_opt_in_and_a_bad_request_is_refused ... ok
+test the_echo_translator_follows_partials_and_can_be_reset_and_stopped ... ok
+test the_phrasebook_translates_its_sentences_and_nothing_else ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.23s
+
+     Running tests/services.rs (target/release/deps/services-8cd5e9be1f6b6e2d)
+
+running 11 tests
+test a_remote_voice_needs_allow_remote ... ok
+test connections_per_client_are_capped_and_released ... ok
+test text_is_refused_on_an_audio_session ... ok
+test an_unsupported_pair_is_reported_not_invented ... ok
+test the_rate_limit_counts_finals_per_client ... ok
+test the_default_uses_own_models_first_and_services_only_as_fallback ... ok
+test without_cloud_consent_the_services_translator_is_refused ... ok
+test without_services_the_adapter_does_not_exist ... ok
+test heard_text_is_recognized_translated_and_ordered_by_the_engine ... ok
+test a_server_without_a_voice_key_fails_the_delivery_not_the_client ... ok
+test the_services_voice_is_played_through_the_engine ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+
+   Doc-tests talktual_bridge
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `release` profile [optimized] target(s) in 0.12s
+exit 0
