@@ -17,13 +17,24 @@
 | `--print-config` | — | Prints the effective settings and exits; their SHA-256, without the final newline, is the configuration fingerprint (ADR-0041) |
 | `CE_SHERPA_MODEL_DIR` (env) | — | Required by the real bridge; the scripted example ignores it |
 | `SHERPA_ONNX_ARCHIVE_DIR` (env) | — | Only where `fetch-model.sh` prints it (Linux x86_64 native libraries) |
+| `--own-models DIR` / `CE_OWN_MODELS_DIR` (env) | off | Talktual's own translation and voices (ADR-0047, ADR-0048) |
+| `--own-preload LANGS` / `CE_OWN_PRELOAD` (env) | none | Loads these languages' voices and their directions to and from English at start-up. Set it to the languages people will use: a direction loaded on first use must be ready within half of the phrase's budget (2.5 s with the app's settings), or that first phrase comes back untranslated (`timeout`) and the next one is translated |
 
 The engine settings the bridge uses are `engine_config()` in
 `adapters/talktual-bridge/src/lib.rs`:
 
 * the defaults of `EngineConfig` v1;
-* 8 concurrent recognitions;
-* a 5 s capture ring.
+* a 5 s capture ring;
+* sized for several people at once (lean launch L2): 256 sessions, 64
+  recognitions, 64 translation streams, 64 audio streams and 64 speech
+  outputs. The engine defaults (64, 4, 4, 8, 8) refused the fifth person
+  translating.
+* Text sessions (the browser recognizes) use a recognition place without
+  a model. The sessions the bridge's own recognizer hears (audio input)
+  are limited by the bridge to `MAX_AUDIO_RECOGNITIONS` (8); the next one
+  is refused with `bridge.recognizer_busy`.
+* Each person holds an audio stream per text session and one for speech,
+  so 64 audio streams is about 32 people with one language pair each.
 
 The API settings are `api_config()`:
 

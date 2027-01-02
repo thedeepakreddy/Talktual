@@ -1,0 +1,129 @@
+    Checking ce-core v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-core)
+    Checking ce-audio v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-audio)
+    Checking ce-memory v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-memory)
+    Checking ce-orchestrate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-orchestrate)
+    Checking ce-route v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-route)
+    Checking ce-semantic v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-semantic)
+    Checking ce-translate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-translate)
+    Checking ce-modality v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-modality)
+    Checking ce-audio-intel v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-audio-intel)
+    Checking ce-delivery v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-delivery)
+    Checking ce-conversation v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-conversation)
+    Checking ce-speech v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-speech)
+    Checking communication-engine v0.1.0 (/home/user/Talktual/communication-engine/crates/communication-engine)
+    Checking ce-own-models v0.1.0 (/home/user/Talktual/communication-engine/adapters/ce-own-models)
+    Finished `release` profile [optimized] target(s) in 21.60s
+   Compiling ce-core v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-core)
+   Compiling ce-audio v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-audio)
+   Compiling ce-orchestrate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-orchestrate)
+   Compiling ce-memory v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-memory)
+   Compiling ce-audio-intel v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-audio-intel)
+   Compiling ce-speech v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-speech)
+   Compiling ce-modality v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-modality)
+   Compiling ce-delivery v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-delivery)
+   Compiling ce-semantic v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-semantic)
+   Compiling ce-route v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-route)
+   Compiling ce-translate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-translate)
+   Compiling ce-conversation v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-conversation)
+   Compiling communication-engine v0.1.0 (/home/user/Talktual/communication-engine/crates/communication-engine)
+   Compiling ce-own-models v0.1.0 (/home/user/Talktual/communication-engine/adapters/ce-own-models)
+    Finished `release` profile [optimized] target(s) in 58.37s
+     Running unittests src/lib.rs (target/release/deps/ce_own_models-c2ffb0a133b8597d)
+
+running 23 tests
+test catalog::tests::parses_and_resolves ... ok
+test catalog::tests::voices_may_share_a_model_one_speaker_each ... ok
+test catalog::tests::refuses_bad_entries ... ok
+test dsp::tests::gain_never_clips ... ok
+test phonemize::tests::cleans_espeak_output ... ok
+test dsp::tests::resamples_accurately ... ok
+test phonemize::tests::splits_sentences_and_clauses ... ok
+test phonemize::tests::rebuilds_the_trained_shape ... ok
+test piper::tests::multi_speaker_voices_parse ... ok
+test piper::tests::nfd_and_clusters_become_the_voices_symbols ... ok
+test piper::tests::older_voices_without_combining_marks_keep_the_phonemes_as_written ... ok
+test piper::tests::settings_come_from_the_voice ... ok
+test piper::tests::tokens_file_is_in_id_order_with_the_space_line ... ok
+test piper::tests::unusable_configs_are_refused ... ok
+test piper::tests::without_clusters_the_letters_stay_apart ... ok
+test spm::tests::best_path_and_spaces ... ok
+test spm::tests::long_input_is_refused ... ok
+test spm::tests::refuses_other_model_types_and_garbage ... ok
+test spm::tests::unknown_characters_are_single_pieces ... ok
+test voice::tests::a_multi_speaker_voice_needs_its_speaker_named ... ok
+test piper::tests::metadata_is_appended_once ... ok
+test dsp::tests::faster_playback_raises_pitch ... ok
+test dsp::tests::estimates_pitch ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/legacy_pth.rs (target/release/deps/legacy_pth-39d3f2d48d8f2bdf)
+
+running 2 tests
+test reads_tensors_and_shared_storage ... ok
+test refuses_damaged_files ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/phonemize.rs (target/release/deps/phonemize-30c0f78b42b64478)
+
+running 4 tests
+test real_espeak_ng ... ignored, needs espeak-ng installed (CI installs it and runs this)
+test failures_are_errors ... ok
+test runs_and_cleans ... ok
+test a_stuck_phonemizer_is_stopped ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests/translate.rs (target/release/deps/translate-16ace0525a7b72f4)
+
+running 5 tests
+test capabilities_list_direct_and_pivot_pairs ... ok
+test unsupported_unknown_source_and_errors ... ok
+test sentence_split ... ok
+test direct_pivot_and_sentences ... ok
+test cache_is_bounded ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/translate_limits.rs (target/release/deps/translate_limits-e34def68c5443964)
+
+running 6 tests
+test a_failed_load_is_reported_to_its_waiters_and_tried_again_later ... ok
+test a_model_returned_by_a_panicking_sentence_serves_the_next_request ... ok
+test one_load_at_a_time_and_each_direction_once ... ok
+test a_long_text_stops_starting_sentences_when_its_time_is_up ... ok
+test a_busy_direction_answers_not_in_time_and_frees_when_done ... ok
+test a_first_load_longer_than_the_budget_answers_not_in_time_then_serves ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/voice.rs (target/release/deps/voice-629fbfb7b74dd3f2)
+
+running 8 tests
+test capabilities_without_loading ... ok
+test loaded_voices_are_bounded ... ok
+test rate_and_energy ... ok
+test refusals_and_failures ... ok
+test measures_a_voice_without_catalogue_pitch ... ok
+test pitch_shift_keeps_the_tempo ... ok
+test speaks_at_the_voice_pitch ... ok
+test chooses_the_voice_nearest_the_speaker ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+   Doc-tests ce_own_models
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `release` profile [optimized] target(s) in 0.09s
+     Running tests/phonemize.rs (target/release/deps/phonemize-30c0f78b42b64478)
+
+running 1 test
+test real_espeak_ng ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.06s
+
+exit 0

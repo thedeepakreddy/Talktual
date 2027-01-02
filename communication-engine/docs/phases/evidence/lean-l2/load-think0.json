@@ -1,0 +1,80 @@
+{
+  "url": "ws://127.0.0.1:8095",
+  "from": "en",
+  "to": "hu",
+  "voice": "hu",
+  "seconds": 45,
+  "think_s": 0,
+  "results": [
+    {
+      "people": 8,
+      "open_failures": 0,
+      "sentences": 132,
+      "sentences_per_min": 167,
+      "failures": {},
+      "translate_ms": {
+        "p50": 464,
+        "p95": 1176,
+        "max": 2205
+      },
+      "first_audio_ms": {
+        "p50": 157,
+        "p95": 214,
+        "max": 266
+      },
+      "audio_s": 276,
+      "bridge": {
+        "rss_mb_peak": 1837,
+        "cpu_cores_avg": 1.87
+      }
+    },
+    {
+      "people": 16,
+      "open_failures": 0,
+      "sentences": 164,
+      "sentences_per_min": 200,
+      "failures": {
+        "translation untranslated: timeout": 13
+      },
+      "translate_ms": {
+        "p50": 2224,
+        "p95": 2674,
+        "max": 2965
+      },
+      "first_audio_ms": {
+        "p50": 155,
+        "p95": 215,
+        "max": 247
+      },
+      "audio_s": 348,
+      "bridge": {
+        "rss_mb_peak": 1878,
+        "cpu_cores_avg": 2.27
+      }
+    },
+    {
+      "people": 32,
+      "open_failures": 0,
+      "sentences": 154,
+      "sentences_per_min": 186,
+      "failures": {
+        "translation untranslated: timeout": 298
+      },
+      "translate_ms": {
+        "p50": 2612,
+        "p95": 2912,
+        "max": 3006
+      },
+      "first_audio_ms": {
+        "p50": 162,
+        "p95": 224,
+        "max": 298
+      },
+      "audio_s": 330,
+      "bridge": {
+        "rss_mb_peak": 1922,
+        "cpu_cores_avg": 2.36
+      }
+    }
+  ]
+}

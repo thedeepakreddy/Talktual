@@ -1,0 +1,122 @@
+{
+  "url": "ws://127.0.0.1:8095",
+  "from": "en",
+  "to": "hu",
+  "voice": "hu",
+  "seconds": 60,
+  "think_s": 8,
+  "results": [
+    {
+      "people": 1,
+      "open_failures": 0,
+      "sentences": 7,
+      "sentences_per_min": 7,
+      "failures": {},
+      "translate_ms": {
+        "p50": 276,
+        "p95": 366,
+        "max": 366
+      },
+      "first_audio_ms": {
+        "p50": 137,
+        "p95": 208,
+        "max": 208
+      },
+      "audio_s": 15,
+      "bridge": {
+        "rss_mb_peak": 1916,
+        "cpu_cores_avg": 0.1
+      }
+    },
+    {
+      "people": 8,
+      "open_failures": 0,
+      "sentences": 43,
+      "sentences_per_min": 28,
+      "failures": {},
+      "translate_ms": {
+        "p50": 308,
+        "p95": 731,
+        "max": 826
+      },
+      "first_audio_ms": {
+        "p50": 157,
+        "p95": 218,
+        "max": 305
+      },
+      "audio_s": 92,
+      "bridge": {
+        "rss_mb_peak": 1918,
+        "cpu_cores_avg": 0.5
+      }
+    },
+    {
+      "people": 16,
+      "open_failures": 0,
+      "sentences": 110,
+      "sentences_per_min": 89,
+      "failures": {},
+      "translate_ms": {
+        "p50": 463,
+        "p95": 1073,
+        "max": 1444
+      },
+      "first_audio_ms": {
+        "p50": 149,
+        "p95": 218,
+        "max": 233
+      },
+      "audio_s": 232,
+      "bridge": {
+        "rss_mb_peak": 1928,
+        "cpu_cores_avg": 1.18
+      }
+    },
+    {
+      "people": 24,
+      "open_failures": 0,
+      "sentences": 141,
+      "sentences_per_min": 104,
+      "failures": {},
+      "translate_ms": {
+        "p50": 534,
+        "p95": 1690,
+        "max": 2459
+      },
+      "first_audio_ms": {
+        "p50": 159,
+        "p95": 219,
+        "max": 281
+      },
+      "audio_s": 298,
+      "bridge": {
+        "rss_mb_peak": 1940,
+        "cpu_cores_avg": 1.41
+      }
+    },
+    {
+      "people": 32,
+      "open_failures": 0,
+      "sentences": 190,
+      "sentences_per_min": 136,
+      "failures": {
+        "translation untranslated: timeout": 4
+      },
+      "translate_ms": {
+        "p50": 1233,
+        "p95": 2354,
+        "max": 2864
+      },
+      "first_audio_ms": {
+        "p50": 166,
+        "p95": 226,
+        "max": 290
+      },
+      "audio_s": 403,
+      "bridge": {
+        "rss_mb_peak": 1960,
+        "cpu_cores_avg": 1.84
+      }
+    }
+  ]
+}

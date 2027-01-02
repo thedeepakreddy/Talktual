@@ -78,8 +78,9 @@ No synthesis provider exists. Phase 8 ships creation contracts only.
 
 * A soft pause and interrupt with a residual ≤ `lead_ms`; capabilities say
   so.
-* Two threads per active output; at most `MAX_SPEECH_OUTPUTS` (8)
-  outputs, and never more than the open playback streams.
+* Two threads per active output; at most `delivery.max_outputs` outputs
+  (default 8, up to 256; a constant of 8 until the lean launch's load
+  measurement), and never more than the open playback streams.
 * No resampling: the synthesizer must produce the stream rate (explicit
   failure otherwise).
 * Additive public API in `ce-audio` (`progress()`) and `ce-core`

@@ -36,7 +36,8 @@ target server (all L2).
 * `legacy_pth`: reader for the older `.pth` weight files.
 * `marian`: one OPUS-MT direction on candle.
 * `translate`: the translator (pivot, bounded cache, sentence by
-  sentence).
+  sentence, first loads in the background, every wait bounded by the
+  stream's budget: see ADR-0047 "Time").
 * `phonemize`: espeak-ng as a bounded child process, once per clause.
 * `piper`: Piper voice config, NFD and vowel clusters, and the prepare step
   for sherpa-onnx.

@@ -82,6 +82,14 @@ pub trait TranslationAdapter: Send {
         Ok(())
     }
     /// Translate one request.
+    ///
+    /// An adapter that knows it cannot answer within the stream's budget
+    /// (its model is busy or still loading) returns an error of category
+    /// [`ErrorCategory::Timeout`](ce_core::ErrorCategory::Timeout) at once:
+    /// the utterance is reported `Unavailable(Timeout)`, like a late
+    /// result, without a retry and without counting as a failing adapter.
+    /// It should not block past the budget: the engine gives up on a
+    /// worker that makes no progress for `stall_timeout_ms`.
     fn translate(&mut self, request: &TranslationRequest<'_>) -> Result<AdapterOutcome, CeError>;
     /// Forget any internal state.
     fn reset(&mut self) {}

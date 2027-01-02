@@ -1,0 +1,27 @@
+Lean launch L2.3: the two load runs before the bridge's limits were set.
+e2e/engine-load.mjs, en -> hu, 60 s per step, pauses averaging 8 s.
+Bridge release build on 127.0.0.1, own models in ~/own-models (en, hu preloaded).
+
+Run A: engine defaults (translation.max_concurrent 4, 8 speech outputs).
+The raw file of this run was overwritten by run B; the numbers below are
+copied from its console output.
+  1 person : translate p50 291 ms / p95 334; first audio p50 193 / p95 207; RSS 1.18 GB; 0.08 cores
+  4 people : translate p50 261 ms / p95 379; first audio p50 129 / p95 211; RSS 1.24 GB; 0.32 cores
+  8, 16, 24, 32 people: 4, 12, 20, 28 could not start,
+    all "start: translation.capacity_exhausted" (only 4 translation streams).
+
+Run B: sessions 256, translation streams 64, audio streams 64, speech
+outputs 64; recognitions still 8 (text sessions use a recognition place
+too). Console output, verbatim (the run was stopped after 32 people):
+{"people":1,"open_failures":0,"sentences":5,"sentences_per_min":5,"failures":{},"translate_ms":{"p50":289,"p95":358,"max":358},"first_audio_ms":{"p50":179,"p95":207,"max":207},"audio_s":9,"bridge":{"rss_mb_peak":1212,"cpu_cores_avg":0.08}}
+{"people":2,"open_failures":0,"sentences":14,"sentences_per_min":11,"failures":{},"translate_ms":{"p50":288,"p95":405,"max":405},"first_audio_ms":{"p50":155,"p95":364,"max":364},"audio_s":29,"bridge":{"rss_mb_peak":1233,"cpu_cores_avg":0.17}}
+{"people":4,"open_failures":0,"sentences":21,"sentences_per_min":18,"failures":{},"translate_ms":{"p50":279,"p95":409,"max":550},"first_audio_ms":{"p50":154,"p95":213,"max":248},"audio_s":42,"bridge":{"rss_mb_peak":1258,"cpu_cores_avg":0.29}}
+{"people":8,"open_failures":0,"sentences":50,"sentences_per_min":36,"failures":{},"translate_ms":{"p50":339,"p95":547,"max":652},"first_audio_ms":{"p50":164,"p95":266,"max":277},"audio_s":106,"bridge":{"rss_mb_peak":1271,"cpu_cores_avg":0.59}}
+{"people":16,"open_failures":8,"open_failure_reasons":{"start: speech.capacity_exhausted":8},"sentences":43,"sentences_per_min":36,"failures":{},"translate_ms":{"p50":334,"p95":648,"max":875},"first_audio_ms":{"p50":162,"p95":230,"max":303},"audio_s":91,"bridge":{"rss_mb_peak":1279,"cpu_cores_avg":0.59}}
+{"people":24,"open_failures":16,"open_failure_reasons":{"start: speech.capacity_exhausted":16},"sentences":45,"sentences_per_min":31,"failures":{},"translate_ms":{"p50":342,"p95":712,"max":751},"first_audio_ms":{"p50":135,"p95":205,"max":252},"audio_s":96,"bridge":{"rss_mb_peak":1285,"cpu_cores_avg":0.5}}
+{"people":32,"open_failures":24,"open_failure_reasons":{"start: speech.capacity_exhausted":24},"sentences":51,"sentences_per_min":46,"failures":{},"translate_ms":{"p50":346,"p95":666,"max":760},"first_audio_ms":{"p50":135,"p95":215,"max":216},"audio_s":107,"bridge":{"rss_mb_peak":1292,"cpu_cores_avg":0.67}}
+
+Then: recognitions 64 in the engine, and the bridge limits the sessions
+its own recognizer hears (audio input) to 8 itself
+(MAX_AUDIO_RECOGNITIONS, "bridge.recognizer_busy"). The runs after that are
+load-think8-before-fix.json and load-think0-before-fix.json.

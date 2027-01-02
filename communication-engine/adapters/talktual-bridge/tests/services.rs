@@ -29,6 +29,8 @@ struct Stub {
     speeches: AtomicUsize,
     /// Answer `/api/tts` with this status instead of audio.
     tts_status: Option<u16>,
+    /// A translation of "HANG" waits for this.
+    release: tokio::sync::Notify,
 }
 
 async fn handle(mut tcp: TcpStream, stub: Arc<Stub>) {
@@ -65,6 +67,9 @@ async fn handle(mut tcp: TcpStream, stub: Arc<Stub>) {
         .starts_with("POST /api/translate")
     {
         stub.translations.fetch_add(1, Ordering::SeqCst);
+        if req["text"] == "HANG" {
+            stub.release.notified().await;
+        }
         if req["to"] == "xx" {
             (
                 400,
@@ -516,4 +521,43 @@ async fn the_default_uses_own_models_first_and_services_only_as_fallback() {
     }
     // Only the pair the own models lack reached the server.
     assert_eq!(stub.translations.load(Ordering::SeqCst), 1);
+}
+
+/// A translator that stops making progress: the engine gives up on its
+/// stream (stall limit), and the bridge says so with a fatal error and an
+/// end, instead of leaving the app waiting for answers that will not come.
+/// The connection can start again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_translation_ends_the_session_with_a_fatal_error() {
+    let stub = Arc::new(Stub::default());
+    let url = serve(Some(stub_server(stub.clone()).await), 0).await;
+    let mut c = Client::connect(&url).await;
+    c.send(json!({
+        "type": "start", "lang": "en", "sampleRate": 16000, "input": "text", "cloud": true,
+        "translation": {
+            "target": "es", "adapter": "talktual.services",
+            "source": {"policy": "explicit", "language": "en"},
+            "privacy": {"allow_remote": true},
+            "budget": {"deadline_ms": 10000, "stall_timeout_ms": 200}
+        }
+    }))
+    .await;
+    assert_eq!(c.until_type("ready").await["type"], "ready");
+    c.send(json!({"type":"text","text":"HANG","final":true}))
+        .await;
+    let e = c
+        .until(|v| v["type"] == "error" || v["type"] == "translated" || v["type"] == "untranslated")
+        .await;
+    assert_eq!(e["type"], "error", "{e}");
+    assert_eq!(e["code"], "translation.stalled");
+    assert_eq!(e["fatal"], true);
+    let end = c.until_type("end").await;
+    assert_eq!(end["aborted"], true);
+    stub.release.notify_one();
+    // A new start on the same connection works.
+    assert_eq!(c.start_text("en", "es", true).await["type"], "ready");
+    c.send(json!({"type":"text","text":"hello again","final":true}))
+        .await;
+    let t = c.until_type("translated").await;
+    assert_eq!(t["text"], "[en>es] hello again");
 }

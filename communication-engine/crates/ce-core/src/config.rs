@@ -60,6 +60,8 @@ pub struct EngineConfig {
     pub translation: crate::translation::TranslationSettings,
     /// Orchestration settings (Phase 7).
     pub orchestration: crate::orchestration::OrchestrationSettings,
+    /// Speech delivery settings (Phase 9).
+    pub delivery: crate::delivery::DeliverySettings,
 }
 
 impl Default for EngineConfig {
@@ -74,6 +76,7 @@ impl Default for EngineConfig {
             semantic: crate::semantic::SemanticSettings::default(),
             translation: crate::translation::TranslationSettings::default(),
             orchestration: crate::orchestration::OrchestrationSettings::default(),
+            delivery: crate::delivery::DeliverySettings::default(),
         }
     }
 }
@@ -96,6 +99,7 @@ impl EngineConfig {
         self.semantic.validate()?;
         self.translation.validate()?;
         self.orchestration.validate()?;
+        self.delivery.validate()?;
         for (id, module) in &self.modules {
             module
                 .check_no_inline_secrets()

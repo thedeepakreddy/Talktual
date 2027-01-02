@@ -123,3 +123,70 @@ impl SpeechOutputConfig {
         Ok(())
     }
 }
+
+/// Engine-wide speech delivery settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeliverySettings {
+    /// Speech outputs open at once across the engine (1..=256). Each uses
+    /// two threads while it runs. Default 8.
+    pub max_outputs: u32,
+}
+
+impl Default for DeliverySettings {
+    fn default() -> Self {
+        Self { max_outputs: 8 }
+    }
+}
+
+impl DeliverySettings {
+    /// Validate.
+    ///
+    /// # Errors
+    /// `config.delivery_invalid` if `max_outputs` is out of range.
+    pub fn validate(&self) -> Result<(), CeError> {
+        if (1..=256).contains(&self.max_outputs) {
+            Ok(())
+        } else {
+            Err(CeError::invalid_config(
+                "config.delivery_invalid",
+                "delivery configuration value is invalid",
+            )
+            .with_context("field", "max_outputs")
+            .with_context("allowed", "1..=256"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn delivery_settings_are_bounded() {
+        assert_eq!(DeliverySettings::default().max_outputs, 8);
+        assert!(DeliverySettings::default().validate().is_ok());
+        for ok in [1, 64, 256] {
+            assert!(
+                DeliverySettings { max_outputs: ok }.validate().is_ok(),
+                "{ok}"
+            );
+        }
+        for bad in [0, 257, u32::MAX] {
+            let e = DeliverySettings { max_outputs: bad }
+                .validate()
+                .unwrap_err();
+            assert_eq!(e.code(), "config.delivery_invalid", "{bad}");
+        }
+    }
+
+    #[test]
+    fn delivery_settings_parse_with_defaults_and_refuse_unknown_fields() {
+        let d: DeliverySettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(d.max_outputs, 8);
+        let d: DeliverySettings = serde_json::from_str(r#"{"max_outputs":64}"#).unwrap();
+        assert_eq!(d.max_outputs, 64);
+        assert!(serde_json::from_str::<DeliverySettings>(r#"{"max":64}"#).is_err());
+        assert!(serde_json::from_str::<DeliverySettings>(r#"{"max_outputs":-1}"#).is_err());
+    }
+}

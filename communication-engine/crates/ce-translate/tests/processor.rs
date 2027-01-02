@@ -846,6 +846,57 @@ fn malformed_output_bounds_timeouts_and_errors_are_typed() {
 }
 
 #[test]
+fn an_adapter_that_cannot_answer_in_time_is_a_timeout_not_a_failure() {
+    // More "busy" answers in a row than the consecutive-error limit: each
+    // is its utterance's Timeout, none is retried, the processor goes on,
+    // and the next answer is translated.
+    let busy = echo().with_faults(Faults {
+        timeout_at: vec![0, 1, 2, 3],
+        ..Faults::default()
+    });
+    let mut c = cfg(PartialPolicy::Off);
+    c.budget.max_consecutive_errors = 2;
+    c.budget.max_retries = 2;
+    let mut p = processor(&busy, c);
+    for i in 0..4 {
+        let evs = run(&mut p, &[rev(i, 0, RevisionStatus::Final, "hi", "")]);
+        assert!(
+            evs.iter().any(|e| matches!(
+                e,
+                TranslationEvent::Unavailable {
+                    reason: UnavailableReason::Timeout,
+                    ..
+                }
+            )),
+            "{i}: {evs:?}"
+        );
+        assert!(!evs.iter().any(|e| matches!(e, TranslationEvent::Result(_))));
+    }
+    assert_eq!(busy.calls(), 4, "never retried");
+    let evs = run(&mut p, &[rev(4, 0, RevisionStatus::Final, "hi", "")]);
+    assert!(matches!(evs[0], TranslationEvent::Result(_)), "{evs:?}");
+    // A Timeout error does not reset the count of real errors either: two
+    // real errors around it still fail the processor (limit 2).
+    let mixed = echo().with_faults(Faults {
+        error_at: vec![0, 2],
+        timeout_at: vec![1],
+        ..Faults::default()
+    });
+    let mut c = cfg(PartialPolicy::Off);
+    c.budget.max_consecutive_errors = 2;
+    let mut p = processor(&mixed, c);
+    let mut out = Vec::new();
+    p.process(&rev(0, 0, RevisionStatus::Final, "a", ""), 0.0, &mut out)
+        .unwrap();
+    p.process(&rev(1, 0, RevisionStatus::Final, "b", ""), 0.0, &mut out)
+        .unwrap();
+    assert!(
+        p.process(&rev(2, 0, RevisionStatus::Final, "c", ""), 0.0, &mut out)
+            .is_err()
+    );
+}
+
+#[test]
 fn translation_memory_never_invents_and_is_deterministic() {
     let tm = ce_translate::eval::load_memory().unwrap();
     let expected = tm

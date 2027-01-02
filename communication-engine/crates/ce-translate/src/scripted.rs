@@ -29,6 +29,8 @@ pub struct Faults {
     pub panic_at: Option<u64>,
     /// Return an error on these calls.
     pub error_at: Vec<u64>,
+    /// Say "cannot answer in time" (a `Timeout` error) on these calls.
+    pub timeout_at: Vec<u64>,
     /// Sleep `hang` on this call.
     pub hang_at: Option<(u64, Duration)>,
     /// Fail `load`.
@@ -172,6 +174,13 @@ impl TranslationAdapter for ScriptedAdapter {
             if at == n {
                 std::thread::sleep(d);
             }
+        }
+        if self.faults.timeout_at.contains(&n) {
+            return Err(CeError::new(
+                ErrorCategory::Timeout,
+                "translation.scripted_busy",
+                "scripted adapter cannot answer in time",
+            ));
         }
         if self.faults.error_at.contains(&n) {
             return Err(CeError::new(

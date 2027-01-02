@@ -14,7 +14,7 @@ platform grows.
 | Aspect | Lean launch | Full platform (later) |
 |---|---|---|
 | Cost | $0–20 per month (plus free credits for testing) | scales with users ([06](06-scale-and-cost.md)) |
-| People talking at once | roughly 10–30 (measured in L2) | 100,000+ |
+| People talking at once | measured in L2 on 4 cores: 32 connected per bridge; on one language pair, about 16 speaking at once with translation p95 ≈ 1.1 s (24 at 1.7 s); several pairs share the cores ([evidence](../../communication-engine/docs/phases/evidence/lean-l2/README.md)) | 100,000+ |
 | Translation | small open translation models (no GPU) | + context language model on GPU (D-03) |
 | Translation quality | below Gemini/DeepL at first; measured per language against MyMemory (today's free default) and must not be worse | must beat the providers (O-16) |
 | Voice | own voices per language + DSP shaping toward each speaker's voice type (no cloning, M-03) | same, more voices |

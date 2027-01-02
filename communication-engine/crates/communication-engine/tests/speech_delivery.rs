@@ -1149,3 +1149,50 @@ async fn a_full_command_queue_hands_the_writer_back() {
         .await
         .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_number_of_speech_outputs_follows_the_configuration() {
+    let mut config = audio_config();
+    config.delivery.max_outputs = 2;
+    let h = audio_harness_custom(config, FakeDriver::Manual, |b| {
+        b.synthesis_adapter(ScriptedSynthesizer::new())
+    })
+    .await;
+    let mut streams = Vec::new();
+    let mut writers = Vec::new();
+    for _ in 0..3 {
+        let w = h
+            .engine
+            .open_playback(h.session.id, StreamRequest::playback())
+            .await
+            .unwrap();
+        streams.push(w.info().id);
+        h.engine.start_audio(w.info().id).await.unwrap();
+        writers.push(w);
+    }
+    let third = writers.pop().unwrap();
+    for w in writers {
+        h.engine
+            .start_speech_output(w, Some(quiet()))
+            .await
+            .unwrap();
+    }
+    // The third is refused with the configured maximum, and the writer is
+    // handed back (the stream stays the host's).
+    let err = h
+        .engine
+        .start_speech_output(third, Some(quiet()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.error.code(), "delivery.capacity_exhausted");
+    let max = err.error.context().iter().find(|f| f.key == "max");
+    assert_eq!(max.map(|f| f.value.as_str()), Some("2"));
+    let third = err.writer.expect("writer handed back");
+    // Stopping one frees its place.
+    h.engine.stop_speech_output(streams[0]).await.unwrap();
+    h.engine
+        .start_speech_output(third, Some(quiet()))
+        .await
+        .unwrap();
+    h.engine.shutdown().await.unwrap();
+}

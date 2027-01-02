@@ -596,7 +596,11 @@ impl TranslationProcessor {
                 let res = self.adapters[idx].adapter.translate(&request);
                 let el = t0.elapsed();
                 match res {
-                    Err(e) if attempt < self.cfg.budget.max_retries => {
+                    // Not answerable in time: a retry cannot be either.
+                    Err(e)
+                        if attempt < self.cfg.budget.max_retries
+                            && e.category() != ErrorCategory::Timeout =>
+                    {
                         attempt += 1;
                         let _ = e;
                         continue;
@@ -607,6 +611,17 @@ impl TranslationProcessor {
             let ms = elapsed.as_secs_f32() * 1_000.0;
             self.adapter_ms.record(ms);
             let outcome = match outcome {
+                // The adapter knows it cannot answer in time (busy, or its
+                // model still loading): the same as a late result, and not
+                // a failing adapter.
+                Err(e) if e.category() == ErrorCategory::Timeout => {
+                    out.push(TranslationEvent::Degraded {
+                        stream: self.stream,
+                        reason: TranslationDegrade::DeadlineExceeded,
+                    });
+                    self.unavailable(r, UnavailableReason::Timeout, tried, out);
+                    return Ok(());
+                }
                 Err(_) => {
                     self.counters.adapter_errors += 1;
                     self.consecutive_errors += 1;

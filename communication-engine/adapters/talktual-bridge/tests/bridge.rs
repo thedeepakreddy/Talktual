@@ -1328,3 +1328,70 @@ async fn the_real_model_and_semantics_find_the_time_in_a_fixture() {
     );
     assert!(msgs.iter().any(|m| m["type"] == "end"));
 }
+
+/// Many people at once: text sessions (the browser recognizes) are not
+/// limited by the recognizer, audio sessions are (MAX_AUDIO_RECOGNITIONS),
+/// and a place comes back when its session ends. The engine's own defaults
+/// (4 translation streams, 8 recognitions and streams) refused the fifth
+/// person before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn audio_sessions_are_limited_text_sessions_are_not() {
+    use talktual_bridge::MAX_AUDIO_RECOGNITIONS;
+    let (url, _b) = serve(scripted()).await;
+    let audio = serde_json::json!({"type":"start","lang":"en","sampleRate":16000});
+    let mut running = Vec::new();
+    for i in 0..MAX_AUDIO_RECOGNITIONS {
+        let mut ws = connect(&url, Some("http://localhost:5173")).await.unwrap();
+        // The second keeps its memory after a stop (checked at the end).
+        let mut start = audio.clone();
+        if i == 1 {
+            start["memory"] = memory_policy();
+        }
+        send_json(&mut ws, start).await;
+        assert_eq!(ready(&mut ws).await["type"], "ready");
+        running.push(ws);
+    }
+    // One more audio session is refused, clearly and for good.
+    let mut extra = connect(&url, None).await.unwrap();
+    send_json(&mut extra, audio.clone()).await;
+    let refused = ready(&mut extra).await;
+    assert_eq!(refused["type"], "error");
+    assert_eq!(refused["code"], "bridge.recognizer_busy");
+    assert_eq!(refused["fatal"], true);
+    // Text sessions still start, well past the engine's old limits.
+    let mut texts = Vec::new();
+    for _ in 0..24 {
+        let mut ws = connect(&url, None).await.unwrap();
+        send_json(
+            &mut ws,
+            serde_json::json!({"type":"start","lang":"hu","sampleRate":16000,"input":"text"}),
+        )
+        .await;
+        assert_eq!(ready(&mut ws).await["type"], "ready");
+        texts.push(ws);
+    }
+    // Ending one audio session gives its place back (the bridge frees it
+    // before it answers "end").
+    let mut first = running.remove(0);
+    send_json(&mut first, serde_json::json!({"type":"abort"})).await;
+    let end = collect(&mut first).await;
+    assert_eq!(end.last().unwrap()["type"], "end");
+    send_json(&mut extra, audio.clone()).await;
+    assert_eq!(ready(&mut extra).await["type"], "ready");
+    // A refused start on a connection does not take a place either: the
+    // limit is still exactly full, not over.
+    let mut over = connect(&url, None).await.unwrap();
+    send_json(&mut over, audio.clone()).await;
+    assert_eq!(ready(&mut over).await["code"], "bridge.recognizer_busy");
+    // A normal stop of the session kept for its memory frees its place too,
+    // while its memory stays.
+    let mut kept = running.remove(0);
+    send_json(&mut kept, serde_json::json!({"type":"stop"})).await;
+    let end = collect(&mut kept).await;
+    assert_eq!(end.last().unwrap()["aborted"], false, "{end:?}");
+    send_json(&mut kept, serde_json::json!({"type":"memory-status"})).await;
+    let status = ready(&mut kept).await;
+    assert_ne!(status["code"], "bridge.no_memory", "{status}");
+    send_json(&mut over, audio).await;
+    assert_eq!(ready(&mut over).await["type"], "ready");
+}

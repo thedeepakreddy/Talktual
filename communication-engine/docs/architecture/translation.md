@@ -86,10 +86,10 @@ and discards everything up to `through_sequence` on `withdrawn`.
 |---|---|---|
 | `budget.queue` | 32 | newer partial replaces a queued partial of the utterance; oldest partial dropped when full; finals up to 2×; drops → `degraded(overload)`; `push` never blocks |
 | `budget.max_input_chars` / `max_output_chars` | 2000 / 4000 | `unavailable(input_too_long / output_too_long)` |
-| `budget.deadline_ms` | 2000 | a later result is discarded: `unavailable(timeout)` + `degraded(deadline_exceeded)` |
-| `budget.max_consecutive_errors` | 5 | errors → `unavailable(adapter_error)` + `degraded(adapter_error)`; this many in a row fail the worker |
+| `budget.deadline_ms` | 2000 | a later result is discarded: `unavailable(timeout)` + `degraded(deadline_exceeded)`. An adapter that knows it cannot answer in time (busy, or its model still loading) returns an error of category `Timeout` at once: the same events, no retry, not an adapter error |
+| `budget.max_consecutive_errors` | 5 | errors (other than `Timeout`) → `unavailable(adapter_error)` + `degraded(adapter_error)`; this many in a row fail the worker |
 | `budget.max_retries` | 0 | no automatic retry; ≤ 2 on the same adapter if configured |
-| `budget.stall_timeout_ms` | 5000 | runtime abandons a worker without heartbeat (`failed(translation.stalled)`) |
+| `budget.stall_timeout_ms` | 5000 | runtime abandons a worker without heartbeat (`failed(translation.stalled)`); an adapter should answer (or say "not in time") before it |
 | `context.max_hints` / `max_hint_chars` / `max_utterance_distance` | 16 / 512 / 1 | hint selection bounds |
 | `max_concurrent` (engine) | 4 | `translation.capacity_exhausted` |
 
@@ -103,5 +103,7 @@ Start errors: `translation.no_target`, `translation.no_adapter`,
 ## Not supported (explicit)
 
 Incremental (token-streaming) output, code-switched input, dialect and
-transliteration handling, inflection-aware terminology, real MT (blocked
-on model approval), hosted providers, persistent translation storage.
+transliteration handling, inflection-aware terminology, a model inside the
+engine crates (the own OPUS-MT translator is the adapter crate
+`adapters/ce-own-models`, ADR-0047), hosted providers, persistent
+translation storage.

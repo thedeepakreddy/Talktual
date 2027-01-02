@@ -7,6 +7,12 @@
 //! * Loaded directions are shared by every stream and kept in a bounded
 //!   cache (least recently used first out). A direction runs one sentence
 //!   at a time; streams on the same direction take turns.
+//! * A request never blocks past its stream's budget (the sooner of its
+//!   deadline and the engine's stall limit). It waits for its turn, or
+//!   for a first load (in the background, one load at a time), half of
+//!   the budget at most, and starts no sentence after four fifths of it.
+//!   Past that it answers "not in time" (a `Timeout` error): the engine
+//!   reports that utterance untranslated and the stream goes on.
 //! * Text is translated sentence by sentence. A sentence the model cannot
 //!   take is an error, never cut.
 //! * Protection of numbers and names is the engine's: its fidelity check
@@ -15,7 +21,8 @@
 //!   replaced before the model sees them.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use ce_core::semantic::Locality;
 use ce_core::speech::LanguageTag;
@@ -77,11 +84,142 @@ impl DirectionLoader for MarianLoader {
     }
 }
 
-type Loaded = Arc<Mutex<Box<dyn SentenceTranslator>>>;
+/// A loaded direction. It runs one sentence at a time: a request takes
+/// the model out while it translates and puts it back when done (also if
+/// a sentence panics); the next waiting request takes it then.
+struct Loaded {
+    model: Mutex<Option<Box<dyn SentenceTranslator>>>,
+    returned: Condvar,
+}
+
+impl Loaded {
+    fn new(model: Box<dyn SentenceTranslator>) -> Self {
+        Self {
+            model: Mutex::new(Some(model)),
+            returned: Condvar::new(),
+        }
+    }
+
+    /// This direction's model once its turn comes, waiting until `until`
+    /// at most.
+    fn turn(&self, until: Option<Instant>) -> Result<Turn<'_>, CeError> {
+        let mut slot = lock(&self.model);
+        loop {
+            if let Some(model) = slot.take() {
+                return Ok(Turn {
+                    owner: self,
+                    model: Some(model),
+                });
+            }
+            slot = wait(&self.returned, slot, until).ok_or_else(|| {
+                CeError::new(
+                    ErrorCategory::Timeout,
+                    "own.busy",
+                    "the translation model is busy with other people",
+                )
+            })?;
+        }
+    }
+}
+
+/// A direction's model while one request uses it.
+struct Turn<'a> {
+    owner: &'a Loaded,
+    model: Option<Box<dyn SentenceTranslator>>,
+}
+
+impl Turn<'_> {
+    fn translate_sentence(&mut self, text: &str) -> Result<String, CeError> {
+        match self.model.as_deref_mut() {
+            Some(m) => m.translate_sentence(text),
+            None => Err(CeError::new(
+                ErrorCategory::Internal,
+                "own.turn_empty",
+                "the translation model was already returned",
+            )),
+        }
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *lock(&self.owner.model) = self.model.take();
+        self.owner.returned.notify_one();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Wait on `cv` until woken, or until `until` has passed (then `None`).
+fn wait<'a, T>(
+    cv: &Condvar,
+    guard: MutexGuard<'a, T>,
+    until: Option<Instant>,
+) -> Option<MutexGuard<'a, T>> {
+    match until {
+        None => Some(cv.wait(guard).unwrap_or_else(|p| p.into_inner())),
+        Some(t) => {
+            let now = Instant::now();
+            if now >= t {
+                return None;
+            }
+            Some(
+                cv.wait_timeout(guard, t - now)
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0,
+            )
+        }
+    }
+}
+
+/// A direction being loaded, or the failure of its last attempt.
+enum Load {
+    /// Loading (attempt number).
+    Running(u64),
+    /// That attempt failed: the requests that waited for it get its error;
+    /// the next request tries again.
+    Failed(u64, CeError),
+}
 
 struct Cache {
     /// (from, to, model), most recently used last.
-    entries: VecDeque<(String, String, Loaded)>,
+    entries: VecDeque<(String, String, Arc<Loaded>)>,
+    /// At most one load runs at a time (each takes the CPU and memory of a
+    /// model); one entry per direction.
+    loads: Vec<(String, String, Load)>,
+    attempts: u64,
+}
+
+impl Cache {
+    fn touch(&mut self, from: &str, to: &str) -> Option<Arc<Loaded>> {
+        let i = self
+            .entries
+            .iter()
+            .position(|(f, t, _)| f == from && t == to)?;
+        let e = self.entries.remove(i)?;
+        let m = e.2.clone();
+        self.entries.push_back(e);
+        Some(m)
+    }
+
+    fn load(&self, from: &str, to: &str) -> Option<&Load> {
+        self.loads
+            .iter()
+            .find(|(f, t, _)| f == from && t == to)
+            .map(|(_, _, l)| l)
+    }
+
+    fn forget_load(&mut self, from: &str, to: &str) {
+        self.loads.retain(|(f, t, _)| !(f == from && t == to));
+    }
+
+    fn loading(&self) -> bool {
+        self.loads
+            .iter()
+            .any(|(_, _, l)| matches!(l, Load::Running(_)))
+    }
 }
 
 /// Directions shared by all streams.
@@ -90,8 +228,8 @@ struct Pool {
     loader: Box<dyn DirectionLoader>,
     max_loaded: usize,
     cache: Mutex<Cache>,
-    /// Serializes loading so one direction is never loaded twice at once.
-    loading: Mutex<()>,
+    /// Woken when a load ends.
+    load_ended: Condvar,
 }
 
 impl std::fmt::Debug for Pool {
@@ -104,42 +242,96 @@ impl std::fmt::Debug for Pool {
 }
 
 impl Pool {
-    fn cached(&self, from: &str, to: &str) -> Option<Loaded> {
-        let mut c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-        let i = c
-            .entries
-            .iter()
-            .position(|(f, t, _)| f == from && t == to)?;
-        let e = c.entries.remove(i)?;
-        let m = e.2.clone();
-        c.entries.push_back(e);
-        Some(m)
+    /// The loaded direction, loading it first (in the background, one at a
+    /// time) if needed. Waits until `until` at most.
+    fn get(
+        self: &Arc<Self>,
+        from: &str,
+        to: &str,
+        until: Option<Instant>,
+    ) -> Result<Arc<Loaded>, CeError> {
+        let mut c = lock(&self.cache);
+        let mut mine = None;
+        loop {
+            if let Some(m) = c.touch(from, to) {
+                return Ok(m);
+            }
+            match c.load(from, to) {
+                Some(Load::Failed(attempt, e)) if mine == Some(*attempt) => return Err(e.clone()),
+                Some(Load::Running(attempt)) => mine = Some(*attempt),
+                // Not loaded, or an earlier attempt failed: load it once no
+                // other load runs.
+                _ if !c.loading() => mine = Some(self.start_load(&mut c, from, to)?),
+                _ => {}
+            }
+            c = wait(&self.load_ended, c, until).ok_or_else(|| {
+                CeError::new(
+                    ErrorCategory::Timeout,
+                    "own.loading",
+                    "the translation model is still loading",
+                )
+            })?;
+        }
     }
 
-    fn get(&self, from: &str, to: &str) -> Result<Loaded, CeError> {
-        if let Some(m) = self.cached(from, to) {
-            return Ok(m);
-        }
-        let _one = self.loading.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(m) = self.cached(from, to) {
-            return Ok(m);
-        }
-        let d = self.catalog.direction(from, to).ok_or_else(|| {
+    fn start_load(self: &Arc<Self>, c: &mut Cache, from: &str, to: &str) -> Result<u64, CeError> {
+        let d = self.catalog.direction(from, to).cloned().ok_or_else(|| {
             CeError::new(
                 ErrorCategory::CapabilityResolution,
                 "own.no_direction",
                 "this translation direction is not installed",
             )
         })?;
-        let model: Loaded = Arc::new(Mutex::new(self.loader.load(&self.catalog, d)?));
-        let mut c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-        while c.entries.len() >= self.max_loaded {
-            // A stream still using it keeps its Arc until it finishes.
-            c.entries.pop_front();
+        c.attempts += 1;
+        let attempt = c.attempts;
+        c.forget_load(from, to);
+        c.loads
+            .push((from.to_owned(), to.to_owned(), Load::Running(attempt)));
+        let pool = Arc::clone(self);
+        let (f, t) = (from.to_owned(), to.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name("own-translation-load".into())
+            .spawn(move || pool.finish_load(&f, &t, attempt, &d));
+        if spawned.is_err() {
+            c.forget_load(from, to);
+            return Err(CeError::new(
+                ErrorCategory::Internal,
+                "own.load_thread",
+                "could not start loading the translation model",
+            ));
         }
-        c.entries
-            .push_back((from.to_owned(), to.to_owned(), model.clone()));
-        Ok(model)
+        Ok(attempt)
+    }
+
+    /// On the load thread.
+    fn finish_load(&self, from: &str, to: &str, attempt: u64, d: &Direction) {
+        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.loader.load(&self.catalog, d)
+        }))
+        .unwrap_or_else(|_| {
+            Err(CeError::new(
+                ErrorCategory::Internal,
+                "own.load_panicked",
+                "loading the translation model failed",
+            ))
+        });
+        let mut c = lock(&self.cache);
+        c.forget_load(from, to);
+        match loaded {
+            Ok(model) => {
+                while c.entries.len() >= self.max_loaded {
+                    // A stream still using it keeps its Arc until it finishes.
+                    c.entries.pop_front();
+                }
+                c.entries
+                    .push_back((from.to_owned(), to.to_owned(), Arc::new(Loaded::new(model))));
+            }
+            Err(e) => c
+                .loads
+                .push((from.to_owned(), to.to_owned(), Load::Failed(attempt, e))),
+        }
+        drop(c);
+        self.load_ended.notify_all();
     }
 
     fn route(&self, from: &str, to: &str) -> Option<Vec<(String, String)>> {
@@ -156,17 +348,33 @@ impl Pool {
         None
     }
 
-    fn translate(&self, from: &str, to: &str, text: &str) -> Result<Option<String>, CeError> {
+    fn translate(
+        self: &Arc<Self>,
+        from: &str,
+        to: &str,
+        text: &str,
+        limits: Option<Limits>,
+    ) -> Result<Option<String>, CeError> {
         let Some(route) = self.route(from, to) else {
             return Ok(None);
         };
+        let start = Instant::now();
+        let wait_until = limits.map(|l| start + l.wait);
+        let stop_by = limits.map(|l| start + l.work);
         let mut current = text.to_owned();
         for (f, t) in route {
-            let model = self.get(&f, &t)?;
-            let mut m = model.lock().unwrap_or_else(|p| p.into_inner());
+            let model = self.get(&f, &t, wait_until)?;
+            let mut turn = model.turn(wait_until)?;
             let mut out = String::with_capacity(current.len() + 16);
             for sentence in sentences(&current)? {
-                let translated = m.translate_sentence(sentence)?;
+                if stop_by.is_some_and(|s| Instant::now() >= s) {
+                    return Err(CeError::new(
+                        ErrorCategory::Timeout,
+                        "own.too_slow",
+                        "the translation would not be ready in time",
+                    ));
+                }
+                let translated = turn.translate_sentence(sentence)?;
                 if !out.is_empty() && !translated.is_empty() {
                     out.push(' ');
                 }
@@ -175,6 +383,31 @@ impl Pool {
             current = out;
         }
         Ok(Some(current))
+    }
+}
+
+/// How long one request may take, from its stream's budget.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// Waiting for its directions: a first load, or their turn.
+    wait: Duration,
+    /// No sentence is started after this.
+    work: Duration,
+}
+
+impl Limits {
+    /// From the sooner of the stream's deadline and the engine's stall
+    /// limit: a result after the deadline is discarded, and a worker
+    /// blocked past the stall limit is given up together with its stream.
+    fn of(config: &TranslationConfig) -> Self {
+        let budget = config
+            .budget
+            .deadline_ms
+            .min(config.budget.stall_timeout_ms);
+        Self {
+            wait: Duration::from_millis(budget / 2),
+            work: Duration::from_millis(budget.saturating_mul(4) / 5),
+        }
     }
 }
 
@@ -226,6 +459,8 @@ pub fn sentences(text: &str) -> Result<Vec<&str>, CeError> {
 #[derive(Clone, Debug)]
 pub struct OwnTranslator {
     pool: Arc<Pool>,
+    /// A stream's limits (none for the factory itself, e.g. preloading).
+    limits: Option<Limits>,
 }
 
 impl OwnTranslator {
@@ -239,9 +474,12 @@ impl OwnTranslator {
                 max_loaded: max_loaded.max(2),
                 cache: Mutex::new(Cache {
                     entries: VecDeque::new(),
+                    loads: Vec::new(),
+                    attempts: 0,
                 }),
-                loading: Mutex::new(()),
+                load_ended: Condvar::new(),
             }),
+            limits: None,
         }
     }
 
@@ -252,7 +490,7 @@ impl OwnTranslator {
 
     /// Load a direction now (e.g. at start-up).
     pub fn preload(&self, from: &str, to: &str) -> Result<(), CeError> {
-        self.pool.get(from, to).map(|_| ())
+        self.pool.get(from, to, None).map(|_| ())
     }
 
     /// Every supported pair (direct and through English).
@@ -304,8 +542,11 @@ impl TranslationFactory for OwnTranslator {
         }
     }
 
-    fn create(&self, _config: &TranslationConfig) -> Result<Box<dyn TranslationAdapter>, CeError> {
-        Ok(Box::new(self.clone()))
+    fn create(&self, config: &TranslationConfig) -> Result<Box<dyn TranslationAdapter>, CeError> {
+        Ok(Box::new(Self {
+            pool: Arc::clone(&self.pool),
+            limits: Some(Limits::of(config)),
+        }))
     }
 }
 
@@ -317,10 +558,12 @@ impl TranslationAdapter for OwnTranslator {
         if request.text.trim().is_empty() {
             return Ok(AdapterOutcome::NoCoverage);
         }
-        match self
-            .pool
-            .translate(source.primary(), request.target.primary(), request.text)?
-        {
+        match self.pool.translate(
+            source.primary(),
+            request.target.primary(),
+            request.text,
+            self.limits,
+        )? {
             None => Ok(AdapterOutcome::UnsupportedPair),
             Some(text) if text.trim().is_empty() => Ok(AdapterOutcome::NoCoverage),
             Some(text) => {

@@ -67,11 +67,54 @@ use services::{CLOCK_MS, CLOCK_RATE, Heard, HostText, Inbox, Services};
 /// The engine settings the bridge runs with.
 pub fn engine_config() -> communication_engine::contracts::config::EngineConfig {
     let mut config = communication_engine::contracts::config::EngineConfig::default();
-    config.speech.max_concurrent_recognitions = 8;
+    // Text sessions (the browser recognizes) use the engine's recognition
+    // stage too, with the host-text recognizer and no model; the bridge
+    // limits the sessions its own recognizer runs (audio input) to
+    // MAX_AUDIO_RECOGNITIONS itself.
+    config.speech.max_concurrent_recognitions = 64;
+    // People at once (the engine defaults are for one person's device):
+    // each browser holds a text session with a translation stream per
+    // language pair and a speech session with a playback stream and a
+    // speech output, idle most of the time. The defaults (4 translation
+    // streams, 8 playback streams and outputs, 64 sessions) refused the
+    // fifth person translating (L2 load measurement). The work itself
+    // stays bounded: the own translator does one sentence at a time per
+    // direction, each voice one sentence at a time, every request has a
+    // deadline, and the connection caps stay.
+    config.runtime.max_sessions = 256;
+    config.translation.max_concurrent = 64;
+    config.audio.max_streams = 64;
+    config.delivery.max_outputs = 64;
     // Network audio arrives in bursts (jitter, throttled tabs): give the
     // capture ring CE's maximum (5 s) instead of the 250 ms device default.
     config.audio.capture_ring_ms = 5_000;
     config
+}
+
+/// Sessions at once whose audio the engine's recognizer hears (audio
+/// input): each keeps a recognizer busy, unlike text sessions.
+pub const MAX_AUDIO_RECOGNITIONS: usize = 8;
+
+/// A place among the [`MAX_AUDIO_RECOGNITIONS`], given back when dropped
+/// (however the session ends).
+struct AudioRecognitionSlot(Arc<std::sync::atomic::AtomicUsize>);
+
+impl AudioRecognitionSlot {
+    fn take(counter: &Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        counter
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_AUDIO_RECOGNITIONS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self(counter.clone()))
+    }
+}
+
+impl Drop for AudioRecognitionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 /// The bridge's effective settings as canonical text (`--print-config`):
@@ -212,6 +255,8 @@ pub struct Bridge {
     routes: own::Routes,
     budget: Mutex<std::collections::HashMap<std::net::IpAddr, (std::time::Instant, u32)>>,
     open: Arc<Mutex<std::collections::HashMap<std::net::IpAddr, u32>>>,
+    /// Audio-input sessions running (at most [`MAX_AUDIO_RECOGNITIONS`]).
+    audio_recognitions: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// One admitted connection of a client; released when dropped.
@@ -334,6 +379,7 @@ impl Bridge {
             routes,
             budget: Mutex::new(std::collections::HashMap::new()),
             open: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            audio_recognitions: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             engine,
             backend,
             open_lock: tokio::sync::Mutex::new(()),
@@ -730,6 +776,16 @@ impl Bridge {
         }
         // A session kept for its memory ends here (its memory is erased).
         self.end(s).await;
+        if !text {
+            let Some(slot) = AudioRecognitionSlot::take(&self.audio_recognitions) else {
+                return vec![error(
+                    "bridge.recognizer_busy",
+                    "the server's speech recognizer is busy with other people; try again shortly",
+                    true,
+                )];
+            };
+            s.audio_slot = Some(slot);
+        }
         // A text session's audio is only a clock, at a fixed rate.
         let (sample_rate, segmentation) = if text {
             (CLOCK_RATE, Segmentation::Continuous)
@@ -1158,6 +1214,20 @@ impl Bridge {
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_else(|| format!("{reason:?}").to_lowercase()),
             }],
+            // Translation stopped for good (its worker stalled or kept
+            // failing): say so and end the session, so the app reconnects
+            // instead of waiting for answers that will not come.
+            EventPayload::Translation(TranslationEvent::Failed {
+                stream: st,
+                error: report,
+            }) if s.input == Input::Text && *st == stream => vec![
+                error(
+                    &report.code,
+                    "translation stopped; start again to go on",
+                    true,
+                ),
+                ServerMsg::End { aborted: true },
+            ],
             other if s.stages.note(stream, other) => s.finish(),
             _ => Vec::new(),
         }
@@ -1432,6 +1502,8 @@ impl Bridge {
         // Already stopped, erased or revoked: nothing to stop.
         let _ = self.engine.stop_memory(sid).await;
         s.slot = None;
+        // Recognition has ended: its place is free while the memory stays.
+        s.audio_slot = None;
         s.inbox = None;
         s.stream = None;
         s.speech_ended = false;
@@ -1443,6 +1515,7 @@ impl Bridge {
 
     async fn end(&self, s: &mut Session) {
         s.slot = None;
+        s.audio_slot = None;
         s.inbox = None;
         s.stream = None;
         s.speech_ended = false;
@@ -1462,6 +1535,8 @@ struct Session {
     session: Option<SessionId>,
     stream: Option<AudioStreamId>,
     slot: Option<push_backend::PushSlot>,
+    /// Its place among the audio-input sessions (audio input only).
+    audio_slot: Option<AudioRecognitionSlot>,
     rate: u32,
     warned_closed: bool,
     diagnostics: bool,

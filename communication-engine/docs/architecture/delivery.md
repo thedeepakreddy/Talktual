@@ -63,7 +63,8 @@ host: deliver_speech(text, CreationResult) ─► runtime core
   fails the output (`delivery.provider_hung`).
 * **Deadlines** (`deadline_ms`) expire deliveries that have not started.
 * **Bounds.** `max_queued`, `max_buffered_ms`, `reorder_window`, a 4-chunk
-  hand-off, a 64-request inbox, at most 8 outputs, 16 rejection events per
+  hand-off, a 64-request inbox, at most `delivery.max_outputs` outputs
+  (engine setting, default 8, up to 256), 16 rejection events per
   delivery, bounded latency reservoirs. Overflow is a rejection or
   backpressure, never a silent drop.
 * **Devices.** A reroute or default-device divergence is reported

@@ -1,0 +1,32 @@
+{
+  "url": "ws://127.0.0.1:8095",
+  "from": "en",
+  "to": "de",
+  "voice": "de",
+  "seconds": 45,
+  "think_s": 0,
+  "results": [
+    {
+      "people": 8,
+      "open_failures": 0,
+      "sentences": 121,
+      "sentences_per_min": 152,
+      "failures": {},
+      "translate_ms": {
+        "p50": 776,
+        "p95": 1450,
+        "max": 2757
+      },
+      "first_audio_ms": {
+        "p50": 273,
+        "p95": 429,
+        "max": 522
+      },
+      "audio_s": 239,
+      "bridge": {
+        "rss_mb_peak": 2008,
+        "cpu_cores_avg": 3.35
+      }
+    }
+  ]
+}

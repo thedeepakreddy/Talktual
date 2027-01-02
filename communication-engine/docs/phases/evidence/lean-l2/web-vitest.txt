@@ -1,0 +1,13 @@
+
+ RUN  v5.1.1 /home/user/Talktual
+
+
+ Test Files  38 passed (38)
+      Tests  636 passed (636)
+   Start at  09:11:32
+   Duration  13.95s (tests 63%, environment 24%, setup 6%, import 5%, transform 3%)
+
+    Isolate  38 workers spawned · ~313ms startup each (spawn + environment, per file)
+             at least ~3.65s faster with isolate: false — reuses workers across files instead of one per file
+
+exit 0

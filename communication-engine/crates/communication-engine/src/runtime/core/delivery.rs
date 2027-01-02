@@ -59,8 +59,6 @@ use crate::runtime::metrics::Metrics;
 
 /// Capacity of the delivery event channel.
 pub(crate) const DELIVERY_SIGNAL_CAPACITY: usize = 1024;
-/// Most speech outputs running at once.
-pub(crate) const MAX_SPEECH_OUTPUTS: usize = 8;
 /// A driver that misses its heartbeat this long is abandoned.
 const STALL_LIMIT: Duration = Duration::from_secs(2);
 const FINISHED_KEPT: usize = 16;
@@ -311,6 +309,7 @@ impl Core {
         }
         let fmt = &info.format.delivered;
         negotiate(&caps, fmt.sample_rate, fmt.channels)?;
+        let max_outputs = self.config.delivery.max_outputs as usize;
         let state = self.delivery_mut()?;
         if state.running.contains_key(&id) {
             return Err(CeError::lifecycle(
@@ -318,13 +317,13 @@ impl Core {
                 "this stream already has a speech output",
             ));
         }
-        if state.running.len() >= MAX_SPEECH_OUTPUTS {
+        if state.running.len() >= max_outputs {
             return Err(CeError::new(
                 ErrorCategory::QueueSaturated,
                 "delivery.capacity_exhausted",
                 "the maximum number of speech outputs has been reached",
             )
-            .with_context("max", MAX_SPEECH_OUTPUTS.to_string()));
+            .with_context("max", max_outputs.to_string()));
         }
         self.admit_worker_start_named("delivery")?;
         Ok(factory)

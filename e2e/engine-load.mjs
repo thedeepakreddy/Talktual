@@ -92,9 +92,9 @@ function connect(first, ready) {
         clearTimeout(timer);
         ws.onmessage = null;
         resolve(ws);
-      } else if (m.type === 'error' && m.fatal) {
+      } else if (m.type === 'error') {
         clearTimeout(timer);
-        reject(new Error(m.code));
+        reject(new Error(`${first.type}: ${m.code}`));
       }
     };
   });
@@ -200,6 +200,8 @@ for (const n of PEOPLE) {
   const people = Array.from({ length: n }, (_, i) => new Person(i, stats));
   const opened = await Promise.allSettled(people.map((p) => p.open()));
   const openFailures = opened.filter((r) => r.status === 'rejected').length;
+  const openReasons = {};
+  for (const r of opened) if (r.status === 'rejected') openReasons[r.reason.message] = (openReasons[r.reason.message] ?? 0) + 1;
   const live = people.filter((_, i) => opened[i].status === 'fulfilled');
   const before = procStats();
   let peakRss = before?.rssMb ?? 0;
@@ -216,6 +218,7 @@ for (const n of PEOPLE) {
   const r = {
     people: n,
     open_failures: openFailures,
+    ...(openFailures ? { open_failure_reasons: openReasons } : {}),
     sentences: stats.done,
     sentences_per_min: Math.round((stats.done / wall) * 60),
     failures: stats.failures,
@@ -231,3 +234,5 @@ for (const n of PEOPLE) {
 
 const summary = { url: URL_, from: FROM, to: TO, voice: VOICE, seconds: SECONDS, think_s: THINK, results };
 if (args.out) fs.writeFileSync(args.out, JSON.stringify(summary, null, 2) + '\n');
+// Sockets refused mid-handshake can keep the event loop alive.
+process.exit(0);

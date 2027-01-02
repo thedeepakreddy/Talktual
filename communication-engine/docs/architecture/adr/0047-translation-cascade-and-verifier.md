@@ -28,6 +28,23 @@ is listed under *Not done*.
   translated one sentence at a time. A sentence over 256 tokens is an
   error, never cut short. Loaded directions sit in a bounded cache (8,
   least recently used first out); streams on one direction take turns.
+* **Time** (since L2): a request never blocks past its stream's budget,
+  the sooner of `deadline_ms` and the engine's `stall_timeout_ms`. It
+  waits for its direction's turn, or for a first load, half of the
+  budget at most; a first load runs in the background (one at a time) and
+  serves later requests. No sentence starts after four fifths of the
+  budget. Past those limits it answers "not in time", an error of
+  category `Timeout`, which the engine reports as that phrase's
+  `untranslated` (`timeout`) without counting it as a failing adapter
+  (`ce-translate`, see `TranslationAdapter::translate`). Before this, a
+  wait behind a busy direction or a slow first load could pass the stall
+  limit: the engine then gave up on the person's translation stream, and
+  the bridge said nothing (found by the L2 load measurement,
+  `docs/phases/evidence/lean-l2/`).
+* **A stopped stream is said** (since L2): when the engine gives up on a
+  text session's translation (`TranslationEvent::Failed`), the bridge
+  sends a fatal `error` with the engine's code and `end`; the app's link
+  then reconnects.
 
 ### Router (`talktual.default`, bridge `src/own.rs`)
 * The app asks for `talktual.default`, not for a fixed adapter.

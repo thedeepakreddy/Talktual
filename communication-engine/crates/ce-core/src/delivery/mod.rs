@@ -19,7 +19,7 @@
 pub mod config;
 pub mod model;
 
-pub use config::{CompletedCorrection, InterruptDisposition, SpeechOutputConfig};
+pub use config::{CompletedCorrection, DeliverySettings, InterruptDisposition, SpeechOutputConfig};
 pub use model::{
     AudioChunk, ChunkRejectReason, DeliveryControl, DeliveryCounters, DeliveryEvent, DeliveryMode,
     DeliveryReceipt, DeliveryState, DeliverySummary, MAX_CHUNK_MS, MAX_TEXT_CHARS, OutputEndReason,

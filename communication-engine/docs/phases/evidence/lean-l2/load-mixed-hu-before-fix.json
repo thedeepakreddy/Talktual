@@ -1,0 +1,32 @@
+{
+  "url": "ws://127.0.0.1:8095",
+  "from": "en",
+  "to": "hu",
+  "voice": "hu",
+  "seconds": 45,
+  "think_s": 0,
+  "results": [
+    {
+      "people": 8,
+      "open_failures": 0,
+      "sentences": 109,
+      "sentences_per_min": 138,
+      "failures": {},
+      "translate_ms": {
+        "p50": 917,
+        "p95": 2158,
+        "max": 3081
+      },
+      "first_audio_ms": {
+        "p50": 248,
+        "p95": 376,
+        "max": 541
+      },
+      "audio_s": 231,
+      "bridge": {
+        "rss_mb_peak": 2004,
+        "cpu_cores_avg": 3.33
+      }
+    }
+  ]
+}

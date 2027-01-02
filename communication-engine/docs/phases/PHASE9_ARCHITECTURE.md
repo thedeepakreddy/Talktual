@@ -504,9 +504,11 @@ Where the implementation differs from, or adds to, §1–§15:
   stale delivery event is counted (`stale_outputs_rejected`) and logged,
   but no `StaleOutputRejected` orchestration event is published (that
   event names a `StageKind`).
-* **No engine configuration section.** `SpeechOutputConfig` is passed per
-  output (default when omitted). The number of outputs is bounded by a
-  constant, `MAX_SPEECH_OUTPUTS = 8`.
+* **One engine setting.** `SpeechOutputConfig` is passed per output
+  (default when omitted). The number of outputs is bounded by
+  `delivery.max_outputs` (1..=256, default 8; it was the constant
+  `MAX_SPEECH_OUTPUTS = 8` until the lean launch's load measurement showed
+  a server with many listeners needs more).
 * **Start failures return the writer.** `Engine::start_speech_output`
   returns `StartSpeechOutputError { error, writer }`; the writer is
   handed back whenever the output did not consume it (every policy,
