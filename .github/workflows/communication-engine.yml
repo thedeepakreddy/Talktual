@@ -71,6 +71,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: communication-engine/adapters/ce-own-models
+      - name: Native libraries extracted (the Rust cache does not keep them)
+        # sherpa-onnx-sys extracts its static libraries to
+        # target/sherpa-onnx-prebuilt, which the Rust cache does not save. A
+        # partly restored cache keeps the build script's old result, so the
+        # crate cannot find them. Forget that result so the script reruns.
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
       - run: cargo test --release --locked
@@ -102,6 +111,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: communication-engine/adapters/talktual-bridge
+      - name: Native libraries extracted (the Rust cache does not keep them)
+        # sherpa-onnx-sys extracts its static libraries to
+        # target/sherpa-onnx-prebuilt, which the Rust cache does not save. A
+        # partly restored cache keeps the build script's old result, so the
+        # crate cannot find them. Forget that result so the script reruns.
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
       - run: cargo test --release --locked

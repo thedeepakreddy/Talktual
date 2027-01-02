@@ -78,6 +78,12 @@ fn real_espeak_ng() {
     assert_eq!(s.len(), 2);
     assert!(s[0].contains("nˈɑpot") && s[0].ends_with('!'), "{s:?}");
     assert!(s[1].ends_with('?'), "{s:?}");
+    // Numbers are read as words. The vowel of "four-" differs between
+    // espeak-ng versions (1.51: fˈoːɹtiːn, 1.52: fˈɔːɹtiːn), so only what
+    // both agree on is checked.
     let en = phoneme_sentences(&p, "en-us", "The train leaves at 14:35.").unwrap();
-    assert!(en[0].contains("fˈoːɹtiːn"), "{en:?}");
+    assert!(
+        en[0].contains("tiːn") && en[0].contains("fˈaɪv") && !en[0].contains(char::is_numeric),
+        "{en:?}"
+    );
 }
