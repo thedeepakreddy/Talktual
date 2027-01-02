@@ -73,12 +73,13 @@ jobs:
           workspaces: communication-engine/adapters/ce-own-models
       - name: Native libraries extracted (the Rust cache does not keep them)
         # sherpa-onnx-sys extracts its static libraries to
-        # target/sherpa-onnx-prebuilt, which the Rust cache does not save. A
-        # partly restored cache keeps the build script's old result, so the
-        # crate cannot find them. Forget that result so the script reruns.
+        # target/sherpa-onnx-prebuilt, and skips that when the lib folder
+        # exists. A restored cache can bring back the folder without the
+        # libraries, or the build script's result without either. Without
+        # the library, remove both so the script reruns and extracts again.
         run: |
-          if [ ! -d target/sherpa-onnx-prebuilt ]; then
-            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          if ! ls target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a >/dev/null 2>&1; then
+            rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
           fi
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
@@ -113,12 +114,13 @@ jobs:
           workspaces: communication-engine/adapters/talktual-bridge
       - name: Native libraries extracted (the Rust cache does not keep them)
         # sherpa-onnx-sys extracts its static libraries to
-        # target/sherpa-onnx-prebuilt, which the Rust cache does not save. A
-        # partly restored cache keeps the build script's old result, so the
-        # crate cannot find them. Forget that result so the script reruns.
+        # target/sherpa-onnx-prebuilt, and skips that when the lib folder
+        # exists. A restored cache can bring back the folder without the
+        # libraries, or the build script's result without either. Without
+        # the library, remove both so the script reruns and extracts again.
         run: |
-          if [ ! -d target/sherpa-onnx-prebuilt ]; then
-            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          if ! ls target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a >/dev/null 2>&1; then
+            rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
           fi
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
