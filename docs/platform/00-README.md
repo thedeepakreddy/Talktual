@@ -57,6 +57,7 @@ of the way.
 | [11-roadmap.md](11-roadmap.md) | Stages, exit criteria, what the owner tests at each stage |
 | [12-decisions-and-risks.md](12-decisions-and-risks.md) | Decisions the owner must make, ADRs to write, risk register |
 | [13-lean-launch.md](13-lean-launch.md) | **The chosen start (Option B):** own small models on one ~$0–20/month server, then grow into the full plan |
+| [14-model-audit.md](14-model-audit.md) | Step L0 result: own models per language (translation, recognition, voice), licences, gaps, shortlist for approval |
 
 ## Principles (every design choice is checked against these)
 

@@ -41,6 +41,9 @@
 | D-23 | Mobile apps: native UI + shared Rust core (recommended) vs Tauri shell | native UI + Rust core | S4 |
 | D-24 | Observability: self-hosted (Grafana stack is AGPL; fine unmodified and internal) vs managed service | self-hosted at first, managed if ops load grows | S1 |
 | D-25 | Each deployment to production and each public launch (engine gate A-7) | owner approves per stage exit | every stage |
+| D-26 | Approve the L0 shortlist and its downloads for L1/L2 testing ([14 §6](14-model-audit.md)) | approve | L1 |
+| D-27 | Phonemes for own voices: espeak-ng as a separate server process (GPL-3.0, not linked, not distributed) vs own Rust pronunciation first ([14 §5.3](14-model-audit.md)) | espeak-ng process for L1–L3; own Rust pronunciation before on-device voices (S4) | L1 |
+| D-28 | Voice for da, he, id, ko, th, tr (no usable open voice) ([14 §5.4](14-model-audit.md)) | device voice meanwhile; record consenting native speakers (CC0) and train own voices later | L3 |
 
 Engine approval gates from Phases 10–15 map as: A-1 → D-09, A-2 → D-10,
 A-3 → D-13, A-4 → D-14, A-5 → D-12, A-6 → D-19, A-7 → D-25.
@@ -89,3 +92,4 @@ A-3 → D-13, A-4 → D-14, A-5 → D-12, A-6 → D-19, A-7 → D-25.
 | P-16 | Abuse of translation for harassment or fraud | medium | medium | reporting, blocking, rate limits, guest link expiry, abuse signals without reading content |
 | P-17 | Cost per minute higher than estimated | medium | medium | R1 benchmarks before commitment; levers in [06 §4](06-scale-and-cost.md); cost per minute on every dashboard |
 | P-18 | Protected item (number, price, dose) mistranslated | high | low | deterministic protection + verifier + hard SLO; care mode confirmations |
+| P-19 | A model's licence is misread, changes, or a voice inherits limits from its base model | high | low | per-model licence text and checksum in the registry; base model checked ([14 §5.1](14-model-audit.md)); anything unread is excluded |
