@@ -4,6 +4,8 @@ Talktual is a peer-to-peer walkie-talkie that translates as you speak. Two peopl
 
 Each side chooses from 31 languages independently, on the call screen, and can switch mid-conversation: the change is announced over the live data channel, so the other person's next sentence arrives already retargeted without reconnecting.
 
+**Platform plan (proposal, 2027-01-02):** the end-to-end architecture for the full product (own models, layered engine, 100,000+ users at once, Rust first) is in [docs/platform/](docs/platform/00-README.md). It is a plan awaiting the owner's decisions, not a description of what is built.
+
 ## How it stays fast
 
 The naive version of this app records the whole push, uploads it, transcribes it, translates it, synthesizes it, and only then plays anything. Every stage is serial and none of it starts until the speaker lets go, which lands somewhere north of three seconds of silence per turn.
