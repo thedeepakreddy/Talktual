@@ -59,8 +59,9 @@
 //! second and, while something is played, audio:
 //!
 //! ```text
-//! client → {"type":"speech-say","text":"…","interrupt":false,
-//!           "utterance":{"key":"line-1","revision":1},"deadlineMs":…}
+//! client → {"type":"speech-say","text":"…","lang":"hu","interrupt":false,
+//!           "utterance":{"key":"line-1","revision":1},"deadlineMs":…,
+//!           "shape":{"targetF0Hz":180,"rate":1.1}}
 //! client → {"type":"speech-control","control":{"control":"pause"}}
 //!          (resume, skip, interrupt, cancel_all; cancel needs "delivery")
 //! client → {"type":"speech-status"}   client → {"type":"speech-close"}
@@ -77,8 +78,14 @@
 //! comes on top. A client that asks for another version gets
 //! `bridge.audio_version`; one that never sends `speech-open` never gets a
 //! binary frame, so [`PROTOCOL`] stays 1. The bridge chooses the voice (a
-//! scripted preset); a request that brings a voice, a profile or an
-//! authorization is refused.
+//! preset of the synthesizer); a request that brings a voice, a profile or
+//! an authorization is refused. `"synthesizer":"talktual.default"` in the
+//! config is the own voice when installed, else the server's
+//! ([`crate::own`]); a language the voice does not speak is refused with
+//! `bridge.voice_language`. `shape` (optional) is coarse shaping from the
+//! speaker's opt-in descriptor: `targetF0Hz` (50–500), `rate` (0.5–2),
+//! `pitchShiftSt` (±12), `energy` (0.25–2); out of range is refused with
+//! `bridge.bad_shape`.
 //!
 //! `{"type":"catalog"}` lists the devices, the adapters of Phases 5, 6 and 9
 //! and the phrasebook's sentences.
@@ -206,6 +213,44 @@ pub struct SpeechSay {
     /// Language of the text (BCP-47), for the synthesizer.
     #[serde(default)]
     pub lang: Option<String>,
+    /// How the voice is shaped (the own voice applies it; others may
+    /// ignore it).
+    #[serde(default)]
+    pub shape: Option<SpeechShape>,
+}
+
+/// Coarse voice shaping for one `speech-say`, from the speaker's opt-in
+/// voice descriptor (never audio, never a voiceprint). Out of range is
+/// refused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpeechShape {
+    /// The speaker's median pitch, Hz (50..=500): the own voice picks the
+    /// installed voice nearest to it and moves part of the way.
+    #[serde(default)]
+    pub target_f0_hz: Option<f32>,
+    /// Tempo factor (0.5..=2).
+    #[serde(default)]
+    pub rate: Option<f32>,
+    /// Extra pitch shift, semitones (-12..=12).
+    #[serde(default)]
+    pub pitch_shift_st: Option<f32>,
+    /// Loudness factor (0.25..=2).
+    #[serde(default)]
+    pub energy: Option<f32>,
+}
+
+impl SpeechShape {
+    /// Every value present is finite and in range.
+    pub fn valid(&self) -> bool {
+        let ok = |v: Option<f32>, lo: f32, hi: f32| {
+            v.is_none_or(|v| v.is_finite() && (lo..=hi).contains(&v))
+        };
+        ok(self.target_f0_hz, 50.0, 500.0)
+            && ok(self.rate, 0.5, 2.0)
+            && ok(self.pitch_shift_st, -12.0, 12.0)
+            && ok(self.energy, 0.25, 2.0)
+    }
 }
 
 /// What a session recognizes.

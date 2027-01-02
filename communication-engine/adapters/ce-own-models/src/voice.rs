@@ -137,7 +137,11 @@ impl VoiceEngine for SherpaVoice {
             .tts
             .generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>)
             .ok_or_else(|| {
-                CeError::new(ErrorCategory::Internal, "own.voice_inference", "speech generation failed")
+                CeError::new(
+                    ErrorCategory::Internal,
+                    "own.voice_inference",
+                    "speech generation failed",
+                )
             })?;
         Ok(audio.samples().to_vec())
     }
@@ -259,7 +263,12 @@ impl Pool {
         preset: Option<&str>,
         target_f0: Option<f32>,
     ) -> Result<&Voice, CeError> {
-        let candidates: Vec<&Voice> = self.catalog.voices.iter().filter(|v| v.lang == lang).collect();
+        let candidates: Vec<&Voice> = self
+            .catalog
+            .voices
+            .iter()
+            .filter(|v| v.lang == lang)
+            .collect();
         let Some(first) = candidates.first() else {
             return Err(CeError::new(
                 ErrorCategory::CapabilityResolution,
@@ -267,10 +276,10 @@ impl Pool {
                 "no own voice speaks this language",
             ));
         };
-        if let Some(p) = preset {
-            if let Some(v) = candidates.iter().find(|v| v.id.to_ascii_lowercase() == p) {
-                return Ok(v);
-            }
+        if let Some(p) = preset
+            && let Some(v) = candidates.iter().find(|v| v.id.to_ascii_lowercase() == p)
+        {
+            return Ok(v);
         }
         let Some(target) = target_f0 else {
             return Ok(first);
@@ -321,7 +330,12 @@ impl OwnSynthesizer {
 
     /// The real synthesizer: Piper voices, espeak-ng phonemes.
     pub fn piper(catalog: Catalog, phonemizer: Arc<dyn Phonemizer>, max_loaded: usize) -> Self {
-        Self::new(catalog, phonemizer, Box::new(PiperLoader::default()), max_loaded)
+        Self::new(
+            catalog,
+            phonemizer,
+            Box::new(PiperLoader::default()),
+            max_loaded,
+        )
     }
 
     /// Load the first voice of `lang` now (e.g. at start-up).
@@ -332,18 +346,33 @@ impl OwnSynthesizer {
 
     /// A voice's pitch, Hz: from the catalogue, else measured (loads it).
     pub fn voice_pitch(&self, id: &str) -> Result<Option<f32>, CeError> {
-        let voice = self.pool.catalog.voices.iter().find(|v| v.id == id).ok_or_else(|| {
-            CeError::new(ErrorCategory::InvalidInput, "own.no_voice", "no such voice")
-        })?;
+        let voice = self
+            .pool
+            .catalog
+            .voices
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(|| {
+                CeError::new(ErrorCategory::InvalidInput, "own.no_voice", "no such voice")
+            })?;
         self.pool.f0_of(voice)
     }
 
     /// Languages with at least one voice.
     pub fn languages(&self) -> Vec<LanguageTag> {
-        let mut langs: Vec<&str> = self.pool.catalog.voices.iter().map(|v| v.lang.as_str()).collect();
+        let mut langs: Vec<&str> = self
+            .pool
+            .catalog
+            .voices
+            .iter()
+            .map(|v| v.lang.as_str())
+            .collect();
         langs.sort_unstable();
         langs.dedup();
-        langs.into_iter().filter_map(|l| LanguageTag::parse(l).ok()).collect()
+        langs
+            .into_iter()
+            .filter_map(|l| LanguageTag::parse(l).ok())
+            .collect()
     }
 }
 
@@ -370,7 +399,8 @@ impl SynthesisFactory for OwnSynthesizer {
 /// The speed to ask of a voice so that, after playback `ratio` times
 /// faster (the pitch shift), the tempo is `rate`.
 pub fn model_speed(rate: f32, ratio: f64) -> f32 {
-    ((f64::from(rate) / ratio).powf(1.0 / SPEED_RESPONSE) as f32).clamp(SPEED_RANGE.0, SPEED_RANGE.1)
+    ((f64::from(rate) / ratio).powf(1.0 / SPEED_RESPONSE) as f32)
+        .clamp(SPEED_RANGE.0, SPEED_RANGE.1)
 }
 
 fn target_f0(job: &SynthesisJob<'_>) -> Option<f32> {
@@ -420,7 +450,9 @@ impl SpeechSynthesizer for OwnSynthesizer {
         let loaded = self.pool.get(voice)?;
         let prosody = &input.voice.prosody;
         let register = match (target, self.pool.f0_of(voice)?) {
-            (Some(t), Some(f)) => dsp::semitones(f, t).clamp(-MAX_REGISTER_SHIFT_ST, MAX_REGISTER_SHIFT_ST),
+            (Some(t), Some(f)) => {
+                dsp::semitones(f, t).clamp(-MAX_REGISTER_SHIFT_ST, MAX_REGISTER_SHIFT_ST)
+            }
             _ => 0.0,
         };
         let shift = (prosody.pitch_shift_st + register).clamp(-12.0, 12.0);
@@ -464,8 +496,11 @@ impl OwnStream {
             let Some(sentence) = self.sentences.pop_front() else {
                 return Ok(());
             };
-            let phonemes =
-                phonemize::phoneme_sentence(self.pool.phonemizer.as_ref(), &self.espeak, &sentence)?;
+            let phonemes = phonemize::phoneme_sentence(
+                self.pool.phonemizer.as_ref(),
+                &self.espeak,
+                &sentence,
+            )?;
             if phonemes.is_empty() {
                 continue;
             }

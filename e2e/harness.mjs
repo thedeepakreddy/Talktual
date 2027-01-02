@@ -60,6 +60,10 @@ export function initScript(opts = {}) {
     constructor(...args) {
       super(...args);
       window.__sockets.push(this);
+      // Audio frames a page received from the engine (binary messages).
+      this.addEventListener('message', (e) => {
+        if (typeof e.data !== 'string') window.__binaryFrames = (window.__binaryFrames || 0) + 1;
+      });
     }
   };
   window.__dropSockets = () => window.__sockets.forEach((s) => s.readyState <= 1 && s.close(4000, 'test drop'));

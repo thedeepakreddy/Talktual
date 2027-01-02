@@ -27,6 +27,7 @@
 #![forbid(unsafe_code)]
 
 mod catalog;
+pub mod own;
 pub mod phases6_9;
 pub mod protocol;
 pub mod push_backend;
@@ -80,7 +81,7 @@ pub fn engine_config() -> communication_engine::contracts::config::EngineConfig 
 pub fn config_text(cfg: &BridgeConfig) -> String {
     let engine = serde_json::to_string(&engine_config()).unwrap_or_default();
     format!(
-        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\nservices {:?} rate_limit_per_minute={} trust_proxy={} max_connections_per_client={}\napi {:?}\n",
+        "engine {engine}\nbridge origins={:?} stop_timeout_ms={} recognition={:?} log_finals={}\nservices {:?} own_models {:?} espeak {:?} rate_limit_per_minute={} trust_proxy={} max_connections_per_client={}\napi {:?}\n",
         cfg.allowed_origins,
         cfg.stop_timeout.as_millis(),
         cfg.recognition,
@@ -90,6 +91,8 @@ pub fn config_text(cfg: &BridgeConfig) -> String {
             "off"
         },
         cfg.services,
+        cfg.own_models,
+        cfg.espeak,
         cfg.requests_per_minute,
         cfg.trust_proxy,
         cfg.max_connections_per_client,
@@ -114,6 +117,13 @@ pub struct BridgeConfig {
     /// The Talktual server (`http://127.0.0.1:8080`): its translation and
     /// speech become the `talktual.services` adapters. Off by default.
     pub services: Option<String>,
+    /// Directory of Talktual's own models (its `own-models.json`): they
+    /// become the `talktual.own` translator and voice, and what
+    /// `talktual.default` names (see [`own`]). Off by default.
+    pub own_models: Option<std::path::PathBuf>,
+    /// The espeak-ng program the own voice runs for phonemes (a separate
+    /// process, never linked).
+    pub espeak: std::path::PathBuf,
     /// Per client address: `text` finals and `speech-say` requests allowed
     /// per minute (0: no limit). Mirrors the server's
     /// `RATE_LIMIT_PER_MINUTE`, which the bridge's own requests (from
@@ -144,6 +154,8 @@ impl Default for BridgeConfig {
             recognition: RecognitionConfig::default(),
             log_finals: None,
             services: None,
+            own_models: None,
+            espeak: "espeak-ng".into(),
             requests_per_minute: 0,
             trust_proxy: false,
             max_connections_per_client: 0,
@@ -196,6 +208,7 @@ pub struct Bridge {
     gateway: Arc<Gateway>,
     host_text: HostText,
     services: bool,
+    routes: own::Routes,
     budget: Mutex<std::collections::HashMap<std::net::IpAddr, (std::time::Instant, u32)>>,
     open: Arc<Mutex<std::collections::HashMap<std::net::IpAddr, u32>>>,
 }
@@ -227,11 +240,26 @@ impl std::fmt::Debug for Bridge {
 }
 
 impl Bridge {
-    /// Build and start an engine with `factory` as the recognizer. Must be
-    /// called inside a Tokio runtime.
+    /// Build and start an engine with `factory` as the recognizer and the
+    /// own models of `cfg.own_models`, if set. Must be called inside a
+    /// Tokio runtime.
     pub async fn start(
         factory: impl AsrFactory + 'static,
         cfg: BridgeConfig,
+    ) -> Result<Arc<Self>, CeError> {
+        let own = match &cfg.own_models {
+            Some(dir) => own::Own::load(dir, &cfg.espeak)?,
+            None => own::Own::default(),
+        };
+        Self::start_with(factory, cfg, own).await
+    }
+
+    /// Like [`start`](Self::start), with the own adapters given (tests
+    /// give stubs).
+    pub async fn start_with(
+        factory: impl AsrFactory + 'static,
+        cfg: BridgeConfig,
+        own: own::Own,
     ) -> Result<Arc<Self>, CeError> {
         let caps = factory.capabilities();
         let languages = match &caps.languages {
@@ -249,6 +277,15 @@ impl Bridge {
             .asr_adapter(factory)
             .asr_adapter(host_text.clone());
         let mut builder = phases6_9::register(builder)?;
+        let routes = own::Routes::new(&own, services.is_some());
+        // After the test adapters: nothing uses these unless it names them
+        // (or `talktual.default`).
+        if let Some(t) = own.translator {
+            builder = builder.translation_adapter(t);
+        }
+        if let Some(s) = own.synthesizer {
+            builder = builder.synthesis_adapter(s);
+        }
         if let Some(s) = &services {
             // After the test adapters: nothing uses these unless it names them.
             builder = builder
@@ -293,6 +330,7 @@ impl Bridge {
             gateway,
             host_text,
             services: services.is_some(),
+            routes,
             budget: Mutex::new(std::collections::HashMap::new()),
             open: Arc::new(Mutex::new(std::collections::HashMap::new())),
             engine,
@@ -426,14 +464,16 @@ impl Bridge {
                                 false,
                             )],
                             Ok(ClientMsg::Start { lang, sample_rate, segmentation, diagnostics, analysis, semantics, conversation, speaker, translation, pipeline, memory, routes, modalities, input, cloud }) => {
-                                match speaker.as_deref().map(SpeakerLabel::parse).transpose() {
-                                    Err(e) => vec![error(e.code(), &e.to_string(), true)],
-                                    Ok(_) if speaker.is_some() && !conversation => vec![error(
+                                // `talktual.default` becomes this bridge's translator.
+                                let translation = translation.map(|t| self.routes.translation(t)).transpose();
+                                match (speaker.as_deref().map(SpeakerLabel::parse).transpose(), translation) {
+                                    (Err(e), _) | (_, Err(e)) => vec![error(e.code(), &e.to_string(), true)],
+                                    (Ok(_), _) if speaker.is_some() && !conversation => vec![error(
                                         "bridge.bad_message",
                                         "a speaker needs the conversation",
                                         true,
                                     )],
-                                    Ok(label) => {
+                                    (Ok(label), Ok(translation)) => {
                                         session.diagnostics = diagnostics;
                                         session.analysis = analysis;
                                         session.semantics = semantics;

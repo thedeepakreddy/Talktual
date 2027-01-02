@@ -19,6 +19,8 @@ ce-speech = { path = "../../crates/ce-speech" }
 communication-engine = { path = "../../crates/communication-engine" }
 ce-api = { path = "../../crates/ce-api" }
 ce-asr-sherpa = { path = "../ce-asr-sherpa" }
+# Talktual's own translation and voice (lean launch L1; docs/platform/13).
+ce-own-models = { path = "../ce-own-models" }
 tokio = { version = "1.40", default-features = false, features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

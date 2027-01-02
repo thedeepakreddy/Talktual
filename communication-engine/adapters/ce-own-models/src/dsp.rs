@@ -128,7 +128,11 @@ pub fn estimate_f0(samples: &[f32], rate: u32) -> Option<f32> {
             let mut scores = Vec::with_capacity(max_lag - min_lag + 1);
             for lag in min_lag..=max_lag {
                 let y = &samples[start + lag..start + lag + frame];
-                let num: f64 = x.iter().zip(y).map(|(&a, &b)| f64::from(a) * f64::from(b)).sum();
+                let num: f64 = x
+                    .iter()
+                    .zip(y)
+                    .map(|(&a, &b)| f64::from(a) * f64::from(b))
+                    .sum();
                 let den = (ex * energy(y)).sqrt();
                 scores.push(if den > 0.0 { num / den } else { 0.0 });
             }
@@ -192,7 +196,9 @@ mod tests {
     #[test]
     fn resamples_accurately() {
         let f = 1000.0;
-        let input: Vec<f32> = (0..22050).map(|i| (2.0 * PI * f * i as f64 / 22050.0).sin() as f32).collect();
+        let input: Vec<f32> = (0..22050)
+            .map(|i| (2.0 * PI * f * i as f64 / 22050.0).sin() as f32)
+            .collect();
         let out = resample(&input, 22050.0, 24000.0);
         assert_eq!(out.len(), 24000);
         let worst = (200..23800)

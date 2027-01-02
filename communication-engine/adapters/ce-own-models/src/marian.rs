@@ -188,7 +188,8 @@ impl MarianModel {
         } else {
             let bin = dir.join("pytorch_model.bin");
             let unreadable = |e: &dyn std::fmt::Display| {
-                load_error("pytorch_model.bin is not readable").with_context("detail", e.to_string())
+                load_error("pytorch_model.bin is not readable")
+                    .with_context("detail", e.to_string())
             };
             if crate::legacy_pth::is_zip(&bin).map_err(|e| unreadable(&e))? {
                 VarBuilder::from_pth(&bin, DType::F32, &device).map_err(|e| unreadable(&e))?
@@ -248,11 +249,7 @@ impl MarianModel {
         let input = Tensor::new(ids.as_slice(), &self.device)
             .and_then(|t| t.unsqueeze(0))
             .map_err(run_error)?;
-        let encoded = self
-            .model
-            .encoder()
-            .forward(&input, 0)
-            .map_err(run_error)?;
+        let encoded = self.model.encoder().forward(&input, 0).map_err(run_error)?;
         let mut out = vec![self.start];
         for step in 0..max_out {
             let from = if step == 0 { 0 } else { out.len() - 1 };

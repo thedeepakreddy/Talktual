@@ -186,7 +186,7 @@ impl CharsMap {
         }
         let trie_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
         let rest = &blob[4..];
-        if trie_len > rest.len() || trie_len % 4 != 0 {
+        if trie_len > rest.len() || !trie_len.is_multiple_of(4) {
             return Err(SpmError::Malformed("charsmap trie size"));
         }
         let units = rest[..trie_len]
@@ -318,7 +318,8 @@ impl Normalizer {
             }
         }
         // Replacements come from the model; invalid UTF-8 there is replaced.
-        String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+        String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
 }
 
@@ -347,10 +348,10 @@ impl Spm {
                 (2, Field::Bytes(b)) => {
                     let mut t = Reader::new(b);
                     while let Some((n, f)) = t.next()? {
-                        if let (3, Field::Varint(kind)) = (n, f) {
-                            if kind != 1 {
-                                return Err(SpmError::Unsupported("not a unigram model"));
-                            }
+                        if let (3, Field::Varint(kind)) = (n, f)
+                            && kind != 1
+                        {
+                            return Err(SpmError::Unsupported("not a unigram model"));
                         }
                     }
                 }
@@ -558,14 +559,20 @@ mod tests {
     #[test]
     fn best_path_and_spaces() {
         let spm = Spm::from_bytes(&model(Some(1))).unwrap();
-        assert_eq!(spm.normalize("  hello   world "), "\u{2581}hello\u{2581}world");
+        assert_eq!(
+            spm.normalize("  hello   world "),
+            "\u{2581}hello\u{2581}world"
+        );
         assert_eq!(
             spm.encode("hello world").unwrap(),
             vec!["\u{2581}hello", "\u{2581}world"]
         );
         // "▁he"+"llo" scores -8, "▁hello" -3: the single piece wins.
         assert_eq!(spm.encode("hello").unwrap(), vec!["\u{2581}hello"]);
-        assert_eq!(Spm::decode(&spm.encode("hello world").unwrap()), "hello world");
+        assert_eq!(
+            Spm::decode(&spm.encode("hello world").unwrap()),
+            "hello world"
+        );
     }
 
     #[test]

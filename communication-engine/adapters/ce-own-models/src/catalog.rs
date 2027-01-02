@@ -119,10 +119,10 @@ impl Catalog {
             if !relative_ok(&d.path) {
                 return Err(invalid("a path must be relative, without '..'"));
             }
-            if let Some(t) = &d.target_token {
-                if !(t.starts_with(">>") && t.ends_with("<<") && t.len() <= 16) {
-                    return Err(invalid("a target token looks like >>xxx<<"));
-                }
+            if let Some(t) = &d.target_token
+                && !(t.starts_with(">>") && t.ends_with("<<") && t.len() <= 16)
+            {
+                return Err(invalid("a target token looks like >>xxx<<"));
             }
         }
         for (i, d) in c.translation.iter().enumerate() {
@@ -163,9 +163,8 @@ impl Catalog {
 
     /// Read `dir/own-models.json`.
     pub fn open(dir: &Path) -> Result<Self, CeError> {
-        let text = std::fs::read_to_string(dir.join(CATALOG_FILE)).map_err(|e| {
-            invalid("cannot read the own-models catalogue").with_source(e)
-        })?;
+        let text = std::fs::read_to_string(dir.join(CATALOG_FILE))
+            .map_err(|e| invalid("cannot read the own-models catalogue").with_source(e))?;
         Self::parse(&text, dir)
     }
 

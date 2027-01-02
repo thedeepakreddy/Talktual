@@ -13,8 +13,8 @@ use communication_engine::contracts::orchestration::PipelineEndReason;
 use communication_engine::contracts::speech::SegmentationMode;
 use communication_engine::contracts::translation::TerminologyProfile;
 use communication_engine::contracts::voice::{
-    CreationMode, CreationResult, ImplementationKind, VoiceCreationConfig, VoiceLocality,
-    VoiceProvenance,
+    CreationMode, CreationResult, ExtensionValue, ImplementationKind, VoiceCreationConfig,
+    VoiceLocality, VoiceProvenance,
 };
 use communication_engine::delivery::{SCRIPTED_ADAPTER, ScriptedSynthesizer};
 use communication_engine::prelude::*;
@@ -27,7 +27,9 @@ use ce_core::speech::LanguageTag;
 use ce_core::time::{Clock, SystemClock};
 use tokio::sync::mpsc;
 
-use crate::protocol::{AUDIO_VERSION, ClientMsg, PipelineStart, Segmentation, ServerMsg};
+use crate::protocol::{
+    AUDIO_VERSION, ClientMsg, PipelineStart, Segmentation, ServerMsg, SpeechShape,
+};
 use crate::{Bridge, Session, ce_event, error, speaker, to_json};
 
 /// Adapter id of the echo translator.
@@ -126,6 +128,8 @@ struct OpenPort {
     stream: AudioStreamId,
     /// The synthesizer's adapter id.
     synthesizer: String,
+    /// Languages it speaks, when the bridge knows them.
+    languages: Option<Vec<String>>,
     audio: mpsc::Receiver<Vec<u8>>,
 }
 
@@ -155,36 +159,56 @@ impl SpeechPort {
 }
 
 /// The voice of every request: the synthesizer's preset (the scripted
-/// synthesizer's, or the Talktual server's configured voice). It belongs to
-/// nobody and refers to no profile.
-fn preset_voice(synthesizer: &str) -> CreationResult {
-    let services = synthesizer == crate::services::SERVICES_ID;
+/// synthesizer's, the own voice's, or the Talktual server's configured
+/// voice), shaped by `shape`. It belongs to nobody and refers to no
+/// profile.
+fn preset_voice(synthesizer: &str, shape: Option<SpeechShape>) -> CreationResult {
+    let (preset, adapter, implementation, locality) = match synthesizer {
+        crate::services::SERVICES_ID => (
+            "server",
+            synthesizer,
+            ImplementationKind::Provider,
+            VoiceLocality::Remote,
+        ),
+        ce_own_models::OWN_ID => (
+            "server",
+            synthesizer,
+            ImplementationKind::Model,
+            VoiceLocality::InProcess,
+        ),
+        _ => (
+            "neutral",
+            SCRIPTED_ADAPTER,
+            ImplementationKind::Scripted,
+            VoiceLocality::InProcess,
+        ),
+    };
+    let mut config = VoiceCreationConfig {
+        preset: Some(preset.into()),
+        ..VoiceCreationConfig::default()
+    };
+    if let Some(s) = shape {
+        let p = &mut config.prosody;
+        p.rate = s.rate.unwrap_or(p.rate);
+        p.pitch_shift_st = s.pitch_shift_st.unwrap_or(p.pitch_shift_st);
+        p.energy = s.energy.unwrap_or(p.energy);
+        if let Some(f) = s.target_f0_hz {
+            config.extensions.insert(
+                ce_own_models::voice::TARGET_F0_KEY.into(),
+                ExtensionValue::Number(f64::from(f)),
+            );
+        }
+    }
     CreationResult {
         mode: CreationMode::Preset,
-        config: VoiceCreationConfig {
-            preset: Some(if services { "server" } else { "neutral" }.into()),
-            ..VoiceCreationConfig::default()
-        },
+        config,
         artifact: None,
         quality: None,
         provenance: VoiceProvenance {
-            adapter: if services {
-                synthesizer
-            } else {
-                SCRIPTED_ADAPTER
-            }
-            .into(),
+            adapter: adapter.into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            implementation: if services {
-                ImplementationKind::Provider
-            } else {
-                ImplementationKind::Scripted
-            },
-            locality: if services {
-                VoiceLocality::Remote
-            } else {
-                VoiceLocality::InProcess
-            },
+            implementation,
+            locality,
             config_fingerprint: "0000000000000000".into(),
         },
         profile: None,
@@ -234,6 +258,7 @@ impl Bridge {
         let port = OpenPort {
             session,
             stream,
+            languages: self.routes.voice_languages(&status.synthesizer),
             synthesizer: status.synthesizer.clone(),
             audio,
         };
@@ -258,6 +283,11 @@ impl Bridge {
                     false,
                 )];
             }
+            // `talktual.default` becomes this bridge's voice.
+            let config = match self.routes.synthesizer(config) {
+                Ok(c) => c,
+                Err(e) => return refuse(e),
+            };
             let session = match self.engine.create_session(SessionConfig::default()).await {
                 Ok(s) => s.id,
                 Err(e) => return refuse(e),
@@ -278,10 +308,10 @@ impl Bridge {
                 }
             };
         }
-        let Some((id, synthesizer)) = port
+        let Some((id, synthesizer, languages)) = port
             .open
             .as_ref()
-            .map(|p| (p.stream, p.synthesizer.clone()))
+            .map(|p| (p.stream, p.synthesizer.clone(), p.languages.clone()))
         else {
             return vec![error(
                 "bridge.no_speech_output",
@@ -296,10 +326,27 @@ impl Bridge {
                     Ok(l) => l,
                     Err(e) => return refuse(e),
                 };
+                if let (Some(l), Some(known)) = (&language, &languages)
+                    && !known.iter().any(|k| k == l.primary())
+                {
+                    // The app speaks it with the device's voice (D-28).
+                    return vec![error(
+                        "bridge.voice_language",
+                        "this voice does not speak the language",
+                        false,
+                    )];
+                }
+                if say.shape.is_some_and(|s| !s.valid()) {
+                    return vec![error(
+                        "bridge.bad_shape",
+                        "a voice shape value is out of range",
+                        false,
+                    )];
+                }
                 let request = SpeechDeliveryRequest {
                     text: say.text,
                     language,
-                    voice: preset_voice(&synthesizer),
+                    voice: preset_voice(&synthesizer, say.shape),
                     authorization: None,
                     utterance: say.utterance,
                     replaces: None,

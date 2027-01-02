@@ -55,7 +55,12 @@ fn tag(s: &str) -> LanguageTag {
     LanguageTag::parse(s).unwrap()
 }
 
-fn run(t: &mut OwnTranslator, from: Option<&str>, to: &str, text: &str) -> Result<AdapterOutcome, CeError> {
+fn run(
+    t: &mut OwnTranslator,
+    from: Option<&str>,
+    to: &str,
+    text: &str,
+) -> Result<AdapterOutcome, CeError> {
     let source = from.map(tag);
     let target = tag(to);
     t.translate(&TranslationRequest {
@@ -95,7 +100,10 @@ fn capabilities_list_direct_and_pivot_pairs() {
 #[test]
 fn direct_pivot_and_sentences() {
     let (mut t, loads) = translator(4);
-    assert_eq!(text(run(&mut t, Some("en"), "hu", "Hello there.").unwrap()), "[en>hu Hello there.]");
+    assert_eq!(
+        text(run(&mut t, Some("en"), "hu", "Hello there.").unwrap()),
+        "[en>hu Hello there.]"
+    );
     assert_eq!(
         text(run(&mut t, Some("hu"), "de", "Szia! Hogy vagy?").unwrap()),
         "[en>de [hu>en Szia!] [hu>en Hogy vagy?]]"
@@ -122,17 +130,31 @@ fn direct_pivot_and_sentences() {
 #[test]
 fn unsupported_unknown_source_and_errors() {
     let (mut t, _) = translator(4);
-    assert_eq!(run(&mut t, Some("de"), "hu", "x").unwrap(), AdapterOutcome::UnsupportedPair);
-    assert_eq!(run(&mut t, None, "hu", "x").unwrap(), AdapterOutcome::NoCoverage);
-    assert_eq!(run(&mut t, Some("en"), "hu", "   ").unwrap(), AdapterOutcome::NoCoverage);
+    assert_eq!(
+        run(&mut t, Some("de"), "hu", "x").unwrap(),
+        AdapterOutcome::UnsupportedPair
+    );
+    assert_eq!(
+        run(&mut t, None, "hu", "x").unwrap(),
+        AdapterOutcome::NoCoverage
+    );
+    assert_eq!(
+        run(&mut t, Some("en"), "hu", "   ").unwrap(),
+        AdapterOutcome::NoCoverage
+    );
     // A model failure is an error, never an invented or partial text.
     assert_eq!(
-        run(&mut t, Some("en"), "hu", "Fine. FAIL here.").unwrap_err().code(),
+        run(&mut t, Some("en"), "hu", "Fine. FAIL here.")
+            .unwrap_err()
+            .code(),
         "stub.fail"
     );
     // Output longer than allowed is refused.
     let long = "word ".repeat(120);
-    assert_eq!(run(&mut t, Some("en"), "hu", &long).unwrap_err().code(), "own.output_too_long");
+    assert_eq!(
+        run(&mut t, Some("en"), "hu", &long).unwrap_err().code(),
+        "own.output_too_long"
+    );
 }
 
 #[test]
@@ -147,9 +169,18 @@ fn cache_is_bounded() {
 
 #[test]
 fn sentence_split() {
-    assert_eq!(sentences("One. Two! Three? Four").unwrap(), ["One.", "Two!", "Three?", "Four"]);
-    assert_eq!(sentences("It costs 3.50 euros.").unwrap(), ["It costs 3.50 euros."]);
-    assert_eq!(sentences("Wait... what?! \"Yes.\" ok").unwrap(), ["Wait...", "what?!", "\"Yes.\"", "ok"]);
+    assert_eq!(
+        sentences("One. Two! Three? Four").unwrap(),
+        ["One.", "Two!", "Three?", "Four"]
+    );
+    assert_eq!(
+        sentences("It costs 3.50 euros.").unwrap(),
+        ["It costs 3.50 euros."]
+    );
+    assert_eq!(
+        sentences("Wait... what?! \"Yes.\" ok").unwrap(),
+        ["Wait...", "what?!", "\"Yes.\"", "ok"]
+    );
     assert_eq!(sentences("你好。谢谢！").unwrap(), ["你好。", "谢谢！"]);
     assert!(sentences("").unwrap().is_empty());
     assert!(sentences(&"a. ".repeat(40)).is_err());

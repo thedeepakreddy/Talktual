@@ -27,7 +27,11 @@ struct EchoPhonemes;
 impl Phonemizer for EchoPhonemes {
     fn phonemize(&self, _voice: &str, text: &str) -> Result<String, CeError> {
         if text.contains("FAIL") {
-            return Err(CeError::new(ErrorCategory::Internal, "stub.phonemes", "stub"));
+            return Err(CeError::new(
+                ErrorCategory::Internal,
+                "stub.phonemes",
+                "stub",
+            ));
         }
         Ok(text.to_owned())
     }
@@ -78,7 +82,12 @@ fn synth(voices: &[String], max_loaded: usize) -> (OwnSynthesizer, Arc<Mutex<Vec
     let catalog = Catalog::parse(&text, Path::new("/m")).unwrap();
     let loader = ToneLoader::default();
     let loads = loader.loads.clone();
-    let s = OwnSynthesizer::new(catalog, Arc::new(EchoPhonemes), Box::new(loader), max_loaded);
+    let s = OwnSynthesizer::new(
+        catalog,
+        Arc::new(EchoPhonemes),
+        Box::new(loader),
+        max_loaded,
+    );
     (s, loads)
 }
 
@@ -94,7 +103,11 @@ fn standard() -> (OwnSynthesizer, Arc<Mutex<Vec<String>>>) {
     )
 }
 
-fn input(lang: Option<&str>, text: &str, tune: impl FnOnce(&mut VoiceCreationConfig)) -> SynthesisInput {
+fn input(
+    lang: Option<&str>,
+    text: &str,
+    tune: impl FnOnce(&mut VoiceCreationConfig),
+) -> SynthesisInput {
     let mut voice = VoiceCreationConfig {
         preset: Some("server".into()),
         ..Default::default()
@@ -172,10 +185,21 @@ fn pitch_shift_keeps_the_tempo() {
     let (mut s, _) = standard();
     let plain = speak(&mut s, &input(Some("hu"), TEXT, |_| {})).unwrap();
     for st in [4.0f32, -4.0] {
-        let shifted = speak(&mut s, &input(Some("hu"), TEXT, |v| v.prosody.pitch_shift_st = st)).unwrap();
+        let shifted = speak(
+            &mut s,
+            &input(Some("hu"), TEXT, |v| v.prosody.pitch_shift_st = st),
+        )
+        .unwrap();
         let want = 110.0 * 2f32.powf(st / 12.0);
-        assert!(near(pitch(&shifted), want, 0.03), "{st}: {}", pitch(&shifted));
-        assert!(near(shifted.len() as f32, plain.len() as f32, 0.02), "{st}: length");
+        assert!(
+            near(pitch(&shifted), want, 0.03),
+            "{st}: {}",
+            pitch(&shifted)
+        );
+        assert!(
+            near(shifted.len() as f32, plain.len() as f32, 0.02),
+            "{st}: length"
+        );
     }
 }
 
@@ -194,7 +218,8 @@ fn rate_and_energy() {
 
 fn target(hz: f64) -> impl FnOnce(&mut VoiceCreationConfig) {
     move |v| {
-        v.extensions.insert(TARGET_F0_KEY.into(), ExtensionValue::Number(hz));
+        v.extensions
+            .insert(TARGET_F0_KEY.into(), ExtensionValue::Number(hz));
     }
 }
 
@@ -206,13 +231,20 @@ fn chooses_the_voice_nearest_the_speaker() {
     assert!(near(pitch(&out), 200.0, 0.03), "{}", pitch(&out));
     // Nearest is low-110; the move towards 150 stops at +4 semitones.
     let out = speak(&mut s, &input(Some("hu"), TEXT, target(150.0))).unwrap();
-    assert!(near(pitch(&out), 110.0 * 2f32.powf(4.0 / 12.0), 0.03), "{}", pitch(&out));
+    assert!(
+        near(pitch(&out), 110.0 * 2f32.powf(4.0 / 12.0), 0.03),
+        "{}",
+        pitch(&out)
+    );
     // Catalogue pitches: choosing loaded only the voices used.
     assert_eq!(*loads.lock().unwrap(), ["high-210", "low-110"]);
     // A preset naming a voice wins over the register.
-    let out = speak(&mut s, &input(Some("hu"), TEXT, |v| {
-        v.preset = Some("high-210".into());
-    }))
+    let out = speak(
+        &mut s,
+        &input(Some("hu"), TEXT, |v| {
+            v.preset = Some("high-210".into());
+        }),
+    )
     .unwrap();
     assert!(near(pitch(&out), 210.0, 0.03));
 }
@@ -229,30 +261,55 @@ fn measures_a_voice_without_catalogue_pitch() {
 fn refusals_and_failures() {
     let (mut s, _) = standard();
     let ok = input(Some("hu"), TEXT, |_| {});
-    let code = |r: Result<Box<dyn communication_engine::delivery::SynthesisStream + '_>, CeError>| {
-        r.err().map(|e| e.code().to_owned())
-    };
-    assert_eq!(code(s.start(&job(&ok, 16_000))).as_deref(), Some("own.sample_rate"));
+    let code = |r: Result<
+        Box<dyn communication_engine::delivery::SynthesisStream + '_>,
+        CeError,
+    >| { r.err().map(|e| e.code().to_owned()) };
+    assert_eq!(
+        code(s.start(&job(&ok, 16_000))).as_deref(),
+        Some("own.sample_rate")
+    );
     let fr = input(Some("fr"), TEXT, |_| {});
-    assert_eq!(code(s.start(&job(&fr, OUTPUT_RATE))).as_deref(), Some("own.no_voice"));
+    assert_eq!(
+        code(s.start(&job(&fr, OUTPUT_RATE))).as_deref(),
+        Some("own.no_voice")
+    );
     let none = input(None, TEXT, |_| {});
-    assert_eq!(code(s.start(&job(&none, OUTPUT_RATE))).as_deref(), Some("own.no_language"));
+    assert_eq!(
+        code(s.start(&job(&none, OUTPUT_RATE))).as_deref(),
+        Some("own.no_language")
+    );
     // The voice config's language counts when the input has none.
-    let from_voice = input(None, TEXT, |v| v.language = Some(LanguageTag::parse("de").unwrap()));
+    let from_voice = input(None, TEXT, |v| {
+        v.language = Some(LanguageTag::parse("de").unwrap())
+    });
     assert!(speak(&mut s, &from_voice).is_ok());
     // A failure in the first sentence is reported at start...
     let first = input(Some("hu"), "FAIL now. Fine.", |_| {});
-    assert_eq!(code(s.start(&job(&first, OUTPUT_RATE))).as_deref(), Some("stub.phonemes"));
+    assert_eq!(
+        code(s.start(&job(&first, OUTPUT_RATE))).as_deref(),
+        Some("stub.phonemes")
+    );
     // ...a later one when its audio is pulled, never skipped.
     let later = input(Some("hu"), "Fine. FAIL later.", |_| {});
     assert_eq!(speak(&mut s, &later).unwrap_err().code(), "stub.phonemes");
     // Nothing speakable: no audio, no error.
-    assert!(speak(&mut s, &input(Some("hu"), " ?! ", |_| {})).unwrap().is_empty());
+    assert!(
+        speak(&mut s, &input(Some("hu"), " ?! ", |_| {}))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
 fn loaded_voices_are_bounded() {
-    let (mut s, loads) = synth(&[voice("de", "de-140", Some(140)), voice("en", "en-120", Some(120))], 1);
+    let (mut s, loads) = synth(
+        &[
+            voice("de", "de-140", Some(140)),
+            voice("en", "en-120", Some(120)),
+        ],
+        1,
+    );
     for lang in ["de", "en", "de"] {
         speak(&mut s, &input(Some(lang), "Hi.", |_| {})).unwrap();
     }

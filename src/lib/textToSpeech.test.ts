@@ -193,3 +193,36 @@ describe('streamed PCM playback', () => {
     expect(gainCount).toBe(1);
   });
 });
+
+describe('the engine’s own voice', () => {
+  it('a language it has no voice for uses the device voice, without holding back the engine', async () => {
+    class RunningCtx {
+      state = 'running';
+      currentTime = 0;
+      destination = {};
+      createGain() {
+        return { connect() {}, disconnect() {}, gain: { value: 1 } };
+      }
+      async resume() {}
+    }
+    vi.stubGlobal('AudioContext', RunningCtx);
+    vi.resetModules();
+    const link = await import('./engineLink');
+    const speak = vi.fn(async (_t: string, lang: string) => (lang === 'tr' ? 'unsupported' : 'ok'));
+    link.setEngineLinkForTests({ usable: () => true, speak, close() {} } as unknown as InstanceType<typeof link.EngineLink>);
+    const tts = await import('./textToSpeech');
+
+    const first = tts.enqueueSpeech('merhaba', 'tr');
+    await vi.waitFor(() => expect(synth.spoken.length).toBe(1));
+    expect(synth.spoken[0]).toMatchObject({ text: 'merhaba', lang: 'tr' });
+    synth.finishLast();
+    await first;
+    // The next language still goes to the engine: no back-off.
+    await tts.enqueueSpeech('szia', 'hu');
+    expect(speak).toHaveBeenCalledTimes(2);
+    expect(speak.mock.calls[1][1]).toBe('hu');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(synth.spoken).toHaveLength(1);
+    link.setEngineLinkForTests(null);
+  });
+});

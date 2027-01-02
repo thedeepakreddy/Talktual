@@ -304,13 +304,17 @@ async function playOne(
   // paying a round trip per segment.
   if (Date.now() < serverTtsSkipUntil) return speakInBrowser(text, lang, state, hints);
 
-  // The engine on the server speaks with the same server voice, in order and
-  // cancellable. Voice hints need the direct path (the engine's voice is the
-  // server's preset).
-  if (!hints && engineLink().usable() && (await audioContextRunning(AUDIO_RESUME_WAIT_MS))) {
-    const r = await engineLink().speak(text, lang, enginePlayer(state), state.controller.signal);
+  // The engine on the server speaks in order and cancellable. Its own voice
+  // is shaped by the voice hints; with the server's voice, hints take the
+  // direct path (the engine answers "unavailable").
+  if (engineLink().usable() && (await audioContextRunning(AUDIO_RESUME_WAIT_MS))) {
+    const shape = hints ? { targetF0Hz: hints.targetF0Hz, rate: hints.ttsSpeed } : undefined;
+    const r = await engineLink().speak(text, lang, enginePlayer(state), state.controller.signal, shape);
     if (state.aborted || r === "cancelled") return { engine: "cancelled" };
     if (r === "ok") return { engine: "server" };
+    // No own voice for this language: the device's voice (decision D-28),
+    // without holding back the engine for other languages.
+    if (r === "unsupported") return speakInBrowser(text, lang, state, hints);
     if (r === "failed") {
       // The engine reached the server and it could not speak: asking it again
       // directly would fail the same way.

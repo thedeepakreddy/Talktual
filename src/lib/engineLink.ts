@@ -5,10 +5,14 @@
 //
 //   * translation: each phrase is sent as heard text to an engine text
 //     session for its language pair; the engine turns it into an utterance,
-//     translates it with Talktual's providers (its `talktual.services`
-//     adapter) and answers in order (`translated` / `untranslated`);
-//   * voice: an engine speech output speaks each phrase with the server's
-//     voice and streams the audio back, paced by the engine.
+//     translates it (`talktual.default`: Talktual's own models, with the
+//     server's providers only as a fallback when the server runs them) and
+//     answers in order (`translated` / `untranslated`);
+//   * voice: an engine speech output speaks each phrase (`talktual.default`:
+//     Talktual's own voice, else the server's) and streams the audio back,
+//     paced by the engine. With the own voice, the speaker's coarse voice
+//     hints (pitch, tempo) shape it; a language it has no voice for is
+//     refused and spoken with the device's voice.
 //
 // Nothing here runs in "On-device only" mode: callers only reach the cloud
 // steps when the user allowed cloud processing, and only then does a
@@ -107,7 +111,7 @@ class PairSession {
             cloud: true,
             translation: {
               target: to,
-              adapter: "talktual.services",
+              adapter: "talktual.default",
               source: { policy: "explicit", language: from },
               privacy: { allow_remote: true },
               budget: { deadline_ms: 10_000 },
@@ -231,7 +235,27 @@ export interface FramePlayer {
   stop(): void;
 }
 
-export type EngineSpeakResult = "ok" | "unavailable" | "failed" | "cancelled";
+/** `unsupported`: the engine's voice does not speak this language. */
+export type EngineSpeakResult = "ok" | "unavailable" | "failed" | "cancelled" | "unsupported";
+
+/** Coarse voice hints for the own voice (from the speaker's opt-in descriptor). */
+export interface SpeakShape {
+  /** The speaker's median pitch, Hz. */
+  targetF0Hz: number;
+  /** Tempo factor. */
+  rate: number;
+}
+
+const OWN_VOICE = "talktual.own";
+
+/** The shape as the bridge takes it, in its ranges; nothing if not finite. */
+function shapeMessage(shape: SpeakShape): { targetF0Hz: number; rate: number } | null {
+  if (!Number.isFinite(shape.targetF0Hz) || !Number.isFinite(shape.rate)) return null;
+  return {
+    targetF0Hz: Math.min(500, Math.max(50, shape.targetF0Hz)),
+    rate: Math.min(2, Math.max(0.5, shape.rate)),
+  };
+}
 
 interface SpeakJob {
   delivery?: string;
@@ -244,6 +268,8 @@ class SpeechSession {
   private ws: EngineSocket;
   private readyWait: Promise<void>;
   private rate = 24_000;
+  /** The engine's synthesizer for this output. */
+  private synthesizer = "";
   private job: SpeakJob | null = null;
   /** The say request waiting for its receipt. */
   private awaitingReceipt = false;
@@ -260,7 +286,7 @@ class SpeechSession {
         this.shutdown(true);
       };
       this.ws.onopen = () =>
-        this.ws.send(JSON.stringify({ type: "speech-open", audio: 1, config: { synthesizer: "talktual.services", allow_remote: true } }));
+        this.ws.send(JSON.stringify({ type: "speech-open", audio: 1, config: { synthesizer: "talktual.default", allow_remote: true } }));
       this.ws.onerror = () => fail("the engine connection failed");
       this.ws.onclose = () => fail("the engine connection closed");
       this.ws.onmessage = (e) => {
@@ -270,6 +296,7 @@ class SpeechSession {
         if (m.type === "speech-ready") {
           clearTimeout(timer);
           this.rate = Number(m.sampleRate) || 24_000;
+          this.synthesizer = String((m.status as Msg | undefined)?.synthesizer ?? "");
           this.ws.onerror = () => this.shutdown(true);
           this.ws.onclose = () => this.shutdown(true);
           return resolve();
@@ -296,7 +323,7 @@ class SpeechSession {
     }
     if (m.type === "error" && this.awaitingReceipt) {
       this.awaitingReceipt = false;
-      return this.finish("failed");
+      return this.finish(m.code === "bridge.voice_language" ? "unsupported" : "failed");
     }
     if (m.type !== "ce-event" || m.topic !== "delivery") return;
     const d = (m.data ?? {}) as Msg;
@@ -319,10 +346,14 @@ class SpeechSession {
     job.done(r);
   }
 
-  async speak(text: string, lang: string, player: FramePlayer, signal: AbortSignal): Promise<EngineSpeakResult> {
+  async speak(text: string, lang: string, player: FramePlayer, signal: AbortSignal, shape?: SpeakShape): Promise<EngineSpeakResult> {
     await this.readyWait;
     if (this.closed) return "unavailable";
     if (signal.aborted) return "cancelled";
+    // Only the own voice takes the hints; the caller's direct path carries
+    // them to the server's voice.
+    if (shape && this.synthesizer !== OWN_VOICE) return "unavailable";
+    const shaped = shape ? shapeMessage(shape) : null;
     return new Promise<EngineSpeakResult>((resolve) => {
       const job: SpeakJob = { started: false, player, done: resolve };
       this.job = job;
@@ -343,7 +374,7 @@ class SpeechSession {
         { once: true }
       );
       try {
-        this.ws.send(JSON.stringify({ type: "speech-say", text, lang }));
+        this.ws.send(JSON.stringify(shaped ? { type: "speech-say", text, lang, shape: shaped } : { type: "speech-say", text, lang }));
       } catch {
         this.shutdown(true);
       }
@@ -465,15 +496,15 @@ export class EngineLink {
     return text2;
   }
 
-  /** Speak through the engine's speech output. */
-  async speak(text: string, lang: string, player: FramePlayer, signal: AbortSignal): Promise<EngineSpeakResult> {
+  /** Speak through the engine's speech output (`shape`: the speaker's coarse voice hints). */
+  async speak(text: string, lang: string, player: FramePlayer, signal: AbortSignal, shape?: SpeakShape): Promise<EngineSpeakResult> {
     if (!this.usable()) return "unavailable";
     if (!this.speech || this.speech.closed) {
       if (this.state !== "connected") this.set("connecting");
       this.speech = new SpeechSession(this.open, this.failed);
     }
     try {
-      const r = await this.speech.speak(text, lang, player, signal);
+      const r = await this.speech.speak(text, lang, player, signal, shape);
       if (r === "ok") this.set("connected");
       return r;
     } catch {

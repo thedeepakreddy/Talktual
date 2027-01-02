@@ -4,7 +4,17 @@
 //! ```text
 //! CE_SHERPA_MODEL_DIR=… talktual-bridge [--listen 127.0.0.1:8091] [--allow-origin http://localhost:5173]…
 //!     [--services http://127.0.0.1:8080] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N]
+//!     [--own-models DIR] [--own-preload hu,en] [--espeak PATH]
 //! talktual-bridge [--allow-origin …]… --print-config   # the effective settings, then exit
+//! ```
+//!
+//! `--own-models` (default: env `CE_OWN_MODELS_DIR`) runs Talktual's own
+//! translation and voice from that directory's `own-models.json`;
+//! `--own-preload` (default: env `CE_OWN_PRELOAD`) loads the voices of
+//! those languages and their directions to and from English at start-up,
+//! so the first request does not wait for a model.
+//!
+//! ```text
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -13,6 +23,7 @@ use std::process::ExitCode;
 
 use ce_asr_sherpa::{SherpaConfig, SherpaFactory, model_dir_from_env};
 use ce_speech::AsrFactory;
+use talktual_bridge::own::Own;
 use talktual_bridge::{Bridge, BridgeConfig, config_text};
 
 #[tokio::main]
@@ -21,6 +32,15 @@ async fn main() -> ExitCode {
     let mut cfg = BridgeConfig::default();
     let mut extra_origins = Vec::new();
     let mut print_config = false;
+    cfg.own_models = std::env::var_os("CE_OWN_MODELS_DIR")
+        .filter(|v| !v.is_empty())
+        .map(Into::into);
+    let mut preload: Vec<String> = std::env::var("CE_OWN_PRELOAD")
+        .unwrap_or_default()
+        .split(',')
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -29,6 +49,17 @@ async fn main() -> ExitCode {
             "--log-finals" => cfg.log_finals = args.next().map(Into::into),
             "--print-config" => print_config = true,
             "--services" => cfg.services = args.next(),
+            "--own-models" => cfg.own_models = args.next().map(Into::into),
+            "--espeak" => cfg.espeak = args.next().map_or(cfg.espeak, Into::into),
+            "--own-preload" => {
+                preload = args
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|l| l.trim().to_owned())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+            }
             "--rate-limit-per-minute" => match args.next().map(|v| v.parse::<u32>()) {
                 Some(Ok(n)) => cfg.requests_per_minute = n,
                 _ => {
@@ -46,7 +77,7 @@ async fn main() -> ExitCode {
             },
             "-h" | "--help" => {
                 println!(
-                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N] [--log-finals FILE.jsonl] [--print-config]\nenv: CE_SHERPA_MODEL_DIR"
+                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N] [--log-finals FILE.jsonl] [--own-models DIR] [--own-preload LANGS] [--espeak PATH] [--print-config]\nenv: CE_SHERPA_MODEL_DIR, CE_OWN_MODELS_DIR, CE_OWN_PRELOAD"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -81,7 +112,37 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     println!("model loaded in {} ms", t0.elapsed().as_millis());
-    let bridge = match Bridge::start(factory, cfg.clone()).await {
+    let own = match &cfg.own_models {
+        Some(dir) => match Own::load(dir, &cfg.espeak) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("own models not usable ({}): {e}", dir.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        None => Own::default(),
+    };
+    if cfg.own_models.is_some() {
+        println!("{}", own.describe());
+    }
+    for lang in &preload {
+        let t0 = std::time::Instant::now();
+        if let Some(s) = &own.synthesizer
+            && let Err(e) = s.preload(lang)
+        {
+            eprintln!("voice for {lang} not preloaded: {e}");
+        }
+        if let Some(t) = &own.translator {
+            for (from, to) in [(lang.as_str(), "en"), ("en", lang.as_str())] {
+                // A direction that is not installed is simply not preloaded.
+                if from != to {
+                    let _ = t.preload(from, to);
+                }
+            }
+        }
+        println!("preloaded {lang} in {} ms", t0.elapsed().as_millis());
+    }
+    let bridge = match Bridge::start_with(factory, cfg.clone(), own).await {
         Ok(b) => b,
         Err(e) => {
             eprintln!("engine failed to start: {e}");
@@ -101,7 +162,10 @@ async fn main() -> ExitCode {
     );
     match &cfg.services {
         Some(s) => println!("Talktual services (translation, voice) at {s}"),
-        None => println!("no --services: translation and voice are the test adapters only"),
+        None if cfg.own_models.is_some() => println!("no --services: own models only"),
+        None => println!(
+            "no --services and no own models: translation and voice are the test adapters only"
+        ),
     }
     if let Some(p) = &cfg.log_finals {
         println!(

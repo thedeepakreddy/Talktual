@@ -4,9 +4,9 @@ name: communication-engine
 # the engine connection changes.
 on:
   push:
-    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml", "signaling-server/**", "src/lib/engineLink.ts", "e2e/engine.mjs", "e2e/harness.mjs"]
+    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml", "signaling-server/**", "src/lib/engineLink.ts", "src/lib/textToSpeech.ts", "e2e/engine.mjs", "e2e/engine-own.mjs", "e2e/harness.mjs"]
   pull_request:
-    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml", "signaling-server/**", "src/lib/engineLink.ts", "e2e/engine.mjs", "e2e/harness.mjs"]
+    paths: ["communication-engine/**", ".github/workflows/communication-engine.yml", "signaling-server/**", "src/lib/engineLink.ts", "src/lib/textToSpeech.ts", "e2e/engine.mjs", "e2e/engine-own.mjs", "e2e/harness.mjs"]
 
 permissions:
   contents: read
@@ -46,6 +46,35 @@ jobs:
         run: |
           rustup toolchain install 1.85.0 --profile minimal
           cargo +1.85.0 check --workspace --all-targets --all-features
+
+  # Talktual's own models (lean launch L1; its own lockfile, outside the
+  # workspace): translation and voice adapters with stub models, plus the
+  # one test that runs the real espeak-ng (installed here; never linked).
+  own-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: communication-engine/adapters/ce-own-models
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native library path
+        run: echo "SHERPA_ONNX_ARCHIVE_DIR=$HOME/ce-models/native" >> "$GITHUB_ENV"
+      - name: espeak-ng (a separate program, D-27)
+        run: sudo apt-get update && sudo apt-get install -y espeak-ng
+      - name: Model and native libraries (checksum-verified, ADR-0023)
+        uses: actions/cache@v4
+        with:
+          path: ~/ce-models
+          key: ce-models-${{ hashFiles('communication-engine/adapters/ce-asr-sherpa/scripts/fetch-model.sh') }}
+      - run: ../ce-asr-sherpa/scripts/fetch-model.sh "$HOME/ce-models"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: communication-engine/adapters/ce-own-models
+      - run: cargo fmt --check
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked
+      - run: cargo test --release --locked --test phonemize -- --ignored real_espeak_ng
 
   # The Talktual bridge (its own lockfile, outside the workspace) with the
   # real recognizer adapter, then the browser test of the app through the
@@ -91,4 +120,4 @@ jobs:
         working-directory: .
         env:
           CE_SCRIPTED_BRIDGE: communication-engine/adapters/talktual-bridge/target/release/examples/scripted_bridge
-        run: node e2e/engine.mjs
+        run: node e2e/engine.mjs && node e2e/engine-own.mjs

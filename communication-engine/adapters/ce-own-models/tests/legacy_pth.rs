@@ -7,7 +7,10 @@ use candle_core::Device;
 use ce_own_models::legacy_pth;
 
 fn fixture() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/legacy_tiny.bin"))
+    Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/legacy_tiny.bin"
+    ))
 }
 
 #[test]

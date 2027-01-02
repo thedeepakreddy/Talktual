@@ -106,7 +106,10 @@ impl std::fmt::Debug for Pool {
 impl Pool {
     fn cached(&self, from: &str, to: &str) -> Option<Loaded> {
         let mut c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-        let i = c.entries.iter().position(|(f, t, _)| f == from && t == to)?;
+        let i = c
+            .entries
+            .iter()
+            .position(|(f, t, _)| f == from && t == to)?;
         let e = c.entries.remove(i)?;
         let m = e.2.clone();
         c.entries.push_back(e);
@@ -134,7 +137,8 @@ impl Pool {
             // A stream still using it keeps its Arc until it finishes.
             c.entries.pop_front();
         }
-        c.entries.push_back((from.to_owned(), to.to_owned(), model.clone()));
+        c.entries
+            .push_back((from.to_owned(), to.to_owned(), model.clone()));
         Ok(model)
     }
 
@@ -184,7 +188,10 @@ pub fn sentences(text: &str) -> Result<Vec<&str>, CeError> {
         if matches!(c, '.' | '!' | '?' | '。' | '！' | '？') {
             let mut end = i + c.len_utf8();
             while let Some(&(j, d)) = chars.peek() {
-                if matches!(d, '.' | '!' | '?' | '。' | '！' | '？' | '"' | '\'' | ')' | '»' | '”') {
+                if matches!(
+                    d,
+                    '.' | '!' | '?' | '。' | '！' | '？' | '"' | '\'' | ')' | '»' | '”'
+                ) {
                     end = j + d.len_utf8();
                     chars.next();
                 } else {
@@ -262,10 +269,11 @@ impl OwnTranslator {
         let mut out = Vec::new();
         for s in &langs {
             for t in &langs {
-                if s != t && self.pool.route(s, t).is_some() {
-                    if let (Ok(source), Ok(target)) = (LanguageTag::parse(s), LanguageTag::parse(t)) {
-                        out.push(LanguagePair { source, target });
-                    }
+                if s != t
+                    && self.pool.route(s, t).is_some()
+                    && let (Ok(source), Ok(target)) = (LanguageTag::parse(s), LanguageTag::parse(t))
+                {
+                    out.push(LanguagePair { source, target });
                 }
             }
         }

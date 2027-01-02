@@ -64,7 +64,7 @@ describe('engine translation', () => {
     await ready(sockets[0]);
     const start = sockets[0].sent[0];
     expect(start).toMatchObject({ type: 'start', lang: 'hi-IN', input: 'text', cloud: true });
-    expect(start.translation).toMatchObject({ target: 'es', adapter: 'talktual.services', source: { policy: 'explicit', language: 'hi-IN' }, privacy: { allow_remote: true } });
+    expect(start.translation).toMatchObject({ target: 'es', adapter: 'talktual.default', source: { policy: 'explicit', language: 'hi-IN' }, privacy: { allow_remote: true } });
     expect(sockets[0].sent.slice(1)).toEqual([
       { type: 'text', text: 'नमस्ते', final: true },
       { type: 'text', text: 'फिर मिलेंगे', final: true },
@@ -176,7 +176,7 @@ describe('engine speech', () => {
     const r = link.speak('hola', 'es-ES', pl, signal);
     const s = sockets[sockets.length - 1];
     s.open();
-    expect(s.sent[0]).toEqual({ type: 'speech-open', audio: 1, config: { synthesizer: 'talktual.services', allow_remote: true } });
+    expect(s.sent[0]).toEqual({ type: 'speech-open', audio: 1, config: { synthesizer: 'talktual.default', allow_remote: true } });
     s.say({ type: 'speech-ready', audioVersion: 1, sampleRate: 24000, channels: 1, status: {} });
     await flush();
     expect(s.sent[1]).toEqual({ type: 'speech-say', text: 'hola', lang: 'es-ES' });
@@ -214,6 +214,41 @@ describe('engine speech', () => {
     await expect(r).resolves.toBe('cancelled');
     expect(pl.stopped()).toBe(true);
     expect(s.sent[2]).toEqual({ type: 'speech-control', control: { control: 'cancel_all' } });
+  });
+
+  /** Open an output whose synthesizer is `synthesizer`, and speak with `shape`. */
+  async function openShaped(link: EngineLink, sockets: FakeSocket[], synthesizer: string, shape = { targetF0Hz: 700, rate: 1.1 }) {
+    const r = link.speak('szia', 'hu', player().p, new AbortController().signal, shape);
+    const s = sockets[sockets.length - 1];
+    s.open();
+    s.say({ type: 'speech-ready', audioVersion: 1, sampleRate: 24000, channels: 1, status: { synthesizer } });
+    await flush();
+    return { r, s };
+  }
+
+  it('the own voice gets the speaker’s coarse hints, in the bridge’s ranges', async () => {
+    const { link, sockets } = setup();
+    const { r, s } = await openShaped(link, sockets, 'talktual.own');
+    expect(s.sent[1]).toEqual({ type: 'speech-say', text: 'szia', lang: 'hu', shape: { targetF0Hz: 500, rate: 1.1 } });
+    s.say({ type: 'speech', op: 'say', result: { delivery: 'd1' } });
+    s.say({ type: 'ce-event', topic: 'delivery', kind: 'ended', data: { delivery: 'd1', outcome: 'completed' } });
+    await expect(r).resolves.toBe('ok');
+  });
+
+  it('with the server’s voice, hints are left to the direct path', async () => {
+    const { link, sockets } = setup();
+    const { r, s } = await openShaped(link, sockets, 'talktual.services');
+    await expect(r).resolves.toBe('unavailable');
+    expect(s.sent).toHaveLength(1); // speech-open only: nothing was said
+    expect(link.current).not.toBe('unavailable'); // the engine stays usable
+  });
+
+  it('a language the own voice lacks is unsupported, and the engine stays usable', async () => {
+    const { link, sockets } = setup();
+    const { r, s } = await openShaped(link, sockets, 'talktual.own');
+    s.say({ type: 'error', code: 'bridge.voice_language', message: 'x', fatal: false });
+    await expect(r).resolves.toBe('unsupported');
+    expect(link.usable()).toBe(true);
   });
 
   it('an engine that cannot open a speech output is unavailable', async () => {

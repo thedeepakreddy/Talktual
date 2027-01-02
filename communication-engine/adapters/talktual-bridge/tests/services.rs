@@ -431,3 +431,89 @@ async fn connections_per_client_are_capped_and_released() {
         }
     }
 }
+
+/// Own models first, the server's translation only for a pair they lack
+/// (an explicit fallback, with the session's remote consent).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_default_uses_own_models_first_and_services_only_as_fallback() {
+    use ce_own_models::catalog::{Catalog, Direction};
+    use ce_own_models::translate::{DirectionLoader, SentenceTranslator};
+
+    #[derive(Debug)]
+    struct Tagger;
+    struct Tag;
+    impl SentenceTranslator for Tag {
+        fn translate_sentence(&mut self, text: &str) -> Result<String, ce_core::CeError> {
+            Ok(format!("<own> {text}"))
+        }
+    }
+    impl DirectionLoader for Tagger {
+        fn load(
+            &self,
+            _c: &Catalog,
+            _d: &Direction,
+        ) -> Result<Box<dyn SentenceTranslator>, ce_core::CeError> {
+            Ok(Box::new(Tag))
+        }
+    }
+
+    let catalog = Catalog::parse(
+        r#"{"version":1,"translation":[{"from":"en","to":"hu","path":"a","licence":"l","credit":"c"}]}"#,
+        std::path::Path::new("/m"),
+    )
+    .unwrap();
+    let own = talktual_bridge::own::Own {
+        translator: Some(ce_own_models::OwnTranslator::new(
+            catalog,
+            Box::new(Tagger),
+            2,
+        )),
+        synthesizer: None,
+    };
+    let stub = Arc::new(Stub::default());
+    let en = LanguageTag::parse("en").unwrap();
+    let factory = ScriptedFactory::new(vec![UtteranceScript::progressive("hello", 100)])
+        .with_capabilities(move |c| c.languages = LanguageSupport::Fixed(vec![en.clone()]));
+    let cfg = BridgeConfig {
+        services: Some(stub_server(stub.clone()).await),
+        ..BridgeConfig::default()
+    };
+    let bridge = Bridge::start_with(factory, cfg, own).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(bridge.serve(listener));
+
+    for (from, to, text, want, adapter) in [
+        (
+            "en",
+            "hu",
+            "Good morning.",
+            "<own> Good morning.",
+            "talktual.own",
+        ),
+        ("hi", "es", "नमस्ते", "[hi>es] नमस्ते", "talktual.services"),
+    ] {
+        let mut c = Client::connect(&url).await;
+        c.send(json!({
+            "type": "start", "lang": from, "sampleRate": 16000, "input": "text", "cloud": true,
+            "translation": {
+                "target": to, "adapter": "talktual.default",
+                "source": {"policy": "explicit", "language": from},
+                "privacy": {"allow_remote": true},
+                "budget": {"deadline_ms": 10000}
+            }
+        }))
+        .await;
+        let ready = c
+            .until(|v| v["type"] == "ready" || v["type"] == "error")
+            .await;
+        assert_eq!(ready["type"], "ready", "{ready}");
+        c.send(json!({"type":"text","text":text,"final":true}))
+            .await;
+        let t = c.until_type("translated").await;
+        assert_eq!(t["text"], want);
+        assert_eq!(t["adapter"], adapter);
+    }
+    // Only the pair the own models lack reached the server.
+    assert_eq!(stub.translations.load(Ordering::SeqCst), 1);
+}

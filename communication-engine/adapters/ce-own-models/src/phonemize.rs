@@ -136,7 +136,12 @@ impl EspeakProcess {
         let out = match got {
             Ok(Ok(out)) => out,
             Ok(Err(_)) => return Err(error("own.phonemizer_io", "cannot read the phonemizer")),
-            Err(_) => return Err(error("own.phonemizer_timeout", "the phonemizer took too long")),
+            Err(_) => {
+                return Err(error(
+                    "own.phonemizer_timeout",
+                    "the phonemizer took too long",
+                ));
+            }
         };
         // Checked first: reading stops at the limit, and the program then
         // dies of the closed pipe.
@@ -147,7 +152,10 @@ impl EspeakProcess {
             return Err(error("own.phonemizer_failed", "the phonemizer failed"));
         }
         if !wrote {
-            return Err(error("own.phonemizer_io", "the phonemizer did not take the text"));
+            return Err(error(
+                "own.phonemizer_io",
+                "the phonemizer did not take the text",
+            ));
         }
         String::from_utf8(out)
             .map_err(|_| error("own.phonemizer_io", "the phonemizer output is not text"))
@@ -243,7 +251,10 @@ pub fn clauses(text: &str) -> Vec<Vec<Clause>> {
             i += 1;
             continue;
         };
-        let digit = |j: Option<usize>| j.and_then(|j| chars.get(j)).is_some_and(|&(_, d)| d.is_ascii_digit());
+        let digit = |j: Option<usize>| {
+            j.and_then(|j| chars.get(j))
+                .is_some_and(|&(_, d)| d.is_ascii_digit())
+        };
         if matches!(c, '.' | ',' | ':') && digit(i.checked_sub(1)) && digit(Some(i + 1)) {
             i += 1;
             continue;
@@ -355,23 +366,41 @@ mod tests {
         assert_eq!(
             texts("Hello, how are you? Fine!"),
             vec![
-                vec![("Hello".into(), Some(',')), ("how are you".into(), Some('?'))],
+                vec![
+                    ("Hello".into(), Some(',')),
+                    ("how are you".into(), Some('?'))
+                ],
                 vec![("Fine".into(), Some('!'))],
             ]
         );
         assert_eq!(
             texts("It is 3.50 at 14:35, 1,500 Ft"),
-            vec![vec![("It is 3.50 at 14:35".into(), Some(',')), ("1,500 Ft".into(), None)]]
+            vec![vec![
+                ("It is 3.50 at 14:35".into(), Some(',')),
+                ("1,500 Ft".into(), None)
+            ]]
         );
-        assert_eq!(texts("Wait... what?!"), vec![vec![("Wait".into(), Some('.'))], vec![("what".into(), Some('?'))]]);
-        assert_eq!(texts("你好，谢谢。"), vec![vec![("你好".into(), Some(',')), ("谢谢".into(), Some('.'))]]);
+        assert_eq!(
+            texts("Wait... what?!"),
+            vec![
+                vec![("Wait".into(), Some('.'))],
+                vec![("what".into(), Some('?'))]
+            ]
+        );
+        assert_eq!(
+            texts("你好，谢谢。"),
+            vec![vec![("你好".into(), Some(',')), ("谢谢".into(), Some('.'))]]
+        );
         assert!(texts("  ").is_empty());
         assert!(texts("?!").is_empty());
     }
 
     #[test]
     fn cleans_espeak_output() {
-        assert_eq!(clean("ˈɛz (en)fˈoʊn(hu) ˌeːʃ\n mˈɛɲ \n"), "ˈɛz fˈoʊn ˌeːʃ mˈɛɲ");
+        assert_eq!(
+            clean("ˈɛz (en)fˈoʊn(hu) ˌeːʃ\n mˈɛɲ \n"),
+            "ˈɛz fˈoʊn ˌeːʃ mˈɛɲ"
+        );
         assert_eq!(clean(" a  b\tc "), "a b c");
     }
 
