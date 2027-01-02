@@ -6,6 +6,7 @@
 //!     [--services http://127.0.0.1:8080] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N]
 //!     [--own-models DIR] [--own-preload hu,en] [--espeak PATH]
 //! talktual-bridge [--allow-origin …]… --print-config   # the effective settings, then exit
+//! talktual-bridge --own-models DIR --prepare-own-models  # once after fetching the models
 //! ```
 //!
 //! `--own-models` (default: env `CE_OWN_MODELS_DIR`) runs Talktual's own
@@ -13,15 +14,16 @@
 //! `--own-preload` (default: env `CE_OWN_PRELOAD`) loads the voices of
 //! those languages and their directions to and from English at start-up,
 //! so the first request does not wait for a model.
-//!
-//! ```text
-//! ```
+//! `--prepare-own-models` writes the files sherpa-onnx needs beside each
+//! voice of the catalogue (once, after `scripts/fetch-own-models.sh`), then
+//! exits.
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::process::ExitCode;
 
 use ce_asr_sherpa::{SherpaConfig, SherpaFactory, model_dir_from_env};
+use ce_own_models::{Catalog, piper};
 use ce_speech::AsrFactory;
 use talktual_bridge::own::Own;
 use talktual_bridge::{Bridge, BridgeConfig, config_text};
@@ -32,6 +34,7 @@ async fn main() -> ExitCode {
     let mut cfg = BridgeConfig::default();
     let mut extra_origins = Vec::new();
     let mut print_config = false;
+    let mut prepare = false;
     cfg.own_models = std::env::var_os("CE_OWN_MODELS_DIR")
         .filter(|v| !v.is_empty())
         .map(Into::into);
@@ -48,6 +51,7 @@ async fn main() -> ExitCode {
             "--allow-origin" => extra_origins.extend(args.next()),
             "--log-finals" => cfg.log_finals = args.next().map(Into::into),
             "--print-config" => print_config = true,
+            "--prepare-own-models" => prepare = true,
             "--services" => cfg.services = args.next(),
             "--own-models" => cfg.own_models = args.next().map(Into::into),
             "--espeak" => cfg.espeak = args.next().map_or(cfg.espeak, Into::into),
@@ -77,7 +81,7 @@ async fn main() -> ExitCode {
             },
             "-h" | "--help" => {
                 println!(
-                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N] [--log-finals FILE.jsonl] [--own-models DIR] [--own-preload LANGS] [--espeak PATH] [--print-config]\nenv: CE_SHERPA_MODEL_DIR, CE_OWN_MODELS_DIR, CE_OWN_PRELOAD"
+                    "usage: talktual-bridge [--listen ADDR] [--allow-origin ORIGIN]... [--services http://HOST:PORT] [--rate-limit-per-minute N] [--trust-proxy] [--max-connections-per-client N] [--log-finals FILE.jsonl] [--own-models DIR] [--own-preload LANGS] [--espeak PATH] [--print-config] [--prepare-own-models]\nenv: CE_SHERPA_MODEL_DIR, CE_OWN_MODELS_DIR, CE_OWN_PRELOAD"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -91,6 +95,22 @@ async fn main() -> ExitCode {
     if print_config {
         print!("{}", config_text(&cfg));
         return ExitCode::SUCCESS;
+    }
+    if prepare {
+        let Some(dir) = &cfg.own_models else {
+            eprintln!("--prepare-own-models needs --own-models DIR (or CE_OWN_MODELS_DIR)");
+            return ExitCode::FAILURE;
+        };
+        return match Catalog::open(dir).and_then(|c| piper::prepare_all(&c)) {
+            Ok(ids) => {
+                println!("prepared for sherpa-onnx: {}", ids.join(", "));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("cannot prepare the own voices ({}): {e}", dir.display());
+                ExitCode::FAILURE
+            }
+        };
     }
     let Some(dir) = model_dir_from_env() else {
         eprintln!("set CE_SHERPA_MODEL_DIR (see adapters/ce-asr-sherpa/scripts/fetch-model.sh)");

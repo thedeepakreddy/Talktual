@@ -29,6 +29,7 @@ use communication_engine::delivery::{
 use crate::catalog::{Catalog, Voice};
 use crate::dsp;
 use crate::phonemize::{self, Clause, Phonemizer};
+use crate::piper::{PiperConfig, VoicePaths};
 use crate::translate::OWN_ID;
 
 /// Output sample rate (the engine's speech rate).
@@ -81,25 +82,41 @@ impl Default for PiperLoader {
 struct SherpaVoice {
     tts: sherpa_onnx::OfflineTts,
     rate: u32,
+    config: PiperConfig,
 }
 
 impl VoiceLoader for PiperLoader {
     fn load(&self, catalog: &Catalog, voice: &Voice) -> Result<Box<dyn VoiceEngine>, CeError> {
-        let dir = catalog.resolve(&voice.path);
-        let model = dir.join(&voice.model);
-        let tokens = dir.join("tokens.txt");
-        let load_error = |m: &'static str| {
-            CeError::new(ErrorCategory::InvalidConfig, "own.voice_load", m)
+        let paths = VoicePaths::of(catalog, voice);
+        let load_error = |code: &'static str, m: &'static str| {
+            CeError::new(ErrorCategory::InvalidConfig, code, m)
                 .with_context("voice", voice.id.clone())
         };
-        if !model.is_file() || !tokens.is_file() {
-            return Err(load_error("the voice files are missing"));
+        let config = PiperConfig::read(&paths.config)
+            .map_err(|e| e.with_context("voice", voice.id.clone()))?;
+        if config.espeak_voice != voice.espeak {
+            return Err(load_error(
+                "own.voice_load",
+                "the voice config's espeak-ng voice differs from the catalogue's",
+            ));
         }
-        let config = sherpa_onnx::OfflineTtsConfig {
+        // The prepared files must exist and match the config (piper::prepare).
+        let prepared = paths.sherpa_model.is_file()
+            && std::fs::read_to_string(&paths.tokens).is_ok_and(|t| t == config.tokens_text());
+        if !prepared {
+            return Err(load_error(
+                "own.voice_not_prepared",
+                "the voice has not been prepared for sherpa-onnx, or its config changed since",
+            ));
+        }
+        let tts_config = sherpa_onnx::OfflineTtsConfig {
             model: sherpa_onnx::OfflineTtsModelConfig {
                 vits: sherpa_onnx::OfflineTtsVitsModelConfig {
-                    model: Some(model.to_string_lossy().into_owned()),
-                    tokens: Some(tokens.to_string_lossy().into_owned()),
+                    model: Some(paths.sherpa_model.to_string_lossy().into_owned()),
+                    tokens: Some(paths.tokens.to_string_lossy().into_owned()),
+                    noise_scale: config.noise_scale,
+                    noise_scale_w: config.noise_w,
+                    length_scale: config.length_scale,
                     ..Default::default()
                 },
                 num_threads: self.threads.max(1),
@@ -108,13 +125,18 @@ impl VoiceLoader for PiperLoader {
             max_num_sentences: 1,
             ..Default::default()
         };
-        let tts = sherpa_onnx::OfflineTts::create(&config)
-            .ok_or_else(|| load_error("the voice model cannot be loaded"))?;
+        let tts = sherpa_onnx::OfflineTts::create(&tts_config)
+            .ok_or_else(|| load_error("own.voice_load", "the voice model cannot be loaded"))?;
         let rate = u32::try_from(tts.sample_rate())
             .ok()
-            .filter(|&r| (8_000..=48_000).contains(&r))
-            .ok_or_else(|| load_error("the voice reports an unusable sample rate"))?;
-        Ok(Box::new(SherpaVoice { tts, rate }))
+            .filter(|&r| r == config.sample_rate)
+            .ok_or_else(|| {
+                load_error(
+                    "own.voice_load",
+                    "the voice model's sample rate differs from its config",
+                )
+            })?;
+        Ok(Box::new(SherpaVoice { tts, rate, config }))
     }
 }
 
@@ -124,7 +146,7 @@ impl VoiceEngine for SherpaVoice {
     }
 
     fn speak(&mut self, phonemes: &str, speed: f32) -> Result<Vec<f32>, CeError> {
-        let codepoints: Vec<i32> = phonemes.chars().map(|c| c as i32).collect();
+        let codepoints = self.config.codepoints(phonemes);
         if codepoints.is_empty() {
             return Ok(Vec::new());
         }

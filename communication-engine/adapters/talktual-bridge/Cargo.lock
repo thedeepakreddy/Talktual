@@ -313,6 +313,7 @@ dependencies = [
  "candle-transformers",
  "ce-core",
  "communication-engine",
+ "icu_normalizer",
  "serde",
  "serde_json",
  "sherpa-onnx",

@@ -7,6 +7,7 @@
 //! * [`marian`]: one OPUS-MT direction on candle.
 //! * [`translate`]: the `talktual.own` translator (pivot through English).
 //! * [`phonemize`]: text → phonemes (espeak-ng as a separate process).
+//! * [`piper`]: Piper voice files for sherpa-onnx (prepare, symbols).
 //! * [`dsp`]: resampling, pitch shift, loudness, pitch estimate.
 //! * [`voice`]: the `talktual.own` synthesizer (Piper voices, shaped).
 
@@ -15,6 +16,7 @@ pub mod dsp;
 pub mod legacy_pth;
 pub mod marian;
 pub mod phonemize;
+pub mod piper;
 pub mod spm;
 pub mod translate;
 pub mod voice;

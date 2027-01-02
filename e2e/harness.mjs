@@ -212,7 +212,11 @@ export async function talk(page, text) {
   return { pressedAt, saidAt, releasedAt };
 }
 
-/** Host starts a call, guest joins via invite link; returns once both are in the call. */
+/**
+ * Host starts a call, guest joins via invite link; returns once both are in the call.
+ * `initOpts.locales` ({ host, guest, guestName }) changes the languages (default
+ * en-US and es-ES, shown to the host as "Español").
+ */
 export async function pairPeers(browser, web, initOpts = {}) {
   const mk = async (locale, opts) => {
     const context = await browser.newContext({ locale, permissions: ['microphone'] });
@@ -222,8 +226,9 @@ export async function pairPeers(browser, web, initOpts = {}) {
     page.on('pageerror', (e) => errors.push(e.message));
     return { context, page, errors };
   };
-  const host = await mk('en-US', initOpts.host || {});
-  const guest = await mk('es-ES', initOpts.guest || {});
+  const locales = { host: 'en-US', guest: 'es-ES', guestName: 'Español', ...initOpts.locales };
+  const host = await mk(locales.host, initOpts.host || {});
+  const guest = await mk(locales.guest, initOpts.guest || {});
   // A test can set the host up through the app first (e.g. a choice in Settings).
   if (initOpts.prepareHost) await initOpts.prepareHost(host.page, web);
   await host.page.goto(initOpts.debug ? `${web}/?debug=1#/connect` : `${web}/#/connect`);
@@ -238,7 +243,7 @@ export async function pairPeers(browser, web, initOpts = {}) {
     host.page.getByRole('button', { name: 'Push to talk' }).waitFor({ timeout: 15000 }),
     guest.page.getByRole('button', { name: 'Push to talk' }).waitFor({ timeout: 15000 }),
   ]);
-  await host.page.getByText('Español').first().waitFor({ timeout: 5000 });
+  await host.page.getByText(locales.guestName).first().waitFor({ timeout: 5000 });
   return { host, guest, code };
 }
 

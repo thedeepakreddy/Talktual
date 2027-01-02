@@ -9,7 +9,29 @@ PORT="${PORT:-8080}"
 BRIDGE_PORT="${ENGINE_BRIDGE_PORT:-8091}"
 export ENGINE_BRIDGE="127.0.0.1:${BRIDGE_PORT}"
 
-args=(--listen "127.0.0.1:${BRIDGE_PORT}" --services "http://127.0.0.1:${PORT}" --trust-proxy)
+args=(--listen "127.0.0.1:${BRIDGE_PORT}" --trust-proxy)
+
+# Talktual's own models, when the image has them (OWN_MODELS=1) or
+# CE_OWN_MODELS_DIR names a directory (which must then hold a catalogue).
+own_dir="${CE_OWN_MODELS_DIR:-/app/models/own}"
+own=0
+if [[ -n "${CE_OWN_MODELS_DIR:-}" || -f "$own_dir/own-models.json" ]]; then
+  args+=(--own-models "$own_dir")
+  own=1
+fi
+# The server's providers (translation and voice APIs) behind the engine:
+# ENGINE_SERVICES=on|off|auto. auto (the default) uses them only when there
+# are no own models; with own models and "on" they are the fallback (and
+# translation falls back only with the user's consent to cloud processing).
+case "${ENGINE_SERVICES:-auto}" in
+  on) services=1 ;;
+  off) services=0 ;;
+  auto) services=$(( own == 0 )) ;;
+  *) echo "ENGINE_SERVICES must be on, off or auto" >&2; exit 1 ;;
+esac
+if (( services )); then
+  args+=(--services "http://127.0.0.1:${PORT}")
+fi
 # The browser origins the server allows are the ones the bridge allows.
 IFS=',' read -ra origins <<< "${ALLOWED_ORIGINS:-}"
 for o in "${origins[@]}"; do

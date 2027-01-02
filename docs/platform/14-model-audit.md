@@ -194,6 +194,11 @@ Usable after both checks (dataset CC0, public domain, CC-BY, CC-BY-SA, Apache-2.
 
 Piper medium voices are 63–79 MB each.
 
+**Which files (found in L1, 2027-01-02).** The table above is for the voices as `rhasspy/piper-voices` publishes them now (revision `8d2c956`, 2026-12-31). Upstream has been retraining voices on clean bases (rdh, hifi_tts_92) with Piper 1.5.
+- The sherpa-onnx repacks (`vits-piper-*`) are **older builds** of some of the same voices. Their model cards for hu_HU-anna, de_DE-thorsten and en_US-joe still say "Finetuned from U.S. English lessac voice", so they fail the rule above. Use only the upstream files, pinned by revision and checksum (`ce-own-models/scripts/fetch-own-models.sh`).
+- Piper 1.5 voices merge English diphthongs into single symbols (`vowel_clusters`) and were trained on NFD-decomposed phonemes. The engine does both; without the clusters, a speech-recognition check of en_US-joe misheard "down", "go", "brown cow" and "say".
+- Licences of the four voices fetched for L1: anna CC0 (dataset) with the hifi_tts_92 base (CC BY 4.0, NVIDIA Hi-Fi TTS); thorsten and joe CC0 with the rdh base (CC0); en_GB-cori CC BY 4.0.
+
 ### 5.2 Kokoro-82M
 Apache-2.0 weights. Languages: American and British English, Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese and Mandarin.
 - In sherpa-onnx as `kokoro-multi-lang-v1_0` / `v1_1` (int8 available).
@@ -214,6 +219,8 @@ Options (owner decision D-27):
    - Needed anyway before on-device voices (S4); slower to ship.
 
 **Recommendation:** option 1 for L1–L3, option 2 as its own task before S4.
+
+**Decided (D-27, 2027-01-02): option 1.** The engine starts `espeak-ng -q --ipa` per clause (about 8 ms each) and feeds the phonemes to sherpa-onnx as codepoints (`ce-own-models`, `phonemize.rs` and `piper.rs`).
 
 ### 5.4 The six languages without a voice (da, he, id, ko, th, tr)
 - **Meanwhile:** the phone's or browser's own voice for these languages. It is on-device, free and needs no licence from us. The app already has this fallback.
