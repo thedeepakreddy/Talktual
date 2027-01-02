@@ -10,13 +10,14 @@
 | M-04 | Accounts hold language and voice sample so nothing needs selecting later | 2027-01-02 |
 | M-05 | Include everything from the "what else did I miss" list | 2027-01-02 |
 | M-06 | Cost efficient, Rust first, industry grade, 100,000+ concurrent | 2027-01-02 |
+| M-07 | Start with Option B: own small models on one CPU server (~$0–20/month); GPUs later with credits or revenue ([13](13-lean-launch.md)) | 2027-01-02 |
 
 ## 2. Decisions the owner must make
 
 | # | Decision | Recommendation | Needed by |
 |---|---|---|---|
 | D-01 | Approve this plan's direction | approve | S0 |
-| D-02 | Budget: R1 benchmark spend; monthly infrastructure during build and launch | R1 ≈ a few thousand dollars of rented GPU time; launch ≈ $2–5k/month ([06 §6](06-scale-and-cost.md)) | S0 |
+| D-02 | Budget | **Decided (M-07):** lean launch ≈ $0–20/month; tests on free GPUs and startup credits; GPU spend only when credits or revenue cover it | decided |
 | D-03 | Use an **open AI language model, self-hosted**, for the translation tier (needed for natural, local, context-aware translation, O-16). Not a provider; runs on our servers | approve | S0 |
 | D-04 | Approve the model shortlist after the R0 licence audit and R1 benchmarks | decide on evidence | S0 exit |
 | D-05 | Conversation anchoring: process each conversation in the region nearest both people; EU-only processing for EU business customers who require it | approve | S1 |

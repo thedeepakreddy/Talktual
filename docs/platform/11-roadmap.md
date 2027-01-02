@@ -6,6 +6,11 @@ where provider costs are highest. Every stage keeps the app working: old
 paths stay as fallbacks until the new one passes its gate. Sizes are
 relative (S < M < L < XL); calendar time depends on team size (D-20).
 
+> **Start:** the lean launch in [13](13-lean-launch.md) (owner decision
+> M-07) comes first: own small models on one $0–20/month server. The stages
+> below follow when usage, credits or revenue allow; S0's benchmarks run on
+> free GPUs (Kaggle, Colab) and startup credits.
+
 ## S0 · Decisions and research (S)
 
 - Owner decisions in [12](12-decisions-and-risks.md) (budget, regions,

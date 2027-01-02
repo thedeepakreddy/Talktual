@@ -100,6 +100,10 @@ data licences (see §7).
 
 ## 6. Launch-scale cost (first region, first months)
 
+> The owner chose the **lean launch** first (M-07): own small models on one
+> CPU server at about $0–20 per month, see [13](13-lean-launch.md). The
+> table below is the next step, when GPUs are added.
+
 | Item | Example | Monthly estimate |
 |---|---|---|
 | GPU servers | 2 × L40S-class (LLM + GPU recognition), reserved | $1,500–3,000 |

@@ -56,6 +56,7 @@ of the way.
 | [10-engineering-operations.md](10-engineering-operations.md) | Repository, standards, testing, CI/CD, observability, operations, quality programme, team |
 | [11-roadmap.md](11-roadmap.md) | Stages, exit criteria, what the owner tests at each stage |
 | [12-decisions-and-risks.md](12-decisions-and-risks.md) | Decisions the owner must make, ADRs to write, risk register |
+| [13-lean-launch.md](13-lean-launch.md) | **The chosen start (Option B):** own small models on one ~$0–20/month server, then grow into the full plan |
 
 ## Principles (every design choice is checked against these)
 
@@ -84,5 +85,6 @@ of the way.
 
 ## Reading guide for the owner
 
-Read 01 (what users get), then 11 (the order we build it in), then 12 (what
-you must decide). The rest is the engineering detail behind them.
+Read 13 (how we start: own models on one small server), 01 (what users
+get), then 11 (the order we build it in), then 12 (what you must decide).
+The rest is the engineering detail behind them.
