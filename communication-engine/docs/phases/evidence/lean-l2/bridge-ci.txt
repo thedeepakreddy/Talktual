@@ -1,16 +1,18 @@
+    Checking ce-own-models v0.1.0 (/home/user/Talktual/communication-engine/adapters/ce-own-models)
     Checking talktual-bridge v0.1.0 (/home/user/Talktual/communication-engine/adapters/talktual-bridge)
-    Finished `release` profile [optimized] target(s) in 2.13s
+    Finished `release` profile [optimized] target(s) in 2.83s
+   Compiling ce-own-models v0.1.0 (/home/user/Talktual/communication-engine/adapters/ce-own-models)
    Compiling talktual-bridge v0.1.0 (/home/user/Talktual/communication-engine/adapters/talktual-bridge)
-    Finished `release` profile [optimized] target(s) in 1m 10s
+    Finished `release` profile [optimized] target(s) in 1m 34s
      Running unittests src/lib.rs (target/release/deps/talktual_bridge-5668da59d7b8ca73)
 
 running 10 tests
 test own::tests::default_translation_prefers_own_with_explicit_fallback ... ok
 test own::tests::default_voice_prefers_own ... ok
-test protocol::tests::messages_round_trip_in_the_documented_shape ... ok
-test services::tests::host_text_needs_an_inbox ... ok
 test services::tests::inbox_is_bounded ... ok
 test services::tests::services_url_is_local_http_only ... ok
+test protocol::tests::messages_round_trip_in_the_documented_shape ... ok
+test services::tests::host_text_needs_an_inbox ... ok
 test speaker::tests::a_frame_is_its_position_and_its_samples ... ok
 test services::tests::translator_covers_every_pair_of_the_server ... ok
 test speaker::tests::sound_is_played_in_real_time_and_silence_is_skipped ... ok
@@ -58,11 +60,11 @@ test a_pair_the_own_models_lack_is_untranslated_not_invented ... ok
 test other_languages_and_bad_shapes_are_refused ... ok
 test without_any_translator_the_default_is_refused ... ok
 test without_any_voice_the_default_is_refused ... ok
-test a_changed_number_is_marked_for_checking ... ok
 test default_translation_is_the_own_translator_without_cloud_consent ... ok
+test a_changed_number_is_marked_for_checking ... ok
 test the_own_voice_speaks_shaped_towards_the_speaker ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
 
      Running tests/phases6_9.rs (target/release/deps/phases6_9-9d12ca572f0017ca)
 
@@ -73,8 +75,8 @@ test a_conversation_can_be_corrected_and_reset ... ok
 test a_translation_is_checked_against_the_glossary ... ok
 test pipeline_deadlines_reach_the_engine ... ok
 test a_confirmed_observation_becomes_a_user_confirmed_fact ... ok
-test a_pipeline_runs_every_stage_and_survives_reset_and_restart ... ok
 test an_optional_stage_that_cannot_run_degrades_the_pipeline_only ... ok
+test a_pipeline_runs_every_stage_and_survives_reset_and_restart ... ok
 test speech_and_recognition_are_independent ... ok
 test the_catalog_lists_devices_adapters_and_the_phrasebook ... ok
 test pipeline_stop_ends_the_test_in_the_chosen_mode_with_everything_on ... ok
@@ -103,7 +105,7 @@ test a_stalled_translation_ends_the_session_with_a_fatal_error ... ok
 test a_server_without_a_voice_key_fails_the_delivery_not_the_client ... ok
 test the_services_voice_is_played_through_the_engine ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s
 
    Doc-tests talktual_bridge
 
@@ -111,5 +113,5 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-    Finished `release` profile [optimized] target(s) in 0.10s
+    Finished `release` profile [optimized] target(s) in 0.14s
 exit 0

@@ -21,6 +21,13 @@ is listed under *Not done*.
 * **Runtime**: pure Rust on CPU — candle 0.9 for the network, an own
   SentencePiece (unigram) tokenizer, and a reader for the older `.pth`
   weight files. No Python, no native translation library.
+* **Input as in training** (since L2): punctuation is normalized the way
+  the OPUS-MT training data was (Moses): typographic quotes to `"` and
+  `'`, dashes to `-`, the ellipsis to `...`, no-break and thin spaces to
+  spaces. Without it a Polish sentence starting with „ came back empty and
+  Dutch ‘…’ gained invented words (L2.1). Weight files that store tied
+  embeddings once and name the others in their metadata (the current
+  Hugging Face export, e.g. `opus-mt-fr-en`) load through those aliases.
 * **Pivot**: a pair without its own direction runs through English when
   both `source → en` and `en → target` are installed (two passes; the
   English text in between is never shown).

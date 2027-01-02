@@ -118,7 +118,7 @@ directions share the 4 cores.
 | `load-mixed-hu.json`, `load-mixed-de.json` | two directions at once, after the time bounds |
 | `engine-verify.txt` | `scripts/verify.sh` for the engine workspace: every step passed; its last step (cargo-deny) could not run, as it is not installed here (CI runs it) |
 | `engine-msrv.txt` | the workspace checks with the declared MSRV, Rust 1.85 |
-| `own-models-ci.txt` | the CI job for `ce-own-models`: fmt, clippy (warnings denied), tests (including `translate_limits`: slow first load, busy direction, failed and panicking loads, one load at a time, a long text out of time), the real espeak-ng test |
+| `own-models-ci.txt` | the CI job for `ce-own-models`: fmt, clippy (warnings denied), tests (including `translate_limits`: slow first load, busy direction, failed and panicking loads, one load at a time, a long text out of time; and the L2.1 fixes: punctuation normalization, tied-weight aliases), the real espeak-ng test |
 | `bridge-ci.txt` | the CI job for the bridge: fmt, clippy, tests (including the audio-session limit and a stalled translation ending the session with a fatal error), the scripted bridge build |
 | `web-lint.txt` | the app's typecheck (the load script is plain JavaScript) |
 | `web-vitest.txt`, `server-tests.txt` | the app's unit tests and the signalling server's tests |
