@@ -1,0 +1,39 @@
+info: syncing channel updates for 1.85.0-x86_64-unknown-linux-gnu
+
+  1.85.0-x86_64-unknown-linux-gnu unchanged - rustc 1.85.0 (4d91de4e4 2025-02-17)
+
+   Compiling serde_derive v1.0.230
+   Compiling tokio-macros v2.7.2
+   Compiling alsa-sys v0.4.0
+   Compiling cpal v0.18.2
+    Checking dasp_sample v0.11.0
+    Checking rtrb v0.4.1
+    Checking whichlang v0.1.1
+    Checking alsa v0.11.0
+    Checking once_cell v1.21.4
+    Checking tokio v1.54.1
+    Checking tracing-core v0.1.36
+    Checking bytes v1.12.2
+    Checking futures-sink v0.3.34
+    Checking futures-core v0.3.34
+    Checking tracing v0.1.44
+    Checking tokio-util v0.7.20
+    Checking serde v1.0.230
+    Checking ce-core v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-core)
+    Checking ce-audio v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-audio)
+    Checking ce-translate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-translate)
+    Checking ce-orchestrate v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-orchestrate)
+    Checking ce-memory v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-memory)
+    Checking ce-route v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-route)
+    Checking ce-semantic v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-semantic)
+    Checking ce-modality v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-modality)
+    Checking ce-audio-intel v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-audio-intel)
+    Checking ce-delivery v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-delivery)
+    Checking ce-conversation v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-conversation)
+    Checking ce-speech v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-speech)
+    Checking ce-voice v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-voice)
+    Checking communication-engine v0.1.0 (/home/user/Talktual/communication-engine/crates/communication-engine)
+    Checking ce-testkit v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-testkit)
+    Checking ce-api v0.1.0 (/home/user/Talktual/communication-engine/crates/ce-api)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.39s
+exit 0
