@@ -51,6 +51,10 @@ pub struct Voice {
     pub model: String,
     /// espeak-ng voice for the phonemes (e.g. `hu`, `en-us`).
     pub espeak: String,
+    /// Median speaking pitch, Hz (measured once; used to pick a voice by
+    /// register). Measured at load when absent.
+    #[serde(default)]
+    pub f0_hz: Option<f32>,
     /// Licence, as published (dataset and base model).
     pub licence: String,
     /// Credit line for the credits page.
@@ -144,6 +148,14 @@ impl Catalog {
             {
                 return Err(invalid("an espeak voice is letters, digits and '-'"));
             }
+            if v.f0_hz.is_some_and(|f| !(50.0..=500.0).contains(&f)) {
+                return Err(invalid("a voice pitch is 50..=500 Hz"));
+            }
+        }
+        for (i, v) in c.voices.iter().enumerate() {
+            if c.voices[..i].iter().any(|w| w.id == v.id) {
+                return Err(invalid("a voice is listed twice"));
+            }
         }
         c.root = root.to_path_buf();
         Ok(c)
@@ -204,6 +216,7 @@ mod tests {
             GOOD.replace(">>tel<<", "tel"),
             GOOD.replace("\"espeak\":\"hu\"", "\"espeak\":\"hu; rm\""),
             GOOD.replace("\"version\":1", "\"version\":2"),
+            GOOD.replace("\"espeak\":\"hu\"", "\"espeak\":\"hu\",\"f0_hz\":20"),
             GOOD.replace("\"licence\":\"CC0\",", ""),
             GOOD.replace(
                 "{\"from\":\"en\",\"to\":\"te\"",

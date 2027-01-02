@@ -6,12 +6,19 @@
 //! * [`spm`]: SentencePiece unigram tokenizer (pure Rust).
 //! * [`marian`]: one OPUS-MT direction on candle.
 //! * [`translate`]: the `talktual.own` translator (pivot through English).
+//! * [`phonemize`]: text → phonemes (espeak-ng as a separate process).
+//! * [`dsp`]: resampling, pitch shift, loudness, pitch estimate.
+//! * [`voice`]: the `talktual.own` synthesizer (Piper voices, shaped).
 
 pub mod catalog;
+pub mod dsp;
 pub mod legacy_pth;
 pub mod marian;
+pub mod phonemize;
 pub mod spm;
 pub mod translate;
+pub mod voice;
 
 pub use catalog::Catalog;
 pub use translate::{OWN_ID, OwnTranslator};
+pub use voice::OwnSynthesizer;

@@ -32,3 +32,7 @@ unreachable_pub = "warn"
 [lints.clippy]
 dbg_macro = "warn"
 print_stdout = "warn"
+
+[dev-dependencies]
+# Test and example delivery ids only (already in the tree through ce-core).
+uuid = { version = "1.10", default-features = false, features = ["std"] }
