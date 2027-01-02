@@ -148,7 +148,7 @@ Usable after both checks (dataset CC0, public domain, CC-BY, CC-BY-SA, Apache-2.
 | en | 20 (e.g. en_US-hifi_tts_92, en_GB-cori, en_GB-alba, en_US-ljspeech, en_US-joe, en_GB-northern_english_male) |
 | es | es_ES-davefx, es_ES-carlfm, es_ES-sharvard, es_MX-ald, es_MX-claude (high) |
 | fr | fr_FR-gilles, fr_FR-siwis, fr_FR-mls, fr_FR-upmc (CC-BY-SA) |
-| de | de_DE-thorsten, de_DE-thorsten_emotional, de_DE-kerstin, de_DE-mls |
+| de | de_DE-thorsten, de_DE-thorsten_emotional, de_DE-mls (de_DE-kerstin dropped in L2, see below) |
 | it | it_IT-paola, it_IT-serena (medium, high) |
 | pt | pt_BR-edresson, pt_BR-cadu, pt_BR-faber, pt_BR-jeff, pt_PT-tugão |
 | nl | 9 (nl_NL-alex, nl_NL-pim, nl_NL-ronnie, nl_BE-rdh, nl_BE-nathalie, …) |
@@ -176,6 +176,7 @@ Usable after both checks (dataset CC0, public domain, CC-BY, CC-BY-SA, Apache-2.
 | Language | Voice(s) | Reason |
 |---|---|---|
 | da | talesyntese | lessac base |
+| de | kerstin (low) | Ryan base: its model card at revision `8d2c956` says "Finetuned from U.S. English Ryan voice" (found in L2) |
 | he | saspeech | "see dataset URL", not readable here |
 | id | news_tts | NC |
 | ko | kss | NC |
@@ -193,6 +194,13 @@ Usable after both checks (dataset CC0, public domain, CC-BY, CC-BY-SA, Apache-2.
 | en | lessac, amy and similar | unread or lessac licences |
 
 Piper medium voices are 63–79 MB each.
+
+**Model cards re-read in L2 (revision `8d2c956`).** Besides kerstin above:
+the cards of te_IN-padmavathi and te_IN-venkatesh ("Trained by: PravalX")
+and cs_CZ-kasandra ("my own original recordings") do not say which base
+model they were fine-tuned from, if any. Their datasets are CC BY 4.0. The
+owner decides whether that is enough before they ship (asked in the L2
+report). uk_UA-lada, sv_SE-nst and no_NO-nvcc say "Trained from scratch".
 
 **Which files (found in L1, 2027-01-02).** The table above is for the voices as `rhasspy/piper-voices` publishes them now (revision `8d2c956`, 2026-12-31). Upstream has been retraining voices on clean bases (rdh, hifi_tts_92) with Piper 1.5.
 - The sherpa-onnx repacks (`vits-piper-*`) are **older builds** of some of the same voices. Their model cards for hu_HU-anna, de_DE-thorsten and en_US-joe still say "Finetuned from U.S. English lessac voice", so they fail the rule above. Use only the upstream files, pinned by revision and checksum (`ce-own-models/scripts/fetch-own-models.sh`).
