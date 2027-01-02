@@ -57,8 +57,8 @@ A-3 → D-13, A-4 → D-14, A-5 → D-12, A-6 → D-19, A-7 → D-25.
 | 0044 | Protocol v2 (client ↔ edge) and resume |
 | 0045 | Conversation actor, checkpointing and failover |
 | 0046 | LLM serving: benchmark gate between Rust and non-Rust engines |
-| 0047 | Translation cascade and router; protected-item verifier |
-| 0048 | Voice bank and DSP voice shaping (no cloning) |
+| 0047 | Translation cascade and router; protected-item verifier — **written** for the L1 subset ([ADR-0047](../../communication-engine/docs/architecture/adr/0047-translation-cascade-and-verifier.md)) |
+| 0048 | Voice bank and DSP voice shaping (no cloning) — **written** for the L1 subset ([ADR-0048](../../communication-engine/docs/architecture/adr/0048-voice-bank-and-dsp-shaping.md)) |
 | 0049 | Threat model (STRIDE) for the platform |
 | 0050 | Client architecture: shared Rust core, native UIs, web |
 | 0051 | Identity, accounts and guests |

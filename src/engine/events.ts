@@ -71,6 +71,8 @@ export interface SegmentRecord {
   interrupted?: boolean;
   /** Recognizer confidence was low. */
   uncertain?: boolean;
+  /** The translation may have changed a number (the engine's verifier): shown as "check the numbers". */
+  checkNumbers?: boolean;
   /** Self-repair (restart/repetition) changed the recognized words. */
   repaired?: boolean;
   /** Arrived while the local user was talking; played afterwards (or dropped if too old). */
@@ -146,6 +148,8 @@ export type PeerMessage =
       turn?: string;
       uncertain?: boolean;
       repaired?: boolean;
+      /** The sender's translation may have changed a number (the engine's verifier). Older peers ignore it. */
+      checkNumbers?: boolean;
       /** Phase 5 (sent only to 'aci1' peers): how the sender's translation was context-assisted. */
       assist?: string[];
       /** Phase 6 (sent only to 'priv1' peers): the sender is in on-device mode — keep processing of these words on-device. */
@@ -202,6 +206,7 @@ export function isPeerMessage(value: unknown): value is PeerMessage {
         (m.rev === undefined || (Number.isInteger(m.rev) && (m.rev as number) >= 0 && (m.rev as number) < 1000)) &&
         (m.turn === undefined || isId(m.turn)) &&
         (m.uncertain === undefined || typeof m.uncertain === 'boolean') &&
+        (m.checkNumbers === undefined || typeof m.checkNumbers === 'boolean') &&
         (m.repaired === undefined || typeof m.repaired === 'boolean') &&
         (m.priv === undefined || m.priv === 'device') &&
         (m.assist === undefined ||

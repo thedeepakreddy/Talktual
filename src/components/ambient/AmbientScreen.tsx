@@ -353,6 +353,7 @@ function Feed({ s, session, fill = true }: { s: AmbientSnapshot | null; session:
 function Line({ line: l, latest, playing, canReplay, onReplay }: { line: AmbientLine; latest: boolean; playing: boolean; canReplay: boolean; onReplay: () => void }) {
   const markers = [
     l.uncertain ? 'Unclear audio — may be inaccurate' : null,
+    l.checkNumbers ? 'Check the numbers — the translation may have changed one' : null,
     l.revised ? 'Corrected by the recognizer' : null,
     l.location === 'device' ? 'Translated on this device' : null,
     l.note ?? null,

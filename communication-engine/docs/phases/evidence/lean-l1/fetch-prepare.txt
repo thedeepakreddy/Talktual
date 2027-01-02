@@ -1,0 +1,65 @@
+## fetch-own-models.sh ~/own-models (second run: every file already present with its pinned sha256)
+$ time scripts/fetch-own-models.sh ~/own-models
+catalogue: /root/own-models/own-models.json
+next, once: talktual-bridge --own-models /root/own-models --prepare-own-models
+
+real	0m1.605s
+user	0m0.984s
+sys	0m0.366s
+exit 0
+
+## installed files (sizes)
+      1381  ./mt/opus-mt-de-en/config.json
+       293  ./mt/opus-mt-de-en/generation_config.json
+ 297928209  ./mt/opus-mt-de-en/pytorch_model.bin
+    796845  ./mt/opus-mt-de-en/source.spm
+    768489  ./mt/opus-mt-de-en/target.spm
+   1273232  ./mt/opus-mt-de-en/vocab.json
+      1335  ./mt/opus-mt-en-de/config.json
+       293  ./mt/opus-mt-en-de/generation_config.json
+ 297928209  ./mt/opus-mt-en-de/pytorch_model.bin
+    768489  ./mt/opus-mt-en-de/source.spm
+    796845  ./mt/opus-mt-en-de/target.spm
+   1273232  ./mt/opus-mt-en-de/vocab.json
+      1381  ./mt/opus-mt-en-hu/config.json
+       293  ./mt/opus-mt-en-hu/generation_config.json
+ 307000101  ./mt/opus-mt-en-hu/pytorch_model.bin
+    792289  ./mt/opus-mt-en-hu/source.spm
+    849914  ./mt/opus-mt-en-hu/target.spm
+   1565798  ./mt/opus-mt-en-hu/vocab.json
+      1381  ./mt/opus-mt-hu-en/config.json
+       293  ./mt/opus-mt-hu-en/generation_config.json
+ 307000101  ./mt/opus-mt-hu-en/pytorch_model.bin
+    849914  ./mt/opus-mt-hu-en/source.spm
+    792289  ./mt/opus-mt-hu-en/target.spm
+   1565798  ./mt/opus-mt-hu-en/vocab.json
+      1994  ./own-models.json
+  63221984  ./voice/de_DE-thorsten-medium/de_DE-thorsten-medium.onnx
+      6455  ./voice/de_DE-thorsten-medium/de_DE-thorsten-medium.onnx.json
+  63222111  ./voice/de_DE-thorsten-medium/de_DE-thorsten-medium.sherpa.onnx
+      1007  ./voice/de_DE-thorsten-medium/de_DE-thorsten-medium.tokens.txt
+  63221984  ./voice/en_GB-cori-medium/en_GB-cori-medium.onnx
+      6354  ./voice/en_GB-cori-medium/en_GB-cori-medium.onnx.json
+  63222120  ./voice/en_GB-cori-medium/en_GB-cori-medium.sherpa.onnx
+      1007  ./voice/en_GB-cori-medium/en_GB-cori-medium.tokens.txt
+  63221984  ./voice/en_US-joe-medium/en_US-joe-medium.onnx
+      6284  ./voice/en_US-joe-medium/en_US-joe-medium.onnx.json
+  63222115  ./voice/en_US-joe-medium/en_US-joe-medium.sherpa.onnx
+      1007  ./voice/en_US-joe-medium/en_US-joe-medium.tokens.txt
+  63221984  ./voice/hu_HU-anna-medium/hu_HU-anna-medium.onnx
+      6106  ./voice/hu_HU-anna-medium/hu_HU-anna-medium.onnx.json
+  63222114  ./voice/hu_HU-anna-medium/hu_HU-anna-medium.sherpa.onnx
+      1007  ./voice/hu_HU-anna-medium/hu_HU-anna-medium.tokens.txt
+
+## prepare step (release bridge binary)
+$ talktual-bridge --own-models ~/own-models --prepare-own-models
+prepared for sherpa-onnx: hu_HU-anna-medium, de_DE-thorsten-medium, en_US-joe-medium, en_GB-cori-medium
+
+real	0m0.268s
+user	0m0.004s
+sys	0m0.122s
+exit 0
+
+## without a models directory
+--prepare-own-models needs --own-models DIR (or CE_OWN_MODELS_DIR)
+exit 1

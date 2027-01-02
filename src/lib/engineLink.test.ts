@@ -261,6 +261,43 @@ describe('engine speech', () => {
   });
 });
 
+describe('the verifier’s checks on a translation (malformed input)', () => {
+  it('keeps only known check names from a list, and nothing from anything else', async () => {
+    const { link, sockets } = setup();
+    const cases: Array<[unknown, string[]]> = [
+      [['number_mismatch'], ['number_mismatch']],
+      [['protected_span_lost', 'number_mismatch'], ['protected_span_lost', 'number_mismatch']],
+      [[], []],
+      [undefined, []],
+      [null, []],
+      ['number_mismatch', []],
+      [{ 0: 'number_mismatch' }, []],
+      [[1, null, { x: 1 }, 'NUMBER_MISMATCH', 'made_up'], []],
+      [Array(50).fill('number_mismatch'), Array(4).fill('number_mismatch')],
+    ];
+    let u = 0;
+    for (const [check, want] of cases) {
+      const p = link.translateChecked(`phrase ${u}`, 'en', 'hu');
+      await flush();
+      if (u === 0) await ready(sockets[0]);
+      u++;
+      sockets[0].say({ type: 'final', utterance: u, text: `phrase ${u}` });
+      sockets[0].say({ type: 'translated', utterance: u, text: `mondat ${u}`, ...(check === undefined ? {} : { check }) });
+      await expect(p).resolves.toEqual({ text: `mondat ${u}`, check: want });
+    }
+  });
+
+  it('translate() still answers with the text alone', async () => {
+    const { link, sockets } = setup();
+    const p = link.translate('at 7', 'en', 'hu');
+    await flush();
+    await ready(sockets[0]);
+    sockets[0].say({ type: 'final', utterance: 1, text: 'at 7' });
+    sockets[0].say({ type: 'translated', utterance: 1, text: '1-kor', check: ['number_mismatch'] });
+    await expect(p).resolves.toBe('1-kor');
+  });
+});
+
 describe('translateText uses the engine when the server has it', () => {
   it('falls back to the direct request when the engine is unreachable', async () => {
     vi.resetModules();
@@ -316,6 +353,43 @@ describe('translateText uses the engine when the server has it', () => {
     sockets[0].say({ type: 'untranslated', utterance: 2, reason: 'adapter_failed' });
     await expect(q).rejects.toBeInstanceOf(TranslationError);
     expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+    setEngineLinkForTests(null);
+  });
+
+  it('carries the verifier’s number check to the segment result, and caches it with the text', async () => {
+    vi.resetModules();
+    const { setEngineLinkForTests, EngineLink: Link } = await import('./engineLink');
+    const sockets: FakeSocket[] = [];
+    setEngineLinkForTests(
+      new Link({
+        openSocket: (url) => {
+          const s = new FakeSocket(url);
+          sockets.push(s);
+          return s;
+        },
+        available: () => true,
+      })
+    );
+    vi.stubGlobal('fetch', vi.fn());
+    const { translateSegment } = await import('./translate');
+    const p = translateSegment({ segmentId: 's1', text: 'The bus leaves at 7:30.', from: 'en', to: 'hu' });
+    await flush();
+    await ready(sockets[0]);
+    sockets[0].say({ type: 'final', utterance: 1, text: 'The bus leaves at 7:30.' });
+    // Unknown check names are dropped, not shown.
+    sockets[0].say({ type: 'translated', utterance: 1, text: 'A busz 1:30-kor indul.', check: ['number_mismatch', 'made_up'] });
+    await expect(p).resolves.toMatchObject({ status: 'translated', text: 'A busz 1:30-kor indul.', checkNumbers: true });
+    // From the cache: the same answer, still marked.
+    await expect(translateSegment({ segmentId: 's2', text: 'The bus leaves at 7:30.', from: 'en', to: 'hu' })).resolves.toMatchObject({ checkNumbers: true });
+    // A translation with nothing to check is not marked.
+    const q = translateSegment({ segmentId: 's3', text: 'Thank you.', from: 'en', to: 'hu' });
+    await flush();
+    sockets[0].say({ type: 'final', utterance: 2, text: 'Thank you.' });
+    sockets[0].say({ type: 'translated', utterance: 2, text: 'Köszönöm.' });
+    const r = await q;
+    expect(r.status).toBe('translated');
+    expect(r.checkNumbers).toBeUndefined();
     vi.unstubAllGlobals();
     setEngineLinkForTests(null);
   });

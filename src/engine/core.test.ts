@@ -94,6 +94,14 @@ describe('EventBus + versioned events', () => {
     expect(isPeerMessage({ v: 99, t: 'hello', lang: 'en', name: 'x' })).toBe(false);
     expect(isPeerMessage({ t: 'segment', id: '', original: '', translated: '', sourceLang: 'en', targetLang: 'es', sentAt: 1 })).toBe(false);
   });
+
+  it('the number-check flag on a segment must be a boolean (a malformed one drops the message)', () => {
+    const ok = { t: 'segment', id: 's1', original: 'a las 7', translated: 'at 7', sourceLang: 'es', targetLang: 'en', sentAt: 1 };
+    expect(isPeerMessage(ok)).toBe(true);
+    expect(isPeerMessage({ ...ok, checkNumbers: true })).toBe(true);
+    expect(isPeerMessage({ ...ok, checkNumbers: false })).toBe(true);
+    for (const bad of ['true', 1, null, {}, ['number_mismatch']]) expect(isPeerMessage({ ...ok, checkNumbers: bad })).toBe(false);
+  });
 });
 
 describe('Diagnostics redaction', () => {

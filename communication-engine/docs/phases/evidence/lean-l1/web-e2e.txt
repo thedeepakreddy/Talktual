@@ -1,0 +1,155 @@
+
+> talktual@0.0.0 test:e2e
+> node e2e/smoke.mjs && node e2e/engine.mjs && node e2e/engine-own.mjs && node e2e/recovery.mjs && node e2e/compat.mjs && node e2e/conversation.mjs && node e2e/intelligence.mjs && node e2e/processing.mjs && node e2e/a11y.mjs && node e2e/ambient.mjs && node e2e/validation.mjs && node e2e/voice-wave.mjs && REPRO_ASSERT=1 node e2e/repro-loop.mjs
+
+Chromium 159.0.8154.112 — running scenarios
+  ✔ host starts a call; guest joins via ?join= link; both land in the call (1961ms)
+  ✔ P1: before consent, nothing is listening and the disclosure is shown (177ms)
+  ✔ P1: after consent, still nothing listens until the button is held (1953ms)
+  ✔ transport is reported (P2P data channel or relay) (2164ms)
+  ✔ host speaks EN → guest sees and hears ES translation (1498ms)
+  ✔ P1: the recognizer stops after release (push-to-talk stop semantics) (164ms)
+  ✔ guest speaks ES → host hears EN translation (1354ms)
+  ✔ multi-segment turn arrives in spoken order (1360ms)
+  ✔ DEF-C02: translation failure is surfaced, not disguised (1155ms)
+  ✔ hands-free: opt-in shows a persistent indicator, listens, and Stop ends it (3405ms)
+  ✔ mid-call language switch retargets the next turn without reconnecting (2141ms)
+  ✔ recovery: host signaling socket dropped → reconnects, call continues, nothing spoken twice (4486ms)
+  ✔ the conversation lists both sides, with honest translation state (30ms)
+  ✔ host leaves → guest is told immediately and returned home (3186ms)
+  ✔ server cleaned up every session after the call (301ms)
+  ✔ DEF-C04: joining an unknown code fails with a message (no infinite spinner) (13509ms)
+  ✔ no uncaught page errors in either browser (0ms)
+
+Transport observed: Direct. Provider calls (stubbed): 8.
+
+17/17 e2e steps passed
+Chromium 159.0.8154.112 — SCRIPTED recognizer: every recognition returns "hello world again" (test output)
+  ✔ both pages join a call; the server offers the engine (2700ms)
+  ✔ host speaks EN → the engine translates it → guest sees ES (1028ms)
+  ✔ guest hears it in the server voice through the engine (not the browser voice) (1735ms)
+  ✔ the other direction goes through the engine too (1202ms)
+  ✔ Settings says translation and voice run through the engine (487ms)
+  ✔ AIR: a phrase from the room is translated and spoken through the engine (5082ms)
+  ✔ engine stopped → Talktual keeps translating directly, no lost phrase (1717ms)
+
+7/7 engine steps passed
+Chromium 159.0.8154.112 — SCRIPTED recognizer: every recognition returns "hello world again" (test output)
+  ✔ both pages join a call; the server offers the engine (3153ms)
+  ✔ host speaks EN → the own translator → guest sees ES (834ms)
+  ✔ a translation that changed a number is marked "check the numbers" for both people (1575ms)
+  ✔ guest hears it in the own voice through the engine (293ms)
+  ✔ guest speaks ES → host sees EN, spoken with the device voice (no own English voice) (1558ms)
+
+5/5 own-model engine steps passed
+Chromium 159.0.8154.112 — relay-only recovery scenarios
+  ✔ A: call established on the relay (no P2P) (9368ms)
+  ✔ A: socket cut → guest told the peer is away; host shows reconnecting then recovers (1091ms)
+  ✔ A: next turn is heard exactly once after recovery (2097ms)
+  ✔ A: no page errors (1ms)
+  ✔ B: new call on the relay (2854ms)
+  ✔ B: host offline past the 4s grace → guest is told they left and returns home (6427ms)
+      host notice: "The call ended while you were offline.Leave"
+  ✔ B: host back online → resume refused → "call ended while you were offline" (2193ms)
+  ✔ B: server holds no sessions afterwards (976ms)
+
+8/8 recovery steps passed
+  ✔ 1: Firefox-like guest (no Web Speech) joins; disclosure names the server route (4790ms)
+  ✔ 1: guest holds, a real MediaRecorder captures the fake mic, transcript is translated and heard by host (2249ms)
+  ✔ 1: no page errors (1ms)
+  ✔ 2: no Web Speech and no server STT → told up front, talk disabled, listening works (3930ms)
+      Allow button box: y=659 h=52; viewport h=727
+  ✔ 3: Pixel 5 emulation (393px, touch) — home, consent and call screens fit without horizontal scroll (4154ms)
+
+5/5 compatibility (emulated) steps passed
+Chromium 159.0.8154.112 — conversation layer (default build)
+  ✔ pair; both accept microphone consent (2757ms)
+  ✔ hesitation: held fragment + continuation are spoken ONCE as one phrase; a provisional was translated (2757ms)
+  ✔ self-repair: restart and repetition never reach the listener (1826ms)
+  ✔ interruption: listener cuts in while the speaker holds the floor → rest of that turn is shown, not spoken (4624ms)
+  ✔ overlap: speech arriving while the listener talks waits (chip shown), then plays after release (2004ms)
+  ✔ hands-free: an unfinished phrase is held, then committed when the speaker stops (bounded) (6263ms)
+  ✔ no page errors; VoiceMirror stayed off (default build) (2301ms)
+Rollback build (VITE_CONVERSATION_LAYER=0)
+  ✔ rollback: Phase 3 behaviour — each recognizer final is its own segment (3915ms)
+
+8/8 conversation checks passed
+Chromium 159.0.8154.112 — communication intelligence (default build)
+  ✔ pair; disclosure mentions drafts and on-device assistance; both accept (2354ms)
+  ✔ context-assisted translation: name kept verbatim (never sent to the translator), sense from context, labelled (1934ms)
+  ✔ listener notes: reference resolved from earlier context; never spoken (2327ms)
+  ✔ misunderstanding → dismissible suggestion for the speaker; nothing sent on their behalf (1908ms)
+  ✔ settings: context visible and correctable; off switch clears it and translation becomes context-free (3666ms)
+  ✔ no page errors; VoiceMirror off (2221ms)
+Rollback build (VITE_COMMUNICATION_INTELLIGENCE=0)
+  ✔ rollback: no assistance UI or disclosure point; translator receives the plain text (5691ms)
+
+7/7 intelligence checks passed
+Chromium 159.0.8154.112 — processing modes (default build)
+  ✔ host picks On-device only in Settings; pair (guest has SIMULATED on-device Spanish/English voices); consent (3171ms)
+  ✔ On-device only: the call has no processing controls of its own; pressing to talk starts NO recognizer and sends no audio; typing is offered (3436ms)
+  ✔ On-device only: covered phrase translated on the device; uncovered sent as-is; ZERO inference requests from either page (3373ms)
+  ✔ Offline (browser network emulation): status shown; only on-device; recovery without replay or duplicates (6904ms)
+  ✔ no page errors; VoiceMirror off (2076ms)
+Rollback build (VITE_PROCESSING_MODES=0)
+  ✔ rollback: no privacy controls or typed input; speech goes through the Phase 5 path (5747ms)
+
+6/6 processing checks passed
+Accessibility checks
+  ✔ contrast (dark theme): 20 token pairs meet their minimum
+      lowest text pair: fg-subtle on surface 6.23:1
+  ✔ contrast (light theme): 20 token pairs meet their minimum
+      lowest text pair: accent-text on bg 5.18:1
+  ✔ touch targets ≥ 44 × 44 px on phone (home, invite, join, consent, call, settings)
+  ✔ 200 % text size: no horizontal scroll on the call and settings screens
+  ✔ keyboard: skip link first; Connect tab order is name → language → Start → Join
+  ✔ keyboard: whole call flow; sheet focus moves in, is trapped, Escape closes and focus returns
+  ✔ keyboard: holding Space talks; releasing stops; ignored while typing
+  ✔ the status line is a polite live region; the conversation is a labelled log
+  ✔ reduced motion: no animation or transition longer than 10 ms on Home and Invite
+  ✔ Live translate: touch targets ≥ 44 px (setup, consent, listening with lines, settings)
+  ✔ Live translate by keyboard: Start, consent focus, Pause, settings focus trap and return
+
+11/11 accessibility checks passed
+Chromium 159.0.8154.112 — ambient translation (simulated recognizer)
+  ✔ Home shows AIR first; AIR opens ready with nothing listening yet (582ms)
+  ✔ Start → ambient disclosure first; no recognizer before Allow (807ms)
+  ✔ 8 Hungarian phrases → English text and speech, in order, once each (half-duplex: no headphones) (3195ms)
+  ✔ while a translation is spoken (no headphones), the recognizer is off; it comes back after (356ms)
+  ✔ a long run-on is translated in stable pieces before the speaker stops, without repeating words (4444ms)
+  ✔ the room speaking English instead → a hint offers to switch (never switches by itself) (747ms)
+  ✔ Speak translations off → text only; nothing new is spoken (1570ms)
+  ✔ Pause stops the recognizer at once; Resume starts listening again (283ms)
+  ✔ AIR settings hold only what matters here: volume, headphones, privacy (processing is chosen once, in Settings) (1175ms)
+  ✔ leaving the page (hidden) pauses listening; it stays paused when visible again (666ms)
+  ✔ Clear removes every line; nothing from the room is in browser storage (600ms)
+  ✔ Back stops listening and speaking; the tab no longer says Listening (732ms)
+  ✔ On-device only, switched on in Settings, applies to AIR: no on-device Hungarian, so nothing listens and nothing is sent (758ms)
+  ✔ no page errors (0ms)
+  latency (simulated): final→text p50 39ms p95 72ms · final→speech p50 37ms p95 70ms
+
+14/14 ambient e2e steps passed
+Chromium 159.0.8154.112 — validation mode (simulated recognizer)
+  ✔ default: no test mode and no validation hook
+  ✔ ?validate=1: mark end of speech, export a summary with stage timings and no content
+
+2/2 validation-mode steps passed
+dark: morph idle 0.00, peak while speaking 1.00, after silence 0.00
+light: morph idle 0.00, peak while speaking 1.09, after silence -0.01
+voice wave checks passed
+┌─────────┬───────────┬───────────────────────────┬───────────────┬────────────────┬───────────────┬─────────────────────┬────────────────────┬────────┐
+│ (index) │ tree      │ scenario                  │ direction     │ translateCalls │ peerTextShown │ peerAudioUtterances │ peerWebAudioChunks │ errors │
+├─────────┼───────────┼───────────────────────────┼───────────────┼────────────────┼───────────────┼─────────────────────┼────────────────────┼────────┤
+│ 0       │ 'current' │ 'final-before-release'    │ 'A→B (en→es)' │ 1              │ true          │ 1                   │ 0                  │ 0      │
+│ 1       │ 'current' │ 'final-before-release'    │ 'B→A (es→en)' │ 1              │ true          │ 1                   │ 0                  │ 0      │
+│ 2       │ 'current' │ 'final-300ms-after-stop'  │ 'A→B (en→es)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 3       │ 'current' │ 'final-300ms-after-stop'  │ 'B→A (es→en)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 4       │ 'current' │ 'final-900ms-after-stop'  │ 'A→B (en→es)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 5       │ 'current' │ 'final-900ms-after-stop'  │ 'B→A (es→en)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 6       │ 'current' │ 'final-1600ms-after-stop' │ 'A→B (en→es)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 7       │ 'current' │ 'final-1600ms-after-stop' │ 'B→A (es→en)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 8       │ 'current' │ 'no-final-onend-only'     │ 'A→B (en→es)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+│ 9       │ 'current' │ 'no-final-onend-only'     │ 'B→A (es→en)' │ 0              │ true          │ 1                   │ 0                  │ 0      │
+└─────────┴───────────┴───────────────────────────┴───────────────┴────────────────┴───────────────┴─────────────────────┴────────────────────┴────────┘
+10/10 loop checks passed
+exit 0

@@ -71,8 +71,19 @@ export class EngineUntranslated extends Error {
 
 type Msg = Record<string, unknown> & { type?: string };
 
+/** A translation and what the engine's verifier asks the reader to check. */
+export interface EngineTranslation {
+  text: string;
+  /** `number_mismatch` (a number of the source is not in the translation), `protected_span_lost`. */
+  check: string[];
+}
+
+const CHECKS = new Set(["number_mismatch", "protected_span_lost"]);
+const checks = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && CHECKS.has(x)).slice(0, 4) : [];
+
 interface Pending {
-  resolve: (text: string) => void;
+  resolve: (t: EngineTranslation) => void;
   reject: (err: Error) => void;
   utterance?: number;
   /** The caller gave up; its answer is dropped when it comes. */
@@ -150,7 +161,7 @@ class PairSession {
         return;
       }
       case "translated":
-        return this.settle(Number(m.utterance), (p) => p.resolve(String(m.text ?? "")));
+        return this.settle(Number(m.utterance), (p) => p.resolve({ text: String(m.text ?? ""), check: checks(m.check) }));
       case "untranslated":
         return this.settle(Number(m.utterance), (p) => p.reject(new EngineUntranslated(String(m.reason ?? "unavailable"))));
       case "error": {
@@ -183,13 +194,13 @@ class PairSession {
     if (!p.abandoned) f(p);
   }
 
-  async translate(text: string, signal?: AbortSignal): Promise<string> {
+  async translate(text: string, signal?: AbortSignal): Promise<EngineTranslation> {
     this.lastUsed = Date.now();
     await this.readyWait;
     if (this.closed) throw new EngineUnavailable("the engine connection closed");
     if (this.queue.length >= MAX_PENDING) throw new EngineUntranslated("backlog");
     if (signal?.aborted) throw abortError();
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<EngineTranslation>((resolve, reject) => {
       const p: Pending = { resolve, reject, abandoned: false };
       this.queue.push(p);
       signal?.addEventListener(
@@ -478,6 +489,11 @@ export class EngineLink {
    * engine's answer: no translation), or an AbortError.
    */
   async translate(text: string, from: string, to: string, signal?: AbortSignal): Promise<string> {
+    return (await this.translateChecked(text, from, to, signal)).text;
+  }
+
+  /** As `translate`, with what the engine's verifier asks the reader to check. */
+  async translateChecked(text: string, from: string, to: string, signal?: AbortSignal): Promise<EngineTranslation> {
     if (!this.usable()) throw new EngineUnavailable("the engine is not available");
     const key = `${primary(from)}>${primary(to)}`;
     let pair = this.pairs.get(key);
@@ -491,9 +507,9 @@ export class EngineLink {
       pair = new PairSession(this.open, from, primary(to), this.failed);
       this.pairs.set(key, pair);
     }
-    const text2 = await pair.translate(text, signal);
+    const out = await pair.translate(text, signal);
     this.set("connected");
-    return text2;
+    return out;
   }
 
   /** Speak through the engine's speech output (`shape`: the speaker's coarse voice hints). */

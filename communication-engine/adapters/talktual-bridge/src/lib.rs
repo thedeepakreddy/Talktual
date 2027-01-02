@@ -50,6 +50,7 @@ use ce_core::speech::{
     LanguageDecision, LanguageTag, RecognitionConfig, RevisionStatus, SegmentationMode, SpeechEvent,
 };
 use ce_core::time::{Clock, MonotonicTime, SystemClock};
+use ce_core::translation::UncertaintyFlag;
 use ce_speech::AsrFactory;
 use communication_engine::contracts::intel::{ActivityState, AnalysisConfig, AnalysisEvent};
 use communication_engine::prelude::*;
@@ -1119,11 +1120,29 @@ impl Bridge {
                     && r.source.stream == stream
                     && r.state == TranslationState::Final =>
             {
+                // The verifier's findings a reader can act on (plan 03 §5.1:
+                // the caption is marked "check this").
+                let check = r
+                    .flags
+                    .iter()
+                    .filter(|f| {
+                        matches!(
+                            f,
+                            UncertaintyFlag::NumberMismatch | UncertaintyFlag::ProtectedSpanLost
+                        )
+                    })
+                    .filter_map(|f| {
+                        serde_json::to_value(f)
+                            .ok()
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                    })
+                    .collect();
                 vec![ServerMsg::Translated {
                     utterance: r.source.utterance,
                     text: r.text.clone(),
                     target: r.target.to_string(),
                     adapter: r.provenance.adapter.clone(),
+                    check,
                 }]
             }
             EventPayload::Translation(TranslationEvent::Unavailable {

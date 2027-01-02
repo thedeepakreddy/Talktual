@@ -615,6 +615,12 @@ pub enum ServerMsg {
         target: String,
         /// Adapter that produced it.
         adapter: String,
+        /// What the reader should check, from the engine's verifier (CE
+        /// uncertainty flags, snake case): `number_mismatch` (a number of
+        /// the source is not in the translation), `protected_span_lost`.
+        /// Absent when there is nothing to check.
+        #[serde(skip_serializing_if = "Vec::is_empty", default)]
+        check: Vec<String>,
     },
     /// No translation for an utterance (`input: "text"` sessions).
     Untranslated {

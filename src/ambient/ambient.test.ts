@@ -126,7 +126,7 @@ interface Deferred {
   fail: () => void;
 }
 
-function harness(opts: { consent?: boolean; browser?: Partial<typeof CHROME_LIKE>; processing?: AmbientDeps['processing']; headphones?: boolean; speak?: boolean; manual?: boolean; limits?: Record<string, number>; audioSession?: { type: string } | null } = {}) {
+function harness(opts: { consent?: boolean; browser?: Partial<typeof CHROME_LIKE>; processing?: AmbientDeps['processing']; headphones?: boolean; speak?: boolean; manual?: boolean; limits?: Record<string, number>; audioSession?: { type: string } | null; translate?: AmbientDeps['translate'] } = {}) {
   FakeAsr.all = [];
   FakeAsr.denyNext = false;
   const storage = memoryStorage();
@@ -137,6 +137,7 @@ function harness(opts: { consent?: boolean; browser?: Partial<typeof CHROME_LIKE
   const deferred: Deferred[] = [];
   const translate = async (req: TranslationRequest): Promise<TranslationResult> => {
     calls.push(req);
+    if (opts.translate) return opts.translate(req);
     if (!opts.manual) return { segmentId: req.segmentId, status: 'translated', text: `EN(${req.text})`, attempts: 1, latencyMs: 5 };
     return new Promise((res) => {
       const onAbort = () => res({ segmentId: req.segmentId, status: 'cancelled', text: req.text, attempts: 1, latencyMs: 0 });
@@ -231,6 +232,15 @@ describe('AmbientSession', () => {
       ['első mondat', 'EN(első mondat)'],
       ['második mondat', 'EN(második mondat)'],
     ]);
+  });
+
+  it('a translation the engine flagged for a changed number is shown and spoken, marked "check the numbers"', async () => {
+    const h = harness({ headphones: true, translate: async (req: TranslationRequest): Promise<TranslationResult> => ({ segmentId: req.segmentId, status: 'translated', text: 'at 1:30', attempts: 1, latencyMs: 5, checkNumbers: true }) });
+    h.s.start();
+    await flush();
+    h.asr().say('7:30-kor');
+    await flush();
+    expect(h.s.getSnapshot().lines[0]).toMatchObject({ state: 'translated', translation: 'at 1:30', checkNumbers: true });
   });
 
   it('a failed translation is shown as heard, not spoken, and does not block later phrases', async () => {

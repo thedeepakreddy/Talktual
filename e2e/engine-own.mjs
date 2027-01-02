@@ -82,6 +82,15 @@ try {
     assert.deepEqual(direct.host, [], 'the host page did not call /api/translate itself');
   });
 
+  await step('a translation that changed a number is marked "check the numbers" for both people', async () => {
+    await talk(host.page, 'the bus leaves at 7');
+    await guest.page.getByText('[en>es the bus leaves at 1]').first().waitFor({ timeout: 15000 });
+    for (const p of [guest.page, host.page]) await p.getByText(/Check the numbers/).first().waitFor({ timeout: 15000 });
+    // The first line had no number: not marked.
+    const lines = await guest.page.getByRole('log', { name: 'Conversation' }).textContent();
+    assert.equal((lines.match(/Check the numbers/g) || []).length, 1, lines);
+  });
+
   await step('guest hears it in the own voice through the engine', async () => {
     await guest.page.waitForFunction(() => (window.__binaryFrames || 0) > 0, null, { timeout: 15000 });
     assert.deepEqual(providerCalls('tts'), [], 'no provider voice');

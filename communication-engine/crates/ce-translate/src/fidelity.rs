@@ -192,11 +192,60 @@ pub fn restore(output: &str, spans: &[String]) -> Restored {
     }
 }
 
-/// Source digit runs missing from the output (exact string match).
+/// Source digit runs missing from the output. The digits must stay in
+/// order; the marks between them may follow the target's conventions:
+/// `,` `.` and `:` count as one mark ("25,50" → "25.50", "14:35" →
+/// "14.35") and spaces inside a number are ignored ("1500" → "1 500").
+/// A source number grouped in thousands ("1,000,000", "1.500") may also
+/// lose or change its grouping marks ("1 000 000", "1500"). A number
+/// found inside a longer one counts as present (substring match).
 pub fn numbers_missing(source: &str, output: &str) -> bool {
-    digit_runs(source)
-        .into_iter()
-        .any(|(s, e)| !output.contains(&source[s..e]))
+    let marked = number_form(output, true);
+    let bare = number_form(output, false);
+    digit_runs(source).into_iter().any(|(s, e)| {
+        let n = &source[s..e];
+        !(marked.contains(&number_form(n, true))
+            || (thousands_grouped(n) && bare.contains(&number_form(n, false))))
+    })
+}
+
+/// `text` with the marks between digits (`,` `.` `:`) written `.` (or
+/// dropped, without `keep_marks`), and spaces between digits (including
+/// no-break and thin spaces) dropped.
+fn number_form(text: &str, keep_marks: bool) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut last_digit = false;
+    for (i, &c) in chars.iter().enumerate() {
+        let next_digit = chars.get(i + 1).is_some_and(char::is_ascii_digit);
+        let between = last_digit && next_digit;
+        if between && matches!(c, ',' | '.' | ':') {
+            if keep_marks {
+                out.push('.');
+            }
+            continue;
+        }
+        if between && matches!(c, ' ' | '\u{a0}' | '\u{2009}' | '\u{202f}') {
+            continue;
+        }
+        out.push(c);
+        last_digit = c.is_ascii_digit();
+    }
+    out
+}
+
+/// A digit run that reads as thousands grouping: one kind of mark (`,` or
+/// `.`), 1–3 digits before the first, exactly 3 after each.
+fn thousands_grouped(run: &str) -> bool {
+    let Some(i) = run.find([',', '.']) else {
+        return false;
+    };
+    let mark = char::from(run.as_bytes()[i]);
+    let mut groups = run.split(mark);
+    let first = groups.next().unwrap_or("");
+    (1..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_digit())
+        && groups.all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Source `translate` terms whose target term is absent from the output
@@ -277,12 +326,74 @@ mod tests {
     }
 
     #[test]
+    fn number_check_unusual_cases() {
+        // Nothing to check.
+        assert!(!numbers_missing("", ""));
+        assert!(!numbers_missing("no numbers here", ""));
+        assert!(!numbers_missing("no numbers", "van 12 szám"));
+        // Thousands and decimals in other conventions.
+        assert!(!numbers_missing("1,000,000 people", "1 000 000 ember"));
+        assert!(!numbers_missing("1,000,000 people", "1.000.000 Menschen"));
+        assert!(!numbers_missing("1\u{202f}500 €", "1500 euro"));
+        assert!(!numbers_missing("0.5 l", "0,5 l"));
+        assert!(!numbers_missing("3.14", "3,14"));
+        // A number at the end of a sentence, or glued to letters or signs.
+        assert!(!numbers_missing("Gate 7.", "Kapu 7."));
+        assert!(!numbers_missing("A4 paper", "A4-es papír"));
+        assert!(!numbers_missing("-5 °C", "mínusz 5 °C"));
+        assert!(!numbers_missing("50%", "50 %"));
+        assert!(!numbers_missing("room 212", "212-es szoba"));
+        // Numbers reordered in the sentence are still present.
+        assert!(!numbers_missing("from 9 to 17", "17 és 9 között"));
+        // A repeated number needs to be there only once (not "exactly once").
+        assert!(!numbers_missing("7 and 7", "7"));
+        // Changed digits, dropped or added marks that merge numbers.
+        assert!(numbers_missing("3.14", "314"));
+        assert!(numbers_missing("1,5 kg", "15 kg"));
+        assert!(numbers_missing(
+            "call 06 30 123 4567",
+            "call 06 30 123 4576"
+        ));
+        assert!(numbers_missing("room 12", "szoba"));
+        assert!(numbers_missing("room 12", "room twelve"));
+        // Grouping is accepted only where it reads as thousands.
+        assert!(!numbers_missing("1.500 Ft", "1500 Ft"));
+        assert!(numbers_missing("25,50 €", "2550 €"));
+        assert!(numbers_missing("14:35", "1435"));
+        assert!(numbers_missing("1,5000", "15000"));
+        assert!(numbers_missing("1,000.5", "10005"));
+        // Known limits of a substring check (ADR-0047): a number inside a
+        // longer one counts as present, and spaced digits merge.
+        assert!(!numbers_missing("on the 12th", "2012-ben"));
+        assert!(!numbers_missing("1 2 3", "123 and more"));
+        assert!(!numbers_missing("12", "1 2 és még"));
+        // Non-ASCII digits are not read as numbers (documented, ADR-0047).
+        assert!(!numbers_missing("٧:٣٠", "1:30"));
+    }
+
+    #[test]
     fn fidelity_checks_flag_but_never_edit() {
         assert!(numbers_missing(
             "room 12 at 7:30",
             "habitación 21 a las 7:30"
         ));
         assert!(!numbers_missing("room 12", "habitación 12"));
+        // Marks and spaces may follow the target's conventions…
+        assert!(!numbers_missing(
+            "Das kostet 25,50 Euro.",
+            "That's 25.50 euros."
+        ));
+        assert!(!numbers_missing("1500 forint", "1 500 forint"));
+        assert!(!numbers_missing("1500 forint", "1\u{a0}500 forint"));
+        assert!(!numbers_missing("at 14:35", "klo 14.35"));
+        assert!(!numbers_missing(
+            "call 06 30 123 4567",
+            "hívd: 06 30 123 4567"
+        ));
+        // …the digits may not.
+        assert!(numbers_missing("1.5 litres", "15 litres"));
+        assert!(numbers_missing("at 7:30", "7:20-kor"));
+        assert!(numbers_missing("25,50 Euro", "25 euros 50"));
         let terms = vec![term("check-in", "registro", TermKind::Translate)];
         assert_eq!(
             terms_missing("Where is check-in?", "¿Dónde está el registro?", &terms),

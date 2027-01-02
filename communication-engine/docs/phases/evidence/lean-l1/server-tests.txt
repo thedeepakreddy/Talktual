@@ -1,0 +1,110 @@
+
+> talktual@0.0.0 test:server
+> npm --prefix signaling-server test
+
+
+> signaling-server@1.0.0 test
+> node --test --test-reporter=spec test/*.test.js
+
+▶ health and capabilities
+  ✔ health ok, capabilities reflect config, no keys leaked (47.777017ms)
+  ✔ security headers present, x-powered-by removed (7.316451ms)
+✔ health and capabilities (55.863081ms)
+▶ POST /api/translate
+  ✔ success, cache hit, and upstream URL never carries the user's key in logs (27.158988ms)
+  ✔ same-language passthrough makes no upstream call (8.811329ms)
+  ✔ DEF-S08: input validation — non-string, empty, oversized, unsupported language (12.467708ms)
+  ✔ DEF-S07: malformed JSON returns JSON 400 without a stack trace or paths (4.143768ms)
+  ✔ Phase 8.5: cached text expires after the TTL; size 0 disables the cache (102.826143ms)
+  ✔ Phase 8.5: provider error bodies are never logged (they could echo the user's text) (5.196167ms)
+  ✔ DEF-C02 (server half): provider failure is an explicit error, not source text dressed as success (5.739482ms)
+  ✔ malformed provider payloads are treated as failures (5.003024ms)
+  ✔ Gemini failure falls back to MyMemory and is flagged degraded; upstream error text is not exposed (6.44369ms)
+  ✔ Gemini success parses candidates (3.597475ms)
+  ✔ DeepL free key uses the free host (3.521677ms)
+  ✔ DEF-S09: a stalled provider times out instead of hanging the request (105.100522ms)
+✔ POST /api/translate (290.843365ms)
+▶ POST /api/tts
+  ✔ no key: 503 with browser fallback hint (4.245548ms)
+  ✔ streams PCM with format headers; key sent only upstream (7.333951ms)
+  ✔ PCM rejected (4xx) retries as MP3 (3.110721ms)
+  ✔ upstream 5xx -> 502 with browser fallback (3.221796ms)
+  ✔ DEF-S08: oversized TTS text is refused before any paid upstream call (3.971648ms)
+  ✔ DEF-S09: stalled TTS upstream times out (103.978012ms)
+✔ POST /api/tts (126.253671ms)
+▶ POST /api/stt
+  ✔ missing file -> 400; no key -> 503 (10.692317ms)
+  ✔ proxies to Scribe (mocked) and returns only the transcript (4.417792ms)
+  ✔ oversized upload -> 413 JSON (4.394563ms)
+  ✔ upstream failure -> 502 (3.811319ms)
+✔ POST /api/stt (23.713076ms)
+▶ abuse controls
+  ✔ DEF-S06: foreign origin refused on /api when ALLOWED_ORIGINS is set (4.655839ms)
+  ✔ default (no allowlist) keeps the previous permissive CORS behavior (2.492988ms)
+  ✔ rate limiter returns 429 past the per-minute budget when enabled (11.540032ms)
+  ✔ with ENGINE_BRIDGE, the engine bridge's loopback requests are not counted (it limits its own clients) (7.511847ms)
+✔ abuse controls (26.418392ms)
+▶ VoiceMirror TTS hints (Phase 3)
+  ✔ disabled (default): a voice hint is ignored — fixed voice, speed 1.0 (3.500946ms)
+  ✔ enabled: register picks the SERVER catalog voice and speed is applied (4.136345ms)
+  ✔ enabled without a catalog: default voice, speed still applied (2.97773ms)
+  ✔ malformed hints are refused before any paid call; clients cannot choose a voice id (8.174786ms)
+✔ VoiceMirror TTS hints (Phase 3) (18.995056ms)
+▶ Communication Engine pass-through (/engine)
+  ✔ off by default: /engine is 404 and capabilities say no engine (6.30951ms)
+  ✔ on: frames pass through both ways; the bridge sees the browser's origin and address (8.607227ms)
+  ✔ a disallowed origin is refused before reaching the bridge (2.793775ms)
+  ✔ a bridge that is down gives 502, not a hang (1.89712ms)
+✔ Communication Engine pass-through (/engine) (19.845425ms)
+▶ validateEnv (Phase 1 condition: production settings)
+  ✔ empty dev environment: no errors, production gaps are warnings (1.295213ms)
+  ✔ production mode: missing allowlist and rate limit are errors (0.131617ms)
+  ✔ a complete production configuration passes (0.30098ms)
+  ✔ typos are errors, not silently defaulted (0.43349ms)
+  ✔ TRUST_PROXY=false means no proxy (it used to crash the server at start) (0.257104ms)
+  ✔ ENGINE_BRIDGE must be a loopback host:port (0.249859ms)
+  ✔ accepts valid TRUST_PROXY forms (0.195838ms)
+  ✔ warns on plain-http non-localhost origins, rate limit without TRUST_PROXY, VITE_ key, resume disabled (0.217184ms)
+  ✔ never echoes secret values (0.158122ms)
+✔ validateEnv (Phase 1 condition: production settings) (4.291679ms)
+▶ check-config CLI and startup gate
+  ✔ check-config --production fails with exit 1 when settings are missing, passes when complete (166.670572ms)
+  ✔ the server refuses to start on an invalid value (68.235011ms)
+✔ check-config CLI and startup gate (235.09476ms)
+✔ startup with NODE_ENV=production but no allowlist still starts (warnings only) (1505.077943ms)
+✔ VoiceMirror server settings are validated (0.530909ms)
+▶ websocket signaling
+  ✔ two peers join: roles assigned, both get ready, messages relayed as text (45.342525ms)
+  ✔ third joiner is refused with session_full (26.862676ms)
+  ✔ DEF-S03: join without / with malformed sessionId is rejected (strangers are not paired) (14.681643ms)
+  ✔ DEF-S04: a socket cannot join twice (no self-pairing, no leaked seat) (22.172643ms)
+  ✔ DEF-S04: a fresh joiner is never paired with a dead socket (86.719062ms)
+  ✔ DEF-S05: only signaling types are relayed (78.207073ms)
+  ✔ peer-left is sent to the remaining peer (resume disabled); session removed when empty (33.886044ms)
+  ✔ DEF-S02: oversized frames are refused and the server survives (84.938955ms)
+  ✔ DEF-S01: a malformed frame (invalid UTF-8) does not crash the process (57.629591ms)
+  ✔ garbage on the raw TCP port doesn't crash the process (52.767187ms)
+✔ websocket signaling (514.349273ms)
+▶ session expiry
+  ✔ a lone peer is told the session expired and the entry is removed (160.096398ms)
+✔ session expiry (160.295662ms)
+▶ origin allowlist
+  ✔ DEF-S06: websocket from a foreign origin is refused when ALLOWED_ORIGINS is set (3.613173ms)
+✔ origin allowlist (3.72425ms)
+▶ Phase 2: seat hold, resume and leave
+  ✔ unexpected drop: peer-away, seat held, resume with token restores roles and re-sends ready (66.755292ms)
+  ✔ grace expiry frees the seat and tells the other side peer-left; late resume is refused (137.14435ms)
+  ✔ wrong / reused / non-string tokens are refused (57.651503ms)
+  ✔ intentional leave frees the seat immediately (no grace) and stops relaying (95.474315ms)
+  ✔ when the last connected peer drops, the session is removed (nobody to resume to) (45.03274ms)
+  ✔ lobby sessions never hold seats (41.750826ms)
+✔ Phase 2: seat hold, resume and leave (444.278079ms)
+ℹ tests 67
+ℹ suites 13
+ℹ pass 67
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1861.384961
+exit 0

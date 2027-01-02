@@ -1,0 +1,39 @@
+Own voice: Piper vowel clusters A/B (recognizer check)
+=====================================================
+Date: 2027-01-02 (UTC). Machine: x86-64 container (CPU).
+
+Voice: en_US-joe-medium (upstream rhasspy/piper-voices, pinned revision
+8d2c956a41f53fda9e69322732b123196795ab29), espeak-ng 1.51 voice en-us,
+sherpa-onnx 2.0.3 (Rust, talktual.own synthesizer).
+
+Reference text (as synthesized):
+  My boat is down by the old road. I would like a coffee, please. How are
+  you doing today? The train leaves at nine, and I will be late. Our house
+  is about five miles away. Go slowly around the brown cow. They say the
+  rain may stay all day.
+
+Check: the WAVs were transcribed by the sherpa-onnx streaming Zipformer
+(English, INT8, sherpa-onnx-streaming-zipformer-en-2023-06-26, greedy
+search). This is a recognizer check of intelligibility, not a naturalness
+rating; a human listening test is L2.
+
+A: without clusters (each phoneme symbol sent alone)
+  MY BOAT IS DONE BY THE OLD ROAD I WOULD LIKE A COFFEE PLEASE HOW ARE YOU
+  DOING TO DAY THE TRAIN LEAVES AT NINE AND I WILL BE LATE OUR HOUSE IS
+  ABOUT FIVE MILES AWAY BOTH SLOWLY ROUND THE BRONZ COAT THEY SAID THE RAIN
+  MAY STAY ALL DAY
+
+B: with clusters (Piper 1.5 vowel clusters merged, NFD), as shipped
+  MY BOAT IS DOWN BY THE OLD ROAD I WOULD LIKE A COFFEE PLEASE HOW ARE YOU
+  DOING TO DAY THE TRAIN LEADS AT NINE AND I WILL BE LATE OUR HOUSE IS
+  ABOUT FIVE MILES AWAY GO SLOWLY ROUND THE BROWN COW THEY SAY THE RAIN MAY
+  STAY ALL DAY
+
+Differences (A → B): down (A: "done"), go (A: "both"), brown cow (A:
+"bronz coat"), say (A: "said") are right only with clusters. Both miss
+"around" ("round"); B has one recognizer error ("leads" for "leaves")
+where A was right.
+
+ARM64 (aarch64 build under qemu-user emulation, same voice, first two
+sentences):
+  arm-joe.wav | MY BOAT IS DOWN BY THE OLD ROAD I WOULD LIKE A COFFEE PLEASE

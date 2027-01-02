@@ -13,6 +13,7 @@ export function markersFor(seg: SegmentRecord): string[] {
     m.push(seg.playback === 'dropped' ? 'Skipped — arrived too late' : 'Waiting until you finish');
   } else if (seg.playback === 'dropped') m.push('Skipped — arrived too late');
   if (seg.uncertain) m.push('Unclear audio — may be inaccurate');
+  if (seg.checkNumbers) m.push('Check the numbers — the translation may have changed one');
   if (seg.repaired && seg.speaker === 'local') m.push('Tidied repeats');
   if (seg.assisted) m.push('Context-assisted');
   if (seg.typed) m.push('Typed');

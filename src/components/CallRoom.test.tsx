@@ -245,6 +245,12 @@ describe('Phase 4 conversation affordances', () => {
     expect(feed().textContent).not.toContain('Still speaking');
     expect(feed().textContent).toContain('I want to book a table');
     expect(feed().textContent).toContain('Unclear audio');
+    // The engine's verifier flagged a number: the caption says so.
+    await act(async () => {
+      f.call.receive({ t: 'segment', id: 'n1', original: 'a las 7:30', translated: 'at 1:30', state: 'final', rev: 0, turn: 'T1', checkNumbers: true, ...seg });
+      await settle();
+    });
+    expect(feed().textContent).toContain('Check the numbers');
     // We cut in while Luis still holds the floor → the rest of that turn is labelled, not played.
     await act(async () => {
       fireEvent.pointerDown(ptt());

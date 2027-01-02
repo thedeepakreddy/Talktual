@@ -78,6 +78,8 @@ export interface TranslationResult {
   error?: { code: TranslationErrorCode; message: string };
   attempts: number;
   latencyMs: number;
+  /** The engine's verifier found a number of the source missing from the translation: "check this". */
+  checkNumbers?: boolean;
 }
 
 export type Translator = (req: TranslationRequest) => Promise<TranslationResult>;

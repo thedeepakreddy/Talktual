@@ -34,11 +34,17 @@ export class TranslationError extends Error {
   }
 }
 
+/** A translation, and whether the engine's verifier found a number of the source missing from it. */
+export interface CheckedTranslation {
+  text: string;
+  checkNumbers?: boolean;
+}
+
 /** Client-side budget; slightly above the server's provider timeout. */
 export const TRANSLATE_TIMEOUT_MS = 10_000;
 
-const cache = new Map<string, string>();
-const inFlight = new Map<string, Promise<string>>();
+const cache = new Map<string, CheckedTranslation>();
+const inFlight = new Map<string, Promise<CheckedTranslation>>();
 const MAX_CACHE = 500;
 
 /** Phase 6: drop cached translations (session end, mode change, privacy reset). */
@@ -53,7 +59,7 @@ function key(text: string, from: string, to: string) {
   return `${from}>${to}:${text}`;
 }
 
-function remember(k: string, value: string) {
+function remember(k: string, value: CheckedTranslation) {
   if (cache.size >= MAX_CACHE) {
     // Cheap FIFO eviction — order of insertion is Map's iteration order.
     const oldest = cache.keys().next().value;
@@ -73,12 +79,22 @@ export async function translateText(
   toLang: string,
   signal?: AbortSignal
 ): Promise<string> {
+  return (await translateChecked(text, fromLang, toLang, signal)).text;
+}
+
+/** As `translateText`, with the engine verifier's number check. */
+export async function translateChecked(
+  text: string,
+  fromLang: string,
+  toLang: string,
+  signal?: AbortSignal
+): Promise<CheckedTranslation> {
   const trimmed = text.trim();
-  if (!trimmed) return "";
+  if (!trimmed) return { text: "" };
 
   const from = fromLang.split("-")[0];
   const to = toLang.split("-")[0];
-  if (from === to) return trimmed;
+  if (from === to) return { text: trimmed };
 
   const k = key(trimmed, from, to);
   const cached = cache.get(k);
@@ -128,14 +144,15 @@ async function fetchTranslation(
   combined: AbortSignal,
   timedOut: () => boolean,
   callerSignal?: AbortSignal
-): Promise<string> {
+): Promise<CheckedTranslation> {
   // The engine on the server, when it is there: it orders the phrases,
   // translates them with the same providers and reports what it could not.
   if (engineLink().usable()) {
     try {
-      const text = await engineLink().translate(trimmed, from, to, combined);
-      remember(k, text);
-      return text;
+      const t = await engineLink().translateChecked(trimmed, from, to, combined);
+      const out: CheckedTranslation = t.check.includes("number_mismatch") ? { text: t.text, checkNumbers: true } : { text: t.text };
+      remember(k, out);
+      return out;
     } catch (err) {
       if ((err as Error)?.name === "AbortError") {
         if (callerSignal?.aborted && !timedOut()) throw err;
@@ -173,8 +190,9 @@ async function fetchTranslation(
   if (data.error || typeof data.text !== "string" || !data.text.trim()) {
     throw new TranslationError("Translation response had no text", "malformed");
   }
-  remember(k, data.text);
-  return data.text;
+  const out = { text: data.text };
+  remember(k, out);
+  return out;
 }
 
 let capsPromise: Promise<Capabilities> | null = null;
@@ -252,8 +270,8 @@ export async function translateSegment(req: TranslationRequest): Promise<Transla
   for (;;) {
     attempts++;
     try {
-      const text = await translateText(req.text, req.from, req.to, req.signal);
-      return { ...base, status: "translated", text, attempts, latencyMs: Date.now() - started };
+      const t = await translateChecked(req.text, req.from, req.to, req.signal);
+      return { ...base, status: "translated", text: t.text, attempts, latencyMs: Date.now() - started, ...(t.checkNumbers ? { checkNumbers: true } : {}) };
     } catch (err) {
       const code = errorCode(err);
       if (code === "cancelled" || req.signal?.aborted) {

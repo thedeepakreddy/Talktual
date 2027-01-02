@@ -278,3 +278,52 @@ describe('communication-loop diagnostics (reliability task)', () => {
     expect(h.call.segments()).toHaveLength(1); // the promoted phrase was translated and sent
   });
 });
+
+describe('the engine verifier’s number check ("check this", plan 03 §5.1)', () => {
+  const changesNumbers = async (r: Parameters<typeof failTranslate>[0]) => ({
+    segmentId: r.segmentId,
+    status: 'translated' as const,
+    text: `[${r.to.split('-')[0]}] ${r.text.replace(/7/g, '1')}`,
+    attempts: 1,
+    latencyMs: 1,
+    checkNumbers: true,
+  });
+
+  it('a flagged translation is sent with the flag and marked for the speaker too', async () => {
+    const h = makeSession({ consent: true, translate: changesNumbers });
+    await connected(h);
+    await talk(h, 'at 7:30');
+    expect(h.call.segments()[0]).toMatchObject({ translated: '[es] at 1:30', checkNumbers: true });
+    expect(h.session.getSnapshot().segments[0]).toMatchObject({ translation: 'translated', checkNumbers: true });
+  });
+
+  it('an unflagged translation carries no flag', async () => {
+    const h = makeSession({ consent: true });
+    await connected(h);
+    await talk(h, 'at 7:30');
+    expect(h.call.segments()[0].checkNumbers).toBeUndefined();
+    expect(h.session.getSnapshot().segments[0].checkNumbers).toBeUndefined();
+  });
+
+  it('the listener sees the sender’s flag on the caption; the words are still played', async () => {
+    const h = makeSession({ consent: true });
+    await connected(h);
+    h.call.receive(seg({ id: 'p9', original: 'a las 7:30', translated: 'at 1:30', checkNumbers: true }));
+    expect(h.playback.played).toEqual([{ segmentId: 'p9', text: 'at 1:30', lang: 'en-US' }]);
+    expect(h.session.getSnapshot().segments.at(-1)).toMatchObject({ id: 'p9', checkNumbers: true });
+  });
+
+  it('a listener-side re-translation carries its own flag; a failed one has none', async () => {
+    const h = makeSession({ consent: true, translate: changesNumbers });
+    await connected(h);
+    h.call.receive(seg({ id: 'p10', original: 'a las 7:30', translated: 'à 7:30', targetLang: 'fr-FR' }));
+    await settle();
+    expect(h.session.getSnapshot().segments.at(-1)).toMatchObject({ id: 'p10', translated: '[en] a las 1:30', checkNumbers: true });
+    const f = makeSession({ consent: true, translate: failTranslate });
+    await connected(f);
+    f.call.receive(seg({ id: 'p11', original: 'a las 7:30', translated: 'at 1:30', untranslated: true, checkNumbers: true }));
+    await settle();
+    expect(f.session.getSnapshot().segments.at(-1)).toMatchObject({ id: 'p11', untranslated: true });
+    expect(f.session.getSnapshot().segments.at(-1)?.checkNumbers).toBeUndefined();
+  });
+});

@@ -54,6 +54,8 @@ export interface AmbientLine {
   early: boolean;
   revised: boolean;
   uncertain: boolean;
+  /** The translation may have changed a number (the engine's verifier). */
+  checkNumbers?: boolean;
   heardAt: number;
   location?: 'device' | 'cloud' | 'none';
 }
@@ -872,7 +874,7 @@ export class AmbientSession {
       this.diag.sample('amb_translate_ms', m.translatedAt - t0);
       this.diag.sample('amb_text_ms', m.translatedAt - m.heardAt);
       this.rec?.translateRes(u.id, 'translated', location ?? 'none');
-      this.updateLine(u.id, { state: 'translated', translation: result.text, location });
+      this.updateLine(u.id, { state: 'translated', translation: result.text, location, ...(result.checkNumbers ? { checkNumbers: true } : {}) });
     } else {
       const why = result.error?.code === 'unavailable' ? 'Not translated — not available in this mode' : 'Not translated — translation failed';
       this.rec?.translateRes(u.id, result.error?.code === 'unavailable' ? 'unavailable' : 'failed', location ?? 'none');

@@ -45,7 +45,9 @@ mod stub {
     struct Tag(String);
     impl SentenceTranslator for Tag {
         fn translate_sentence(&mut self, text: &str) -> Result<String, CeError> {
-            Ok(format!("[{} {text}]", self.0))
+            // Every 7 becomes a 1, so the engine's number check has
+            // something to catch in the browser test.
+            Ok(format!("[{} {}]", self.0, text.replace('7', "1")))
         }
     }
     impl DirectionLoader for Tagger {

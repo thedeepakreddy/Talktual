@@ -1103,6 +1103,7 @@ export class CommunicationSession {
     extra: Partial<Extract<PeerMessage, { t: 'segment' }>>
   ): void {
     const untranslated = result.status === 'failed';
+    const checkNumbers = !untranslated && result.checkNumbers === true;
     const latencyMs = Math.round(this.now() - finalAt);
     this.diag.sample('final_to_send_ms', latencyMs);
     this.diag.record('seg_translated', {
@@ -1122,6 +1123,7 @@ export class CommunicationSession {
       targetLang,
       sentAt: this.now(),
       ...(untranslated ? { untranslated: true } : {}),
+      ...(checkNumbers ? { checkNumbers: true } : {}),
       ...extra,
     });
     this.diag.record('seg_sent', { segmentId: id });
@@ -1129,6 +1131,7 @@ export class CommunicationSession {
       translated: result.text,
       translation: untranslated ? 'failed' : result.status === 'passthrough' ? 'passthrough' : 'translated',
       untranslated: untranslated || undefined,
+      checkNumbers: checkNumbers || undefined,
       latencyMs,
     });
     this.commit({ lastLatencyMs: latencyMs });
@@ -1926,7 +1929,7 @@ export class CommunicationSession {
     const peerPriv = Boolean(this.policy && this.peerPrivCap && msg.priv === 'device');
     if (peerPriv !== this.snap.processing.peerPrivate && this.policy) this.commit({ processing: { ...this.snap.processing, peerPrivate: peerPriv } });
 
-    const deliver = (text: string, untranslated: boolean) => {
+    const deliver = (text: string, untranslated: boolean, checkNumbers = false) => {
       if (this.isTerminal) return;
       // Phase 4: the listener cut into this turn — keep it readable, don't speak it.
       const interrupted = Boolean(this.listen?.isInterrupted(msg.turn));
@@ -1938,6 +1941,7 @@ export class CommunicationSession {
         translated: text,
         translation: untranslated ? 'failed' : 'translated',
         untranslated: untranslated || undefined,
+        ...(checkNumbers && !untranslated ? { checkNumbers: true } : {}),
         ...(interrupted ? { interrupted: true } : {}),
         ...(held ? { overlapHeld: true } : {}),
         ...aci.record,
@@ -1985,7 +1989,7 @@ export class CommunicationSession {
     // If their hello hadn't landed yet, we just switched language, or their
     // translation failed, fix it up on this side.
     if (!msg.untranslated && msg.targetLang.split('-')[0] === myLang.split('-')[0]) {
-      deliver(msg.translated, false);
+      deliver(msg.translated, false, msg.checkNumbers === true);
     } else if (sameLanguage) {
       deliver(msg.original, false);
     } else {
@@ -1993,7 +1997,7 @@ export class CommunicationSession {
       (this.policy ? this.routedTranslate(fixReq, { peerRequestedDevice: peerPriv }).then((x) => x.result) : this.deps.translate(fixReq))
         .then((r) => {
           if (r.status === 'cancelled') return;
-          deliver(r.status === 'failed' ? msg.original : r.text, r.status === 'failed');
+          deliver(r.status === 'failed' ? msg.original : r.text, r.status === 'failed', r.checkNumbers === true);
         })
         .catch(() => deliver(msg.original, true));
     }

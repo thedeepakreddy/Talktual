@@ -1,7 +1,9 @@
 //! `talktual.default` and the own adapters over a real WebSocket on
 //! 127.0.0.1, with **stub** models (no model files, no espeak-ng, no
 //! network): the stub translator tags the text with its direction, the
-//! stub voice is a steady tone at the voice's pitch.
+//! stub voice is a steady tone at the voice's pitch. The stub translator
+//! also turns every 7 into a 1, so the engine's verifier has a number to
+//! catch.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -34,7 +36,7 @@ struct Tagger;
 struct Tag(String);
 impl SentenceTranslator for Tag {
     fn translate_sentence(&mut self, text: &str) -> Result<String, CeError> {
-        Ok(format!("[{} {text}]", self.0))
+        Ok(format!("[{} {}]", self.0, text.replace('7', "1")))
     }
 }
 impl DirectionLoader for Tagger {
@@ -189,6 +191,36 @@ async fn default_translation_is_the_own_translator_without_cloud_consent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_number_is_marked_for_checking() {
+    let url = serve(stub_own()).await;
+    let mut c = Client::connect(&url).await;
+    assert_eq!(c.start_text("en", "hu").await["type"], "ready");
+    c.send(json!({"type":"text","text":"The bus leaves at 7:30.","final":true}))
+        .await;
+    let t = c.until(|v| v["type"] == "translated").await;
+    assert_eq!(t["text"], "[en>hu The bus leaves at 1:30.]");
+    assert_eq!(t["check"], json!(["number_mismatch"]), "{t}");
+    // A number kept (in the target's format) is not marked.
+    c.send(json!({"type":"text","text":"It costs 25,50 euros.","final":true}))
+        .await;
+    let t = c.until(|v| v["type"] == "translated").await;
+    assert!(t.get("check").is_none(), "{t}");
+    // Two numbers, one of them changed: marked once.
+    c.send(json!({"type":"text","text":"Platform 2 at 17:45.","final":true}))
+        .await;
+    let t = c.until(|v| v["type"] == "translated").await;
+    assert_eq!(t["text"], "[en>hu Platform 2 at 11:45.]");
+    assert_eq!(t["check"], json!(["number_mismatch"]), "{t}");
+    // Thousands grouping kept as written: not marked.
+    c.send(json!({"type":"text","text":"1,000,000 people came.","final":true}))
+        .await;
+    let t = c.until(|v| v["type"] == "translated").await;
+    assert!(t.get("check").is_none(), "{t}");
+    c.send(json!({"type":"stop"})).await;
+    c.until(|v| v["type"] == "end").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pair_the_own_models_lack_is_untranslated_not_invented() {
     let url = serve(stub_own()).await;
     let mut c = Client::connect(&url).await;
@@ -198,6 +230,10 @@ async fn a_pair_the_own_models_lack_is_untranslated_not_invented() {
     let t = c
         .until(|v| v["type"] == "translated" || v["type"] == "untranslated")
         .await;
+    assert!(
+        t.get("check").is_none(),
+        "an untranslated phrase has nothing to check: {t}"
+    );
     assert_eq!(t["type"], "untranslated", "{t}");
 }
 
